@@ -60,7 +60,7 @@ export async function reconcileSmsDelivery(row, { db = supabase, report = getSms
   if (row.provider_message_id) {
     const receipt = await report(row.provider_message_id);
     // A server-authenticated GET is our evidence; no unverified webhook payloads.
-    if (receipt.metadata?.florrieReference !== row.id
+    if (receipt.tag !== `florrie:${row.id}`
       || digest(`+${String(receipt.destination).replace(/^\+/, '')}`) !== row.recipient_hash) throw new Error('SMS receipt did not match this delivery.');
     state = smsWorksStatus(receipt.status);
     if (state === 'unknown') state = 'accepted';

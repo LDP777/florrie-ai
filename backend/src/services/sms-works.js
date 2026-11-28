@@ -34,7 +34,7 @@ export async function postSmsWorks({ phone, body, owner, reference, messageType 
       body: JSON.stringify({ sender, destination: phone.slice(1), content: body,
         // Never allow a provider-side model to rewrite appointment information.
         ai: false, validity: 60, ttl: 20160,
-        metadata: [{ key: 'florrieReference', value: reference }] }),
+        tag: `florrie:${reference}` }),
     });
   } catch { throw failure('The text provider did not confirm whether the message was accepted. Do not resend yet.', true); }
   if (!res.ok) {
@@ -52,7 +52,7 @@ export async function postSmsWorks({ phone, body, owner, reference, messageType 
 
 export async function getSmsWorksReport(id, { env = process.env, request = fetch } = {}) {
   if (!env.SMS_WORKS_JWT || !smsWorksId(id)) throw failure('SMS delivery reference is unavailable.');
-  const response = await request(`${SMS_WORKS_BASE}/message/${encodeURIComponent(id)}`, {
+  const response = await request(`${SMS_WORKS_BASE}/messages/${encodeURIComponent(id)}`, {
     headers: { Authorization: env.SMS_WORKS_JWT }, signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw failure('Could not check SMS delivery.');

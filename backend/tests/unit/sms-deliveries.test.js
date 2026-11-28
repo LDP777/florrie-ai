@@ -33,7 +33,7 @@ const seed = async () => {
   await pg.query('INSERT INTO appointment_reminder_deliveries(id,beautician_id,sms_message_id) VALUES(gen_random_uuid(),$1,$2)', [owner,result.id]);
   return result;
 };
-const report = (status='DELIVERED', overrides={}) => async () => ({ messageid: 'remote-1', status, destination: '447951400000', metadata: { florrieReference: (await rows())[0].id }, ...overrides });
+const report = (status='DELIVERED', overrides={}) => async () => ({ messageid: 'remote-1', status, destination: 447951400000, tag: `florrie:${(await rows())[0].id}`, ...overrides });
 
 describe('durable SMS delivery tracking', () => {
   it('reserves before sending and does not store body or raw number', async () => {
@@ -76,7 +76,7 @@ describe('durable SMS delivery tracking', () => {
     expect((await rows())[0].state).toBe('accepted');
     expect((await pg.query('SELECT * FROM ai_actions')).rows).toHaveLength(0);
   });
-  it.each([{ destination: '447951400001' }, { metadata: { florrieReference: 'another-row' } }])('rejects a mismatched receipt %j', async overrides => {
+  it.each([{ destination: '447951400001' }, { tag: 'florrie:another-row' }])('rejects a mismatched receipt %j', async overrides => {
     await seed(); await checkSmsDeliveries({ db, report: report('DELIVERED', overrides), env });
     expect((await rows())[0].state).toBe('accepted');
     expect((await pg.query('SELECT * FROM ai_actions')).rows).toHaveLength(0);

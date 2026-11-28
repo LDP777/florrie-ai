@@ -7,14 +7,14 @@ const args = { phone: '+447951400000', body: 'Florrie connection test.', owner: 
 const success = () => new Response(JSON.stringify({ messageid: 'provider-1', status: 'SENT' }), { status: 201 });
 
 describe('The SMS Works transport', () => {
-  it('uses the official endpoint and token, preserves the full text, disables AI rewriting and keeps the recipient out of metadata', async () => {
+  it('uses the official endpoint and token, preserves the full text, disables AI rewriting and keeps the recipient out of the correlation tag', async () => {
     const request = vi.fn(async () => success());
     expect(await postSmsWorks(args, { env, request })).toEqual({ providerId: 'provider-1', status: 'accepted' });
     const [url, options] = request.mock.calls[0];
     expect(url).toBe('https://api.thesmsworks.co.uk/v1/message/send');
     expect(options.headers.Authorization).toBe('test-secret');
     expect(JSON.parse(options.body)).toEqual({ sender: 'Florrie', destination: '447951400000', content: args.body,
-      ai: false, validity: 60, ttl: 20160, metadata: [{ key: 'florrieReference', value: 'local-1' }] });
+      ai: false, validity: 60, ttl: 20160, tag: 'florrie:local-1' });
   });
   it.each([{ owner: 'salon-b' }, { phone: '+447951400001' }, { messageType: 'appointment_reminder' }])('cannot escape the trial scope: %j', async changes => {
     const request = vi.fn();
@@ -65,6 +65,9 @@ describe('The SMS Works transport', () => {
     await expect(getSmsWorksReport('../keys', { env, request })).rejects.toThrow('unavailable');
     expect(request).not.toHaveBeenCalled();
     await expect(getSmsWorksReport('provider-1', { env, request })).rejects.toThrow('did not match');
+    expect(request).toHaveBeenCalledWith('https://api.thesmsworks.co.uk/v1/messages/provider-1', expect.objectContaining({
+      headers: { Authorization: 'test-secret' },
+    }));
   });
   it('never equates SENT with delivery', () => {
     expect(smsWorksStatus('SENT')).toBe('accepted');
