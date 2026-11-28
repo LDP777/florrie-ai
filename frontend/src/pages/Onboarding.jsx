@@ -127,8 +127,6 @@ function OnboardingDraft({ onComplete, profile }) {
   // Step 6: Push notifications
   const [pushGranted, setPushGranted] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
-  // Step 6: SMS fork (for users who don't have WhatsApp)
-  const [smsForkOpen, setSmsForkOpen] = useState(false);
   const [whatsappSetup, setWhatsappSetup] = useState(null);
   const [whatsappSetupError, setWhatsappSetupError] = useState(false);
   const [whatsappSetupRetry, setWhatsappSetupRetry] = useState(0);
@@ -141,18 +139,6 @@ function OnboardingDraft({ onComplete, profile }) {
       .catch(() => { if (active) setWhatsappSetupError(true); });
     return () => { active = false; };
   }, [step, beautician?.id, whatsappSetupRetry]);
-  // Empty on purpose. This used to be pre-filled with the SHARED platform long
-  // code and hinted "leave it as-is", so every salon that took the SMS fork
-  // claimed the same inbound number. The second one to do it made the inbound
-  // lookup ambiguous and dropped every inbound SMS for BOTH of them. Most
-  // salons have no number of their own, and empty is the correct answer for
-  // them: outbound still works, replies just are not routed.
-  const [smsOriginator, setSmsOriginator] = useState('');
-  const [smsTestPhone, setSmsTestPhone] = useState('');
-  const [smsTestMsg, setSmsTestMsg] = useState('');
-  const [smsTesting, setSmsTesting] = useState(false);
-  const [smsSaving, setSmsSaving] = useState(false);
-  const [smsError, setSmsError] = useState(null);
   // Card capture (step 6): starts the 14-day trial with a card on file
   const [billingLoading, setBillingLoading] = useState(false);
   const [billingError, setBillingError] = useState(null);
@@ -495,57 +481,6 @@ function OnboardingDraft({ onComplete, profile }) {
       logger.warn('Push enable failed:', err);
     } finally {
       setPushLoading(false);
-    }
-  }
-  async function sendSMSTest() {
-    const phone = smsTestPhone.trim();
-    if (!phone) {
-      setSmsTestMsg('Enter your mobile number first');
-      return;
-    }
-    setSmsTesting(true);
-    setSmsTestMsg('');
-    try {
-      const token = await getAuthToken();
-      const res = await fetch(`${API}/api/notifications/sms/test`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Send failed');
-      setSmsTestMsg(`Sent. Check ${phone}.`);
-    } catch (err) {
-      setSmsTestMsg(err.message || 'Could not send test');
-    } finally {
-      setSmsTesting(false);
-    }
-  }
-  async function useSMSOnly() {
-    // Blank is valid and is the common case: she has no number of her own, so
-    // SMS goes out from the shared Florrie number and replies are not routed.
-    // Sending null CLEARS any inbound number rather than claiming a shared one.
-    const originator = smsOriginator.trim();
-    setSmsSaving(true);
-    setSmsError(null);
-    try {
-      const token = await getAuthToken();
-      const res = await fetch(`${API}/api/notifications/sms/config`, {
-        method: 'PUT',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sms_inbound_number: originator || null,
-          sms_enabled: true,
-          channel: 'sms',
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not save SMS settings');
-      finishOnboarding('/');
-    } catch (err) {
-      setSmsError(err.message || 'Could not save SMS settings');
-    } finally {
-      setSmsSaving(false);
     }
   }
   async function connectInstagram() {
@@ -1076,110 +1011,14 @@ function OnboardingDraft({ onComplete, profile }) {
               </button>
             </div>
             <div style={styles.channelDivider} />
-            {!smsForkOpen ? (
-              <button
-                type="button"
-                onClick={() => setSmsForkOpen(true)}
-                style={styles.smsForkToggle}
-              >
-                <span style={styles.smsForkToggleIcon}><Icon name="mail" size={18} /></span>
-                <span style={styles.smsForkToggleText}>
-                  <span style={styles.smsForkToggleTitle}>No WhatsApp? Use SMS instead</span>
-                  <span style={styles.smsForkToggleHint}>Text only. Works on any UK number.</span>
-                </span>
-                <span style={styles.smsForkToggleArrow}>→</span>
-              </button>
-            ) : (
-              <div style={styles.smsForkPanel}>
-                <div style={styles.smsForkHeadRow}>
-                  <div style={styles.smsForkHead}>
-                    <div style={styles.smsForkTitle}>Set up SMS</div>
-                    <div style={styles.smsForkSub}>Texts go out from our shared UK number. Replies need your own.</div>
-                  </div>
-                  <Button
-                    variant="secondary"
-                    icon
-                    onClick={() => {
-                      setSmsForkOpen(false);
-                      setSmsError(null);
-                      setSmsTestMsg('');
-                    }}
-                    style={{ color: 'var(--text-secondary)', flexShrink: 0 }}
-                    aria-label="Close SMS setup"
-                  >
-                    ×
-                  </Button>
-                </div>
-                <div style={styles.smsFieldBlock}>
-                  <label style={styles.smsFieldLabel}>Your own number, for replies (optional)</label>
-                  <input
-                    type="text"
-                    value={smsOriginator}
-                    onChange={e => setSmsOriginator(e.target.value.replace(/[^0-9+ ]/g, '').substring(0, 20))}
-                    style={styles.smsFieldInput}
-                    placeholder="Leave empty if you haven't got one"
-                    inputMode="tel"
-                  />
-                  <div style={styles.smsFieldHint}>
-                    Only fill this in if you have bought your own Bird number. Leave it empty and your texts still go out on our shared number, clients just cannot reply to them. Our shared number is not an option here: every salon sends from it, so a reply to it would not say which salon it was meant for.
-                  </div>
-                </div>
-                <div style={styles.smsFieldBlock}>
-                  <label style={styles.smsFieldLabel}>Send a test to yourself</label>
-                  <div style={styles.smsTestRow}>
-                    <input
-                      type="tel"
-                      value={smsTestPhone}
-                      onChange={e => setSmsTestPhone(e.target.value)}
-                      style={styles.smsFieldInput}
-                      placeholder="+44 7..."
-                      inputMode="tel"
-                    />
-                    <button
-                      type="button"
-                      onClick={sendSMSTest}
-                      disabled={smsTesting || !smsTestPhone.trim()}
-                      style={{ ...styles.smsTestBtn,
-                        opacity: (smsTesting || !smsTestPhone.trim()) ? 0.5 : 1,
-                      }}
-                    >
-                      {smsTesting ? 'Sending…' : 'Send test'}
-                    </button>
-                  </div>
-                  {smsTestMsg && (
-                    <div style={styles.smsTestNote}>{smsTestMsg}</div>
-                  )}
-                </div>
-                {smsError && (
-                  <div style={styles.smsForkError}>{smsError}</div>
-                )}
-                <div style={styles.smsForkActions}>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={useSMSOnly}
-                    disabled={smsSaving}
-                    style={{ flex: 1, opacity: smsSaving ? 0.6 : 1 }}
-                  >
-                    {smsSaving ? 'Saving…' : 'Use SMS only'}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setSmsForkOpen(false);
-                      setSmsError(null);
-                      setSmsTestMsg('');
-                    }}
-                  >
-                    Back
-                  </Button>
-                </div>
-                <div style={styles.smsForkFootnote}>
-                  You can switch on WhatsApp later from Settings → Messaging channels.
-                </div>
-              </div>
-            )}
+            <button type="button" onClick={() => finishOnboarding('/sms')} style={styles.smsForkToggle}>
+              <span style={styles.smsForkToggleIcon}><Icon name="mail" size={18} /></span>
+              <span style={styles.smsForkToggleText}>
+                <span style={styles.smsForkToggleTitle}>SMS reminders</span>
+                <span style={styles.smsForkToggleHint}>Provided by Florrie. Check availability and try a test.</span>
+              </span>
+              <span style={styles.smsForkToggleArrow}>→</span>
+            </button>
           </div>
           {/* Push notification opt-in */}
           <div style={styles.pushCard}>

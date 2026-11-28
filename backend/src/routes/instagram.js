@@ -48,6 +48,7 @@ import {
   oauthStateSecretProblem,
 } from '../lib/oauth-state.js';
 import logger from '../lib/logger.js';
+import { instagramSignupAvailability } from '../lib/channel-rollout.js';
 
 const router = Router();
 
@@ -134,6 +135,7 @@ router.get('/connect-check', requireAuth, (req, res) => {
   const problems = igConfigProblems();
   res.json({
     ready: problems.length === 0,
+    signup: instagramSignupAvailability(req.beautician, problems.length === 0),
     problems,
     app_id_source: process.env.INSTAGRAM_APP_ID ? 'INSTAGRAM_APP_ID'
       : process.env.META_APP_ID ? 'META_APP_ID (wrong one)' : 'not set',
@@ -149,10 +151,11 @@ router.get('/connect', requireAuth, (req, res) => {
   const problems = igConfigProblems();
   if (!igConfigured() || problems.length) {
     return res.status(503).json({
-      error: problems[0] || 'Instagram is not set up on the server yet.',
-      problems,
+      error: 'Instagram setup is temporarily unavailable. Please check again later.',
     });
   }
+  const signup = instagramSignupAvailability(req.beautician, true);
+  if (!signup.available) return res.status(409).json({ error: signup.message, code: signup.status });
 
   // The app has to tell us where it is running, because the two cases need
   // different endings. Instagram will not render its login inside an embedded

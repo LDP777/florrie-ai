@@ -206,6 +206,7 @@ const inboundSms = (to, from = '+447900000001', body = 'can I move Thursday') =>
 const birdCalls = [];
 
 beforeEach(() => {
+  delete process.env.BIRD_SMS_REGISTRATION_APPROVED;
   state.columns = LEGACY_BEAUTICIAN_COLUMNS;
   state.beauticians = [];
   state.clients = [];
@@ -354,8 +355,8 @@ describe('the shared number can no longer be handed to a tenant', () => {
       body: { sms_inbound_number: SHARED, sms_enabled: true },
     });
 
-    expect(out.status).toBe(400);
-    expect(out.body.error).toMatch(/shared Florrie number/i);
+    expect(out.status).toBe(403);
+    expect(out.body.error).toMatch(/managed by Florrie/i);
     expect(state.beauticians[0].sms_originator).toBe('Florrie');
   });
 
@@ -368,7 +369,7 @@ describe('the shared number can no longer be handed to a tenant', () => {
     });
 
     expect(out.status).toBe(400);
-    expect(out.body.error).toMatch(/shared Florrie number/i);
+    expect(out.body.error).toMatch(/business name/i);
   });
 
   it('refuses a number another salon already receives on', async () => {
@@ -380,41 +381,34 @@ describe('the shared number can no longer be handed to a tenant', () => {
       body: { sms_inbound_number: '+447700900123' },
     });
 
-    expect(out.status).toBe(409);
-    expect(out.body.error).toMatch(/already receives/i);
+    expect(out.status).toBe(403);
+    expect(out.body.error).toMatch(/managed by Florrie/i);
     expect(state.beauticians[1].sms_originator).toBe('Florrie');
   });
 
-  it('accepts her own number, and reports honestly that replies now work', async () => {
+  it('refuses an unverified number even when no other salon has claimed it', async () => {
     const b = salon();
     const out = await run(notificationsRouter, 'put', '/sms/config', {
       beautician: { id: b.id },
       body: { sms_inbound_number: '+447700900123', sms_enabled: true },
     });
 
-    expect(out.status).toBe(200);
-    expect(out.body.two_way).toBe(true);
-    expect(out.body.sms_inbound_number).toBe('+447700900123');
-    // Pre-migration there is one column, so that is where it goes, and inbound
-    // routing reads it from there.
-    expect(state.beauticians[0].sms_originator).toBe('+447700900123');
+    expect(out.status).toBe(403);
+    expect(state.beauticians[0].sms_originator).toBe('Florrie');
 
     await inboundSms('+447700900123');
-    expect(frontDesk.calls).toHaveLength(1);
+    expect(frontDesk.calls).toHaveLength(0);
   });
 
-  it('accepts an empty inbound number, and does not claim 2-way', async () => {
-    // The common case: she has no number of her own. Onboarding used to fill
-    // the shared one in for her here.
+  it('does not let a settings save erase an existing managed route', async () => {
     const b = salon({ sms_originator: '+447700900123' });
     const out = await run(notificationsRouter, 'put', '/sms/config', {
       beautician: { id: b.id },
       body: { sms_inbound_number: null, sms_enabled: true, channel: 'sms' },
     });
 
-    expect(out.status).toBe(200);
-    expect(out.body.two_way).toBe(false);
-    expect(state.beauticians[0].sms_originator).toBe(null);
+    expect(out.status).toBe(403);
+    expect(state.beauticians[0].sms_originator).toBe('+447700900123');
   });
 
   it('reports the sender name, the channel and the number as three separate things', async () => {
@@ -440,5 +434,81 @@ describe('the shared number can no longer be handed to a tenant', () => {
     expect(out.body.schema_split).toBe(false);
     expect(out.body.sms_originator).toBe('Ellindigo');
     expect(out.body.two_way).toBe(false);
+  });
+
+  it('saves only the signed-in salon name and keeps reminder choices intact', async () => {
+    const owner = salon({ client_reminder_prefs: { channel: 'email', reminder_1h: false } });
+    const other = salon({ sms_originator: 'Other Salon' });
+    const out = await run(notificationsRouter, 'put', '/sms/config', {
+      beautician: { id: owner.id }, body: { sms_originator: 'New Salon', beautician_id: other.id },
+    });
+    expect(out.status).toBe(200);
+    expect(owner.sms_originator).toBe('New Salon');
+    expect(other.sms_originator).toBe('Other Salon');
+    expect(owner.client_reminder_prefs).toEqual({ channel: 'email', reminder_1h: false });
+    expect(owner.sms_enabled).toBe(true);
+  });
+
+  it.each([HER_CHANNEL, '+447700900123'])('preserves a legacy dedicated route %s during a name edit', async route => {
+    const owner = salon({ sms_originator: route });
+    const out = await run(notificationsRouter, 'put', '/sms/config', {
+      beautician: { id: owner.id }, body: { sms_originator: 'New Salon' },
+    });
+    expect(out.status).toBe(409);
+    expect(owner.sms_originator).toBe(route);
+  });
+
+  it('blocks new SMS enablement while sender approval is pending', async () => {
+    const owner = salon({ sms_enabled: false });
+    for (const body of [{ sms_enabled: true }, { channel: 'sms' }]) {
+      const out = await run(notificationsRouter, 'put', '/sms/config', { beautician: { id: owner.id }, body });
+      expect(out.status).toBe(409);
+      expect(owner.sms_enabled).toBe(false);
+      expect(owner.client_reminder_prefs).toEqual({});
+    }
+    process.env.BIRD_SMS_REGISTRATION_APPROVED = 'true';
+    const out = await run(notificationsRouter, 'put', '/sms/config', { beautician: { id: owner.id }, body: { sms_enabled: true } });
+    expect(out.status).toBe(200);
+    expect(owner.sms_enabled).toBe(true);
+  });
+
+  it('keeps disabling SMS possible and rejects truthy strings', async () => {
+    const owner = salon();
+    expect((await run(notificationsRouter, 'put', '/sms/config', { beautician: { id: owner.id }, body: { sms_enabled: 'false' } })).status).toBe(400);
+    expect(owner.sms_enabled).toBe(true);
+    expect((await run(notificationsRouter, 'put', '/sms/config', { beautician: { id: owner.id }, body: { sms_enabled: false } })).status).toBe(200);
+    expect(owner.sms_enabled).toBe(false);
+  });
+
+  it('does not let a tenant claim another provider channel', async () => {
+    const owner = salon();
+    expect((await run(notificationsRouter, 'put', '/sms/config', { beautician: { id: owner.id }, body: { sms_channel_id: HER_CHANNEL } })).status).toBe(403);
+    expect(owner.sms_channel_id).toBe(null);
+  });
+
+  it('does not call the provider for a test before sender approval', async () => {
+    const owner = salon();
+    const out = await run(notificationsRouter, 'post', '/sms/test', { beautician: { id: owner.id }, body: { phone: '+447700900123' } });
+    expect(out.status).toBe(409);
+    expect(birdCalls).toHaveLength(0);
+  });
+
+  it('describes a provider acceptance as accepted, never delivered', async () => {
+    process.env.BIRD_SMS_REGISTRATION_APPROVED = 'true';
+    const owner = salon();
+    const out = await run(notificationsRouter, 'post', '/sms/test', { beautician: { id: owner.id }, body: { phone: '+447700900123' } });
+    expect(out.body).toMatchObject({ success: true, status: 'accepted', messageId: 'msg_1' });
+    expect(birdCalls).toHaveLength(1);
+  });
+
+  it('never repeats a test when the provider response is lost', async () => {
+    process.env.BIRD_SMS_REGISTRATION_APPROVED = 'true';
+    const owner = salon();
+    const send = vi.fn(async () => { throw new Error('connection reset'); });
+    vi.stubGlobal('fetch', send);
+    const out = await run(notificationsRouter, 'post', '/sms/test', { beautician: { id: owner.id }, body: { phone: '+447700900123' } });
+    expect(out.status).toBe(502);
+    expect(out.body.error).toMatch(/check your phone/i);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

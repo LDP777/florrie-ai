@@ -57,11 +57,6 @@ export function monthlyMessageUsage(data) {
 }
 
 export function smsSettingsChanges(config, form) {
-  const inbound = form.inbound.replace(/\s/g, '');
-  const next = {
-    sms_originator: form.name.trim() || 'Florrie',
-    sms_inbound_number: (/^\d{7,15}$/.test(inbound) ? `+${inbound}` : inbound) || null,
-    sms_channel_id: form.channel.trim() || null,
-  };
-  return Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== (config[key] || null)));
+  const name = form.name.trim() || 'Florrie';
+  return name !== config.sms_originator ? { sms_originator: name } : {};
 }

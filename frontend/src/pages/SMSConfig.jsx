@@ -1,5 +1,5 @@
 import { PrivateText, PrivateSection, PrivateAmount } from '../contexts/ClientPrivacyContext.jsx';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { ds, type } from '../lib/designSystem.js';
 import { supabase } from '../lib/supabase.js';
@@ -28,12 +28,16 @@ function ReadIssue({ state, label, retry }) {
   </div>;
 }
 
-export default function SMSConfig() {
+export default function SMSConfig({ owner }) {
+  return owner?.id ? <SMSForOwner key={owner.id} owner={owner} /> : null;
+}
+
+function SMSForOwner({ owner }) {
   const [tab, setTab] = useState(0);
   const [config, setConfig] = useState(initialRead);
   const [usage, setUsage] = useState(initialRead);
   const [prefs, setPrefs] = useState(initialRead);
-  const [form, setForm] = useState({ name: '', inbound: '', channel: '' });
+  const [form, setForm] = useState({ name: '' });
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState(null);
   const [testPhone, setTestPhone] = useState('');
@@ -43,15 +47,22 @@ export default function SMSConfig() {
   const reads = useRef({ config: 0, usage: 0, prefs: 0 });
   const savePending = useRef(false);
   const testPending = useRef(false);
+  const blocked = useRef(false);
+  const checkedAuth = useMemo(() => Object.fromEntries(['getSession', 'refreshSession'].map(method => [method, async () => {
+    const result = await supabase.auth[method]();
+    if (blocked.current || result.data?.session?.user?.id !== owner.auth_id) throw new Error('Your account changed. Reopen SMS for your signed-in salon.');
+    return result;
+  }])), [owner.auth_id]);
 
   async function load(kind) {
+    if (blocked.current) return false;
     const revision = ++reads.current[kind];
     const setter = { config: setConfig, usage: setUsage, prefs: setPrefs }[kind];
-    const current = () => mounted.current && revision === reads.current[kind];
+    const current = () => mounted.current && !blocked.current && revision === reads.current[kind];
     setter(previous => ({ ...previous, loading: true, error: null }));
     try {
       const path = { config: '/api/notifications/sms/config', usage: '/api/whatsapp/status', prefs: '/api/notifications/preferences' }[kind];
-      const response = await readAuthenticatedJson({ auth: supabase.auth, url: `${API_BASE}${path}` });
+      const response = await readAuthenticatedJson({ auth: checkedAuth, url: `${API_BASE}${path}` });
       let data = response;
       if (kind === 'usage') data = monthlyMessageUsage(response);
       if (kind === 'prefs') {
@@ -63,17 +74,28 @@ export default function SMSConfig() {
       }
       if (!current()) return;
       setter({ data, error: null, loading: false });
-      if (kind === 'config') setForm({ name: data.sms_originator || 'Florrie', inbound: data.sms_inbound_number || '', channel: data.sms_channel_id || '' });
+      if (kind === 'config') setForm({ name: data.sms_originator || 'Florrie' });
+      return true;
     } catch (error) {
       if (current()) setter(previous => ({ ...previous, loading: false, error: error.message }));
+      return false;
     }
   }
 
   useEffect(() => {
     mounted.current = true;
     load('config'); load('usage'); load('prefs');
-    return () => { mounted.current = false; for (const key of Object.keys(reads.current)) reads.current[key]++; };
-  }, []);
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT' || session?.user?.id && session.user.id !== owner.auth_id) {
+        blocked.current = true;
+        for (const key of Object.keys(reads.current)) reads.current[key]++;
+        const unavailable = { data: null, loading: false, error: 'Your account changed. Reopen SMS for your signed-in salon.' };
+        setConfig(unavailable); setUsage(unavailable); setPrefs(unavailable);
+        setForm({ name: '' }); setTestPhone(''); setTestMsg(null); setSaveMsg(null);
+      }
+    });
+    return () => { listener?.subscription?.unsubscribe(); mounted.current = false; for (const key of Object.keys(reads.current)) reads.current[key]++; };
+  }, [owner.auth_id]);
 
   const cfg = config.data;
   const changes = cfg ? smsSettingsChanges(cfg, form) : {};
@@ -81,63 +103,53 @@ export default function SMSConfig() {
   const edit = (key, value) => { setForm(previous => ({ ...previous, [key]: value })); setSaveMsg(null); };
 
   async function saveConfig() {
-    if (!cfg || cfg.schema_split !== true || !dirty || savePending.current) return;
+    if (!cfg || !dirty || savePending.current) return;
     savePending.current = true;
     setSaving(true); setSaveMsg(null);
     try {
-      if (changes.sms_originator && !/[a-zA-Z]/.test(changes.sms_originator)) {
+      if (changes.sms_originator && !/\p{L}/u.test(changes.sms_originator)) {
         throw new Error('Include a letter in the business name so it cannot be mistaken for a sending number.');
       }
-      const data = await writeSmsSettings({ auth: supabase.auth, url: `${API_BASE}/api/notifications/sms/config`, method: 'PUT', body: changes });
-      if (!mounted.current) return;
-      // The API confirms the write before its routing readback. Preserve fields
-      // this form did not change, including the owner's reminder channel.
-      const saved = { ...cfg, ...changes };
-      saved.two_way = !!saved.sms_inbound_number;
-      setConfig(previous => ({ ...previous, data: saved }));
-      setForm({ name: saved.sms_originator, inbound: saved.sms_inbound_number || '', channel: saved.sms_channel_id || '' });
+      const data = await writeSmsSettings({ auth: checkedAuth, url: `${API_BASE}/api/notifications/sms/config`, method: 'PUT', body: changes });
+      if (!mounted.current || blocked.current) return;
+      const verified = await load('config');
+      if (!verified || !mounted.current || blocked.current) return;
       setSaveMsg({ ok: true, text: data.warnings?.[0] ? `Saved. ${data.warnings[0]}` : 'SMS settings saved.' });
     } catch (error) {
-      if (mounted.current) setSaveMsg({ ok: false, text: error.message });
+      if (mounted.current && !blocked.current) setSaveMsg({ ok: false, text: error.message });
     } finally { savePending.current = false; if (mounted.current) setSaving(false); }
   }
 
   async function sendTest() {
-    if (!testPhone.trim() || testPending.current || dirty) return;
+    if (!cfg?.provider?.available || !testPhone.trim() || testPending.current || dirty) return;
     testPending.current = true;
     setTesting(true); setTestMsg(null);
     const phone = testPhone.trim();
     try {
-      await writeSmsSettings({ auth: supabase.auth, url: `${API_BASE}/api/notifications/sms/test`, method: 'POST', body: { phone } });
-      if (mounted.current) {
+      await writeSmsSettings({ auth: checkedAuth, url: `${API_BASE}/api/notifications/sms/test`, method: 'POST', body: { phone } });
+      if (mounted.current && !blocked.current) {
         setTestMsg({ ok: true, text: `Test accepted for sending to ${phone}. Check the phone to confirm it arrived.` });
         load('usage');
       }
     } catch (error) {
-      if (mounted.current) setTestMsg({ ok: false, text: error.message });
+      if (mounted.current && !blocked.current) setTestMsg({ ok: false, text: error.message });
     } finally { testPending.current = false; if (mounted.current) setTesting(false); }
   }
 
-  const replyReady = !!cfg?.two_way && !!cfg?.sms_channel_id;
+  const replyReady = !!cfg?.two_way;
   const selectedChannel = prefs.data?.channel || (prefs.data ? 'whatsapp' : null);
   const channelName = { sms: 'SMS', whatsapp: 'WhatsApp', email: 'Email' }[selectedChannel];
   const preferenceLink = <Link to="/settings?section=notifications" style={linkStyle}>Reminder preferences</Link>;
 
   return <div style={ds.page}>
-    <PageHeader title="SMS" subtitle="Text messages, reminders and replies" />
+    <PageHeader title="SMS" subtitle="Reminders, provided by Florrie" />
     <div style={{ ...ds.card, marginBottom: 16 }}>
       <ReadIssue state={config} label="SMS setup" retry={() => load('config')} />
       {cfg && <>
-        <h2 style={type.heading}>{cfg.bird_configured ? 'Check SMS sending with a test' : 'SMS setup needs attention'}</h2>
-        <p style={type.bodySmall}>{cfg.bird_configured
-          ? 'Send a test from Settings to check that messages reach your phone.'
-          : 'Contact Florrie support to finish setting up SMS.'}</p>
-        <p style={type.bodySmall}>{cfg.schema_split !== true ? 'Your reply setup needs checking before sending details can be changed.' : replyReady
-          ? `Your reply number is ${cfg.sms_inbound_number}.`
-          : 'Replies to the shared Florrie number do not reach your inbox.'}</p>
-        {cfg.two_way && !cfg.sms_channel_id && <p style={{ ...type.bodySmall, color: 'var(--warning)' }}>
-          Your reply number is saved, but outgoing texts still use the shared number. Finish the dedicated number setup before inviting clients to reply.
-        </p>}
+        <h2 style={type.heading}>{cfg.provider?.available ? 'Check your SMS connection' : 'SMS approval in progress'}</h2>
+        <p style={type.bodySmall}>{cfg.provider?.message || 'We could not verify SMS readiness. Check again before relying on it.'}</p>
+        <p style={type.bodySmall}>{replyReady ? `Replies go to your Florrie Inbox via ${cfg.sms_inbound_number}.` : 'Texts use Florrie’s sending number. Clients manage their appointment through the booking link; replies to that number do not reach your Inbox.'}</p>
+        <button style={ds.btnSecondary} disabled={config.loading} onClick={() => load('config')}>Check SMS status</button>
       </>}
     </div>
 
@@ -173,7 +185,7 @@ export default function SMSConfig() {
       <h3 style={{ ...type.heading, marginTop: 24 }}>Receiving replies</h3>
       <p style={type.bodySmall}>{replyReady
         ? 'A dedicated sending channel and reply number are saved. Incoming texts use your usual Florrie reply controls.'
-        : 'The shared sending number is one-way. If you already have a dedicated Bird number, its setup is under Settings. Ask Florrie support before changing it.'}</p>
+        : 'Use the booking link for changes to an appointment, or your connected Instagram or WhatsApp for conversations.'}</p>
     </div>}
 
     {tab === 1 && <div>
@@ -201,25 +213,17 @@ export default function SMSConfig() {
           <h2 style={type.heading}>Sending details</h2>
           <p style={type.bodySmall}>To change the channel used for reminders, open your reminder preferences.</p>
           {preferenceLink}
-          {cfg.schema_split !== true && <p role="status" style={type.bodySmall}>Sending details are read-only until Florrie support checks this older SMS setup. Your saved setup has not changed.</p>}
-          <fieldset disabled={saving || testing || cfg.schema_split !== true} style={{ border: 0, padding: 0, margin: '20px 0 12px', minWidth: 0 }}>
+          <fieldset disabled={saving || testing} style={{ border: 0, padding: 0, margin: '20px 0 12px', minWidth: 0 }}>
             <label htmlFor="sms-name" style={ds.inputLabel}>Business name in messages</label>
-            <p style={type.bodySmall}>Up to 11 letters and numbers. This signs off your messages; it does not change your sending number.</p>
-            <input id="sms-name" style={inputStyle} value={form.name} onChange={event => edit('name', event.target.value.replace(/[^a-zA-Z0-9 ]/g, '').slice(0, 11))} />
-            <details style={{ marginTop: 20 }}>
-              <summary style={{ cursor: 'pointer', minHeight: 44, ...type.body }}>Advanced: dedicated number setup</summary>
-              <p style={type.bodySmall}>Only change these if you already have a dedicated Bird number. Leave both empty to keep the shared sending number. Changing routing can affect client replies.</p>
-              <label htmlFor="sms-inbound" style={ds.inputLabel}>Dedicated reply number</label>
-              <input id="sms-inbound" style={inputStyle} inputMode="tel" placeholder="+447700900123" value={form.inbound} onChange={event => edit('inbound', event.target.value.replace(/[^0-9+ ]/g, '').slice(0, 20))} />
-              <label htmlFor="sms-channel" style={{ ...ds.inputLabel, marginTop: 16 }}>Bird channel ID</label>
-              <input id="sms-channel" style={inputStyle} value={form.channel} onChange={event => edit('channel', event.target.value.trim().slice(0, 36))} />
-            </details>
+            <p style={type.bodySmall}>This name appears in message examples. Your sending number is managed by Florrie.</p>
+            <input id="sms-name" style={inputStyle} value={form.name} onChange={event => edit('name', event.target.value.slice(0, 50))} />
+
           </fieldset>
-          <button onClick={saveConfig} disabled={saving || testing || !dirty || cfg.schema_split !== true} style={ds.btnPrimary}>{saving ? 'Saving…' : 'Save SMS settings'}</button>
+          <button onClick={saveConfig} disabled={saving || testing || !dirty} style={ds.btnPrimary}>{saving ? 'Saving…' : 'Save SMS settings'}</button>
           {dirty && <p style={type.bodySmall}>You have unsaved changes.</p>}
           {saveMsg && <p role={saveMsg.ok ? 'status' : 'alert'} style={{ ...type.bodySmall, color: saveMsg.ok ? 'var(--success)' : 'var(--danger)' }}>{saveMsg.text}</p>}
         </div>
-        {cfg.bird_configured && <PrivateSection placeholder="Test recipient details hidden"><div style={ds.card}>
+        {cfg.provider?.available && <PrivateSection placeholder="Test recipient details hidden"><div style={ds.card}>
           <h2 style={type.heading}>Check a test message</h2>
           <p style={type.bodySmall}>Send one text to your own phone using the saved setup. It counts towards your message usage.</p>
           {dirty && <p style={type.bodySmall}>Save your changes before sending a test.</p>}

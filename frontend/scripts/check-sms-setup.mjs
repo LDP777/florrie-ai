@@ -11,10 +11,10 @@ import {createRoot} from 'react-dom/client';
 import {BrowserRouter} from 'react-router-dom';
 import SMSConfig from './src/pages/SMSConfig.jsx';
 window.fixture={token:'expired-sdk-token',refreshes:0,requests:[],faults:{},pending:{},
- config:{bird_configured:true,sms_originator:'Demo Salon',sms_inbound_number:'+447700900123',sms_channel_id:'11111111-1111-4111-8111-111111111111',two_way:true,schema_split:true,sms_enabled:true,channel:'email'},
+ config:{bird_configured:true,provider:{available:true,status:'ready_for_test',message:'SMS is provided by Florrie. Send a test to your phone before using it.'},sms_originator:'Demo Salon',sms_inbound_number:'+447700900123',sms_channel_id:'11111111-1111-4111-8111-111111111111',two_way:true,schema_split:true,sms_enabled:true,channel:'email'},
  usage:{sms_sent:7,whatsapp_sent:4,total_sent:11,free_limit:120,remaining:109,overage_total_pence:0,month:'2026-09-01'},
  prefs:{channel:'email',reminder_1h:false,rebook_nudge:false},
- mount(){this.root ||= createRoot(document.getElementById('root'));this.root.render(<React.StrictMode><BrowserRouter><SMSConfig/></BrowserRouter></React.StrictMode>);}
+ mount(){this.root ||= createRoot(document.getElementById('root'));this.root.render(<React.StrictMode><BrowserRouter><SMSConfig owner={{id:'synthetic-salon',auth_id:'synthetic-owner'}}/></BrowserRouter></React.StrictMode>);}
 };
 localStorage.setItem('sb-fixture-auth-token',JSON.stringify({access_token:'stale-storage-token'}));
 window.fetch=async(url,options={})=>{
@@ -51,8 +51,9 @@ const bundle = await build({
   plugins: [{ name: 'synthetic-session', setup(b) {
     b.onResolve({ filter: /\/lib\/(supabase|config)\.js$/ }, args => ({ path: args.path.split('/').pop(), namespace: 'stub' }));
     b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ loader: 'js', contents: args.path === 'config.js' ? 'export const API_BASE="";' : `export const supabase={auth:{
-      async getSession(){if(window.fixture.sessionHang)return new Promise(()=>{});return {data:{session:{access_token:window.fixture.token}}};},
-      async refreshSession(){window.fixture.refreshes++;await new Promise(r=>setTimeout(r,20));window.fixture.token='refreshed-sdk-token';return {data:{session:{access_token:window.fixture.token}}};}
+      async getSession(){if(window.fixture.sessionHang)return new Promise(()=>{});return {data:{session:{access_token:window.fixture.token,user:{id:'synthetic-owner'}}}};},
+      async refreshSession(){window.fixture.refreshes++;await new Promise(r=>setTimeout(r,20));window.fixture.token='refreshed-sdk-token';return {data:{session:{access_token:window.fixture.token,user:{id:'synthetic-owner'}}}};},
+      onAuthStateChange(callback){window.fixture.authChange=callback;return {data:{subscription:{unsubscribe(){}}}};}
     }};` }));
   } }],
 });
@@ -84,7 +85,7 @@ try {
  await page.getByRole('tab',{name:'Message examples',exact:true}).click();
  assert.equal(await page.getByRole('region',{name:'1-hour reminder'}).getByText('Off',{exact:true}).count(),1);
  await page.getByRole('tab',{name:'Settings',exact:true}).click();
- assert.equal(await page.getByLabel('Dedicated reply number',{exact:true}).isVisible(),false,'advanced routing starts collapsed');
+ assert.equal(await page.getByLabel('Dedicated reply number',{exact:true}).count(),0,'artists never enter provider routes');
  await page.getByLabel('Business name in messages').fill('New Salon');
  await page.evaluate(()=>{fixture.faults['PUT /api/notifications/sms/config']=500;});
  await page.getByRole('button',{name:'Save SMS settings'}).click();
@@ -132,15 +133,19 @@ try {
  await start(()=>{fixture.usage=null;fixture.faults['GET /api/notifications/sms/config']=500;});
  await page.getByRole('button',{name:'Retry SMS setup',exact:true}).waitFor();
  await page.getByRole('button',{name:'Retry message usage'}).waitFor();
- assert.equal(await page.getByText('Check SMS sending with a test',{exact:true}).count(),0);
+ assert.equal(await page.getByText('Check your SMS connection',{exact:true}).count(),0);
  await page.evaluate(()=>{delete fixture.faults['GET /api/notifications/sms/config'];});
  await page.getByRole('button',{name:'Retry SMS setup',exact:true}).click();
- await page.getByText('Check SMS sending with a test',{exact:true}).waitFor();
- // Older schema cannot let a sender-name edit overwrite a live reply number.
+ await page.getByText('Check your SMS connection',{exact:true}).waitFor();
+ // Legacy schema still permits cosmetic settings; route writes are never sent.
  await start(()=>{fixture.config.schema_split=false;});
  await page.getByRole('tab',{name:'Settings',exact:true}).click();
- await page.getByText(/Sending details are read-only/).waitFor();
- assert.equal(await page.getByLabel('Business name in messages').isDisabled(),true);
+ assert.equal(await page.getByLabel('Business name in messages').isDisabled(),false);
+ assert.equal(await page.getByLabel('Dedicated reply number').count(),0);
+ await start(()=>{fixture.config.provider={available:false,status:'approval_pending',message:'SMS is awaiting sender approval. There is nothing you need to connect.'};});
+ await page.getByText('SMS approval in progress',{exact:true}).waitFor();
+ await page.getByRole('tab',{name:'Settings',exact:true}).click();
+ assert.equal(await page.getByRole('button',{name:'Send test SMS'}).count(),0);
  // Ambiguous test send is never automatically repeated or described as delivered.
  await start();
  await page.getByRole('tab',{name:'Settings',exact:true}).click();
@@ -164,7 +169,10 @@ try {
  await page.evaluate(()=>{fixture.sessionHang=false;});
  await page.getByRole('button',{name:'Retry SMS setup',exact:true}).click();
  await page.clock.runFor(50);
- await page.getByText('Check SMS sending with a test',{exact:true}).waitFor();
+ await page.getByText('Check your SMS connection',{exact:true}).waitFor();
+ await page.evaluate(()=>fixture.authChange('SIGNED_OUT',null));
+ await page.getByRole('alert').filter({hasText:'Your account changed'}).first().waitFor();
+ assert.equal(await page.getByText('Demo Salon',{exact:true}).count(),0);
  assert.deepEqual(errors,[]);
  console.log('PASS: SMS session refresh and timeout recovery; unknown usage/preferences; retained edits; narrow saves; channel preservation; safe legacy setup; explicit-only test sends; mobile real-page rendering');
 } finally { await browser?.close();await new Promise(resolve=>server.close(resolve)); }

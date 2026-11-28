@@ -293,7 +293,7 @@ vi.mock('@anthropic-ai/sdk', () => ({
   default: class { constructor() { this.messages = { create: async () => ({ content: [{ text: 'caption' }] }) }; } },
 }));
 vi.mock('../../src/middleware/auth.js', () => ({
-  requireAuth: (req, _res, next) => { req.beautician = { id: currentBeauticianId }; next(); },
+  requireAuth: (req, _res, next) => { req.beautician = db.beauticians.find(row => row.id === currentBeauticianId) || { id: currentBeauticianId }; next(); },
 }));
 
 let currentBeauticianId = 'b-ellie';
@@ -394,6 +394,8 @@ function seedConnected(over = {}) {
 }
 
 beforeEach(() => {
+  delete process.env.INSTAGRAM_PUBLIC_SIGNUP_ENABLED;
+  delete process.env.INSTAGRAM_SIGNUP_ALLOWLIST;
   resetSchema();
   for (const k of Object.keys(db)) db[k] = [];
   logs.warn.length = 0; logs.error.length = 0; logs.info.length = 0;
@@ -408,6 +410,25 @@ beforeEach(() => {
  * VIDEO 1, STEP 1: connecting the account
  * ======================================================================== */
 describe('connect: every id the login reports is kept, not one guess', () => {
+  it('reports pending public approval and refuses to start an unsupported new connection', async () => {
+    const check = await get('/api/instagram/connect-check');
+    expect(check.body.signup).toMatchObject({ available: false, status: 'approval_pending' });
+    const response = await get('/api/instagram/connect');
+    expect(response.status).toBe(409);
+    expect(response.body.url).toBeUndefined();
+    expect(graphCalls).toHaveLength(0);
+  });
+
+  it('allows existing salons to reconnect and an exact pilot salon to test', async () => {
+    seedConnected();
+    expect((await get('/api/instagram/connect')).status).toBe(200);
+    db.beauticians = [];
+    process.env.INSTAGRAM_SIGNUP_ALLOWLIST = currentBeauticianId;
+    expect((await get('/api/instagram/connect')).status).toBe(200);
+    currentBeauticianId = 'another-salon';
+    expect((await get('/api/instagram/connect')).status).toBe(409);
+  });
+
   function stubHappyOAuth({ username = 'ellindigo' } = {}) {
     graph['api.instagram.com/oauth/access_token'] = () => ok({ access_token: 'short-tok', user_id: IG_APP_SCOPED_ID });
     graph['graph.instagram.com/access_token'] = () => ok({ access_token: 'long-tok', expires_in: 5183944 });

@@ -646,7 +646,7 @@ function OwnerApp() {
             <Route path="/locations" element={<PlanGate feature="multi_location"><MultiLocation /></PlanGate>} />
             <Route path="/connections" element={<MessageConnections />} />
             <Route path="/integrations" element={<Integrations />} />
-            <Route path="/sms" element={<PlanGate feature="sms"><SMSConfig /></PlanGate>} />
+            <Route path="/sms" element={<PlanGate feature="sms"><SMSConfig owner={beautician} /></PlanGate>} />
             {/* /messaging kept: it is the target of Clients "Message all" + Integrations, not a true orphan */}
             <Route path="/messaging" element={<Messaging />} />
             <Route path="/api-settings" element={<APISettings />} />

@@ -14,7 +14,7 @@ test('monthly usage requires real combined counts, and preserves a genuine zero'
 test('saving a name never writes routing, sms enablement or reminder preferences', () => {
   const saved = { sms_originator: 'Salon', sms_inbound_number: '+447700900123', sms_channel_id: 'existing-channel', sms_enabled: true, channel: 'email' };
   assert.deepEqual(smsSettingsChanges(saved, { name: 'New Salon', inbound: '+447700 900123', channel: 'existing-channel' }), { sms_originator: 'New Salon' });
-  assert.deepEqual(smsSettingsChanges(saved, { name: 'Salon', inbound: '', channel: '' }), { sms_inbound_number: null, sms_channel_id: null });
+  assert.deepEqual(smsSettingsChanges(saved, { name: 'Salon', inbound: '', channel: '' }), {});
 });
 
 test('writes use SDK session once and never replay a 401 or rejected provider send', async () => {

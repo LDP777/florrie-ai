@@ -31,10 +31,12 @@ function ConnectionsForOwner({ owner }) {
     await Promise.allSettled([
       ['instagram', '/api/instagram/status'], ['whatsapp', '/api/whatsapp/status'],
       ['signup', '/api/whatsapp/embedded/availability'],
+      ['instagramSignup', '/api/instagram/connect-check'], ['sms', '/api/notifications/sms/config'],
     ].map(async ([key, path]) => {
       try {
         const data = await readAuthenticatedJson({ auth: checkedAuth, url: `${API_BASE}${path}` });
-        if (typeof data?.[key === 'signup' ? 'available' : 'connected'] !== 'boolean') throw new Error('Incomplete connection status');
+        const check = key === 'sms' ? data?.provider?.available : key === 'instagramSignup' ? data?.signup?.available : data?.[key === 'signup' ? 'available' : 'connected'];
+        if (typeof check !== 'boolean') throw new Error('Incomplete connection status');
         if (alive.current && generation.current === version) setChannels(previous => ({ ...previous, [key]: { data } }));
       } catch {
         if (alive.current && generation.current === version) setChannels(previous => ({ ...previous, [key]: { error: true } }));
@@ -46,7 +48,7 @@ function ConnectionsForOwner({ owner }) {
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT' || session?.user?.id && session.user.id !== owner.auth_id) {
         blocked.current = true; generation.current++;
-        setChannels({ instagram: { error: true }, whatsapp: { error: true }, signup: { error: true } });
+        setChannels({ instagram: { error: true }, whatsapp: { error: true }, signup: { error: true }, instagramSignup: { error: true }, sms: { error: true } });
         setError('Your account changed. Reopen connections for your signed-in salon.');
       }
     });
@@ -71,6 +73,7 @@ function ConnectionsForOwner({ owner }) {
     finally { if (alive.current) setBusy(false); }
   }
   const ig = channels.instagram?.data, wa = channels.whatsapp?.data, signup = channels.signup?.data;
+  const igSignup = channels.instagramSignup?.data?.signup, sms = channels.sms?.data;
   const igVerified = ig?.connected && ig.token_valid === true && ig.webhook_subscribed === true;
   const igLabel = !channels.instagram ? 'Checking…' : channels.instagram.error ? 'Couldn’t check' : ig?.needs_reconnect ? 'Reconnect needed' : igVerified ? 'Access verified' : ig?.connected ? 'Check connection' : 'Not connected';
   const waLabel = !channels.whatsapp ? 'Checking…' : channels.whatsapp.error ? 'Couldn’t check' : wa?.retry_exhausted ? 'Needs attention' : wa?.pending_activation ? 'Finishing setup' : wa?.connected ? 'Connection saved' : 'Not connected';
@@ -85,10 +88,17 @@ function ConnectionsForOwner({ owner }) {
         <p className="mc-detail">{ig?.connected ? ig.page_name ? `Connected account: @${ig.page_name.replace(/^@/, '')}` : 'Your salon’s Instagram account is saved.' : 'Bring client DMs into Inbox and publish the posts you approve.'}</p>
         {igVerified ? <p className="mc-detail">Account access and message setup checked. Send an enquiry from another Instagram account, then open Inbox to check it arrived.</p> : <ol className="mc-steps"><li>Use an Instagram Business or Creator account.</li><li>Sign in with Instagram and approve Florrie’s access.</li><li>Check a test enquiry in your Florrie Inbox.</li></ol>}
         {ig?.connected && !igVerified && <p className="mc-note">{ig.needs_reconnect ? 'Instagram access has expired or been removed. Reconnect this account.' : 'We haven’t verified both account access and incoming messages. Check again or review the connection in Settings.'}</p>}
-        {!ig?.connected && <p className="mc-detail">Access for new salons is awaiting Meta’s approval. If Meta says your account is not eligible yet, keep using Instagram and check back here.</p>}
-        <div className="mc-actions">{igVerified ? <Link className="mc-action" to="/inbox">Open Inbox <span aria-hidden="true">→</span></Link> : <Button onClick={connectInstagram} disabled={busy || !channels.instagram || !!channels.instagram.error}>{busy ? 'Opening Instagram…' : ig?.connected ? 'Reconnect Instagram' : 'Connect Instagram'}</Button>}</div>
+        {!ig?.connected && <p className="mc-detail">{igSignup?.message || 'Checking whether this account can connect…'}</p>}
+        {channels.instagramSignup?.error && <p className="mc-note">Couldn’t check sign-in availability. Tap Check connections to try again.</p>}
+        <div className="mc-actions">{igVerified ? <Link className="mc-action" to="/inbox">Open Inbox <span aria-hidden="true">→</span></Link> : <Button onClick={connectInstagram} disabled={busy || !channels.instagram || !!channels.instagram.error || !igSignup?.available}>{busy ? 'Opening Instagram…' : igSignup?.status === 'approval_pending' ? 'Awaiting Meta approval' : ig?.connected ? 'Reconnect Instagram' : 'Connect Instagram'}</Button>}</div>
         {ig?.connected && !blocked.current && <ChannelProof ownerId={owner.id} channel="instagram" auth={checkedAuth}/>}
         <Link className="mc-action" to="/settings?section=ai">Reply settings <span aria-hidden="true">→</span></Link>
+      </section>
+      <section className="mc-card" aria-label="SMS reminders">
+        <div className="mc-heading"><span className="mc-icon"><Icon name="mail" size={23}/></span><div><h2>SMS reminders</h2><span className="mc-status">{!channels.sms ? 'Checking…' : channels.sms.error ? 'Couldn’t check' : sms?.provider?.available ? 'Ready for a test' : 'Approval in progress'}</span></div></div>
+        <p className="mc-detail">{sms?.provider?.message || 'Florrie provides the sending service. You do not need another account.'}</p>
+        <p className="mc-detail">Use texts for appointment reminders, including when WhatsApp cannot deliver. Clients can make changes through their booking link.</p>
+        <Link className="mc-action" to="/sms">Check SMS setup <span aria-hidden="true">→</span></Link>
       </section>
       <section className="mc-card" aria-label="WhatsApp connection">
         <div className="mc-heading"><span className="mc-icon"><Icon name="chat" size={23}/></span><div><h2>WhatsApp</h2><span className="mc-status">{waLabel}</span></div></div>
