@@ -7,6 +7,7 @@ import { API_BASE } from '../lib/config.js';
 import { readAuthenticatedJson } from '../lib/authenticated-json.js';
 import { monthlyMessageUsage, smsSettingsChanges, writeSmsSettings } from '../lib/sms-settings.js';
 import PageHeader from '../components/ui/PageHeader.jsx';
+import Button from '../components/ui/Button.jsx';
 
 const tabs = ['Overview', 'Message examples', 'Settings'];
 const initialRead = { loading: true, error: null, data: null };
@@ -43,6 +44,8 @@ function SMSForOwner({ owner }) {
   const [testPhone, setTestPhone] = useState('');
   const [testing, setTesting] = useState(false);
   const [testMsg, setTestMsg] = useState(null);
+  const [deliveryId, setDeliveryId] = useState(null);
+  const [checkingDelivery, setCheckingDelivery] = useState(false);
   const mounted = useRef(false);
   const reads = useRef({ config: 0, usage: 0, prefs: 0 });
   const savePending = useRef(false);
@@ -69,7 +72,7 @@ function SMSForOwner({ owner }) {
         data = response?.client_reminder_prefs;
         if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Please try again.');
       }
-      if (kind === 'config' && (!data || typeof data.bird_configured !== 'boolean' || typeof data.sms_originator !== 'string')) {
+      if (kind === 'config' && (!data || (typeof data.provider?.configured !== 'boolean' && typeof data.bird_configured !== 'boolean') || typeof data.sms_originator !== 'string')) {
         throw new Error('Please try again.');
       }
       if (!current()) return;
@@ -91,7 +94,7 @@ function SMSForOwner({ owner }) {
         for (const key of Object.keys(reads.current)) reads.current[key]++;
         const unavailable = { data: null, loading: false, error: 'Your account changed. Reopen SMS for your signed-in salon.' };
         setConfig(unavailable); setUsage(unavailable); setPrefs(unavailable);
-        setForm({ name: '' }); setTestPhone(''); setTestMsg(null); setSaveMsg(null);
+        setForm({ name: '' }); setTestPhone(''); setTestMsg(null); setDeliveryId(null); setSaveMsg(null);
       }
     });
     return () => { listener?.subscription?.unsubscribe(); mounted.current = false; for (const key of Object.keys(reads.current)) reads.current[key]++; };
@@ -121,19 +124,33 @@ function SMSForOwner({ owner }) {
   }
 
   async function sendTest() {
-    if (!cfg?.provider?.available || !testPhone.trim() || testPending.current || dirty) return;
+    if (!(cfg?.provider?.test_available ?? cfg?.provider?.available) || !testPhone.trim() || testPending.current || checkingDelivery || dirty) return;
     testPending.current = true;
-    setTesting(true); setTestMsg(null);
+    setTesting(true); setTestMsg(null); setDeliveryId(null);
     const phone = testPhone.trim();
     try {
-      await writeSmsSettings({ auth: checkedAuth, url: `${API_BASE}/api/notifications/sms/test`, method: 'POST', body: { phone } });
+      const result = await writeSmsSettings({ auth: checkedAuth, url: `${API_BASE}/api/notifications/sms/test`, method: 'POST', body: { phone } });
       if (mounted.current && !blocked.current) {
         setTestMsg({ ok: true, text: `Test accepted for sending to ${phone}. Check the phone to confirm it arrived.` });
+        setDeliveryId(result.deliveryId || null);
         load('usage');
       }
     } catch (error) {
       if (mounted.current && !blocked.current) setTestMsg({ ok: false, text: error.message });
     } finally { testPending.current = false; if (mounted.current) setTesting(false); }
+  }
+
+  async function checkDelivery() {
+    if (!deliveryId || checkingDelivery) return;
+    setCheckingDelivery(true);
+    try {
+      const result = await readAuthenticatedJson({ auth: checkedAuth, url: `${API_BASE}/api/notifications/sms/delivery/${encodeURIComponent(deliveryId)}` });
+      if (mounted.current && !blocked.current) setTestMsg({ ok: result.status === 'delivered', text:
+        result.status === 'delivered' ? 'The network confirmed delivery. Check that you can see the text on your phone.'
+          : result.status === 'failed' ? 'The network could not deliver this text.'
+            : 'Delivery is not confirmed yet. Check your phone before sending again.' });
+    } catch (error) { if (mounted.current && !blocked.current) setTestMsg({ ok: false, text: error.message }); }
+    finally { if (mounted.current) setCheckingDelivery(false); }
   }
 
   const replyReady = !!cfg?.two_way;
@@ -146,9 +163,11 @@ function SMSForOwner({ owner }) {
     <div style={{ ...ds.card, marginBottom: 16 }}>
       <ReadIssue state={config} label="SMS setup" retry={() => load('config')} />
       {cfg && <>
-        <h2 style={type.heading}>{cfg.provider?.available ? 'Check your SMS connection' : 'SMS approval in progress'}</h2>
+        <h2 style={type.heading}>{cfg.provider?.available ? 'Check your SMS connection' : cfg.provider?.status === 'testing' ? 'SMS testing in progress' : 'SMS approval in progress'}</h2>
         <p style={type.bodySmall}>{cfg.provider?.message || 'We could not verify SMS readiness. Check again before relying on it.'}</p>
-        <p style={type.bodySmall}>{replyReady ? `Replies go to your Florrie Inbox via ${cfg.sms_inbound_number}.` : 'Texts use Florrie’s sending number. Clients manage their appointment through the booking link; replies to that number do not reach your Inbox.'}</p>
+        <p style={type.bodySmall}>{replyReady ? `Replies go to your Florrie Inbox via ${cfg.sms_inbound_number}.` : cfg.sender_type === 'name'
+          ? 'Texts come from Florrie and name your salon. Clients use their booking link to make changes; this sender cannot receive replies.'
+          : 'Texts use Florrie’s sending number. Clients manage their appointment through the booking link; replies to that number do not reach your Inbox.'}</p>
         <button style={ds.btnSecondary} disabled={config.loading} onClick={() => load('config')}>Check SMS status</button>
       </>}
     </div>
@@ -223,14 +242,15 @@ function SMSForOwner({ owner }) {
           {dirty && <p style={type.bodySmall}>You have unsaved changes.</p>}
           {saveMsg && <p role={saveMsg.ok ? 'status' : 'alert'} style={{ ...type.bodySmall, color: saveMsg.ok ? 'var(--success)' : 'var(--danger)' }}>{saveMsg.text}</p>}
         </div>
-        {cfg.provider?.available && <PrivateSection placeholder="Test recipient details hidden"><div style={ds.card}>
+        {(cfg.provider?.test_available ?? cfg.provider?.available) && <PrivateSection placeholder="Test recipient details hidden"><div style={ds.card}>
           <h2 style={type.heading}>Check a test message</h2>
           <p style={type.bodySmall}>Send one text to your own phone using the saved setup. It counts towards your message usage.</p>
           {dirty && <p style={type.bodySmall}>Save your changes before sending a test.</p>}
           <label htmlFor="sms-test" style={ds.inputLabel}>Your phone number</label>
           <input id="sms-test" inputMode="tel" style={inputStyle} placeholder="+447700900000" value={testPhone} disabled={testing} onChange={event => setTestPhone(event.target.value)} />
-          <button onClick={sendTest} disabled={testing || saving || dirty || !testPhone.trim()} style={{ ...ds.btnPrimary, marginTop: 12 }}>{testing ? 'Sending…' : 'Send test SMS'}</button>
+          <button onClick={sendTest} disabled={testing || checkingDelivery || saving || dirty || !testPhone.trim()} style={{ ...ds.btnPrimary, marginTop: 12 }}>{testing ? 'Sending…' : 'Send test SMS'}</button>
           {testMsg && <p role={testMsg.ok ? 'status' : 'alert'} style={{ ...type.bodySmall, color: testMsg.ok ? 'var(--success)' : 'var(--danger)' }}>{testMsg.text}</p>}
+          {deliveryId && <Button variant="secondary" onClick={checkDelivery} disabled={checkingDelivery || testing}>{checkingDelivery ? 'Checking…' : 'Check delivery'}</Button>}
         </div></PrivateSection>}
       </>}
     </div>}

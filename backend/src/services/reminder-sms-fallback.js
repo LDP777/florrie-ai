@@ -90,15 +90,16 @@ async function attemptSms(row, sendSms) {
       clientId: claim.client_id, messageType: claim.message_type, singleAttempt: true });
   } catch (err) {
     const state = err.deliveryUnknown ? 'sms_unknown' : 'sms_failed';
-    const updated = await change(claim, { state });
+    const updated = await change(claim, { state, sms_message_id: err.smsMessageId || null });
     if (updated) await activity(updated, 'failed', err.deliveryUnknown
       ? 'Please check this reminder: the text provider has not confirmed whether it was sent.'
       : 'The appointment reminder could not be sent by text. Please contact the client.');
     return null;
   }
   const updated = await change(claim, { state: result ? 'sms_sent' : 'sms_failed', sms_message_id: result?.id || null });
-  if (updated) await activity(updated, result ? 'success' : 'failed', result
-    ? (claim.whatsapp_message_id ? 'WhatsApp could not deliver the appointment reminder. Sent it by text instead.' : 'Appointment reminder sent by text.')
+  if (updated) await activity(updated, result?.provider === 'smsworks' ? 'pending' : result ? 'success' : 'failed', result
+    ? (result.provider === 'smsworks' ? 'Text reminder accepted. Waiting for delivery confirmation.'
+      : claim.whatsapp_message_id ? 'WhatsApp could not deliver the appointment reminder. Sent it by text instead.' : 'Appointment reminder sent by text.')
     : 'The appointment reminder could not be sent by text. Please contact the client.');
   return result ? { channel: 'sms', result } : null;
 }

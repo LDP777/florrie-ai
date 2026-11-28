@@ -28,6 +28,8 @@ import { apiPublicBase } from '../lib/public-url.js';
 import { salonEmail } from './salon-email.js';
 import { sendTrackedReminder, processReminderSmsFallbacks } from './reminder-sms-fallback.js';
 import { applyWhatsAppStatuses } from './delivery-receipts.js';
+import { sendTrackedSmsWorks, checkSmsDeliveries } from './sms-deliveries.js';
+import { smsWorksTrialAllowed } from './sms-works.js';
 
 /**
  * Where the booking pages live. Every other service in this directory falls
@@ -344,6 +346,30 @@ export async function readSmsRouting(beauticianId) {
 }
 
 export async function sendSMS({ to, body, beauticianId, originator, messageType = 'general', clientId = null, skipThreadLog = false, singleAttempt = false }) {
+  if (process.env.SMS_PROVIDER === 'smsworks' || messageType === 'connection_test' && process.env.SMS_WORKS_JWT && smsWorksTrialAllowed(beauticianId, toE164(to))) {
+    try {
+      // An alpha sender cannot accept STOP replies. Marketing stays off on
+      // this new route until a supported opt-out route is in place.
+      if (isMarketingSmsType(messageType)) return null;
+      const { data: salon, error } = await supabase.from('beauticians').select('business_name, first_name').eq('id', beauticianId).maybeSingle();
+      if (error || !salon) throw new Error('Could not identify the salon for this text.');
+      const name = salon.business_name || salon.first_name || 'Your salon';
+      const text = messageType === 'connection_test' ? deDash(body)
+        : `${name}: ${deDash(body)}\nNo SMS replies. Use your booking link or contact the salon.`;
+      const result = await sendTrackedSmsWorks({ phone: toE164(to), body: text, owner: beauticianId, messageType });
+      // Once accepted, failure in logging/metering must never repeat the POST.
+      if (messageType !== 'ai_reply' && !skipThreadLog) await logOutboundToThread({ beauticianId, to, clientId, channel: 'sms', body: text, providerMessageId: result.id });
+      try { await trackSMSUsage(beauticianId); await trackSmsInMonthlyQuota(beauticianId); }
+      catch { logger.error({ beauticianId }, 'SMS metering failed after provider acceptance'); }
+      return result;
+    } catch (err) {
+      if (singleAttempt) throw err;
+      logger.warn({ beauticianId, deliveryUnknown: !!err.deliveryUnknown }, 'SMS Works did not confirm the send');
+      await logSendFailure({ beauticianId, to, channel: 'text message', detail: err.message });
+      return null;
+    }
+  }
+  if (process.env.SMS_PROVIDER && process.env.SMS_PROVIDER !== 'bird') return null;
   if (!BIRD_API_KEY) {
     logger.debug('Bird not configured, skipping SMS');
     return null;
@@ -2310,7 +2336,9 @@ export async function notifyReminder24h(appointmentId) {
 }
 
 export async function retryReminderSms(providerIds = null) {
-  return processReminderSmsFallbacks(sendSMS, providerIds);
+  const result = await processReminderSmsFallbacks(sendSMS, providerIds);
+  if (!providerIds) await checkSmsDeliveries();
+  return result;
 }
 
 /**

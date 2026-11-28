@@ -12,6 +12,8 @@ import { authorship } from '../lib/authorship.js';
 import { requireCronKey } from '../middleware/security.js';
 import rateLimit from 'express-rate-limit';
 import { smsProviderReadiness } from '../lib/channel-rollout.js';
+import { readSmsDelivery } from '../services/sms-deliveries.js';
+import { smsWorksTrialAllowed } from '../services/sms-works.js';
 
 const router = Router();
 
@@ -341,6 +343,8 @@ router.get('/sms/config', requireAuth, async (req, res) => {
 
     const routing = await readSmsRouting(req.beautician.id);
 
+    const readiness = smsProviderReadiness(process.env, req.beautician.id);
+
     // The display sender: the brand name that appears in copy. It is NOT what
     // Bird puts in the From field (that is the channel), and it is no longer
     // what inbound routes on.
@@ -357,12 +361,13 @@ router.get('/sms/config', requireAuth, async (req, res) => {
       sms_channel_id: routing.channelId,
       sms_inbound_number: routing.inboundNumber,
       // The one thing the UI actually needs: can her clients reply to her?
-      two_way: !!routing.inboundNumber && !!routing.channelId,
-      shared_sms_number: SHARED_SMS_NUMBERS[0] || null,
+      two_way: readiness.name !== 'smsworks' && !!routing.inboundNumber && !!routing.channelId,
+      shared_sms_number: readiness.name === 'smsworks' ? null : SHARED_SMS_NUMBERS[0] || null,
+      sender_type: readiness.name === 'smsworks' ? 'name' : 'number',
       schema_split: routing.split,
       sms_enabled: data?.sms_enabled || false,
       bird_configured: !!process.env.BIRD_API_KEY,
-      provider: smsProviderReadiness(),
+      provider: readiness,
       channel: data?.client_reminder_prefs?.channel || 'whatsapp',
     });
   } catch (err) {
@@ -444,8 +449,11 @@ router.post('/sms/test', requireAuth, smsTestLimiter, async (req, res) => {
     const recipient = typeof phone === 'string' && toInboundNumber(phone);
     if (!recipient) return res.status(400).json({ error: 'Enter a valid mobile number, including its country code.' });
 
-    const provider = smsProviderReadiness();
-    if (!provider.available) return res.status(409).json({ error: provider.message, code: provider.status });
+    const provider = smsProviderReadiness(process.env, req.beautician.id);
+    if (!provider.test_available) return res.status(409).json({ error: provider.message, code: provider.status });
+    if (provider.name === 'smsworks' && !provider.available && !smsWorksTrialAllowed(req.beautician.id, recipient)) {
+      return res.status(409).json({ error: 'During setup, texts can only go to Florrie’s approved test phone.' });
+    }
 
     const result = await sendSMS({
       to: recipient,
@@ -459,11 +467,23 @@ router.post('/sms/test', requireAuth, smsTestLimiter, async (req, res) => {
       return res.status(502).json({ error: 'We could not confirm whether the test was sent. Check your phone before trying again.' });
     }
 
-    res.json({ success: true, status: 'accepted', messageId: result.id });
+    res.json({ success: true, status: result.status || 'accepted', messageId: result.id, deliveryId: result.deliveryId || null });
   } catch (err) {
     logger.error({ err }, 'SMS test error');
+    if (err.safeSmsError && !err.deliveryUnknown) return res.status(422).json({ error: err.message });
     res.status(502).json({ error: 'We could not confirm whether the test was sent. Check your phone before trying again.' });
   }
+});
+
+const smsReceiptLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: req => String(req.beautician.id) });
+router.get('/sms/delivery/:id', requireAuth, smsReceiptLimiter, async (req, res) => {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.id)) return res.status(404).json({ error: 'Text not found.' });
+  try {
+    const delivery = await readSmsDelivery(req.params.id, req.beautician.id);
+    if (!delivery) return res.status(404).json({ error: 'Text not found.' });
+    res.json(delivery);
+  } catch { res.status(503).json({ error: 'Delivery could not be checked. Please check your phone before sending again.' }); }
 });
 
 export default router;

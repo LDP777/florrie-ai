@@ -165,6 +165,7 @@ const ROUTES = [
     bird_configured: true, sms_originator: 'Demo Salon', sms_originator_source: 'beautician',
     sms_inbound_number: null, sms_channel_id: null, shared_sms_number: '+447700900000',
     two_way: false, schema_split: true, sms_enabled: false, channel: 'whatsapp',
+    provider: { name: 'bird', configured: true, available: true, test_available: true, status: 'ready_for_test', message: 'SMS is provided by Florrie. Send a test to your phone before using it.' },
   })],
   [/\/api\/notifications\/preferences$/, () => ({
     notification_prefs: {}, client_reminder_prefs: { channel: 'whatsapp', reminder_1h: false, rebook_nudge: true },
