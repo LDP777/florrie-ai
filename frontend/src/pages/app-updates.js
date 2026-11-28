@@ -2,6 +2,18 @@
 // Dates are release dates, not commit-author dates. See docs/app-updates.md.
 export const APP_UPDATES = [
   {
+    date: '2026-11-28',
+    changes: [
+      {
+        id: 'clearer-connection-setup',
+        title: 'Know when your connections are ready',
+        description: 'See whether Instagram and text reminders are ready or awaiting approval. Florrie handles the SMS setup, with a phone test when it is ready.',
+        to: '/connections', linkLabel: 'View connections',
+        commits: ['1125513'],
+      },
+    ],
+  },
+  {
     date: '2026-11-24',
     changes: [
       {
