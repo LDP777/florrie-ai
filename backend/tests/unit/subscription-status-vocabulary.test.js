@@ -31,7 +31,7 @@ const fakeStripe = {
   },
   paymentIntents: { retrieve: async () => ({ status: 'succeeded' }) },
   customers: { create: async () => ({ id: 'cus_1' }) },
-  subscriptions: { create: async () => ({ id: 'sub_1' }) },
+  subscriptions: { create: async () => ({ id: 'sub_1' }), retrieve: async () => fakeStripe.currentSubscription },
 };
 vi.mock('stripe', () => ({
   default: class FakeStripe { constructor() { return fakeStripe; } },
@@ -133,11 +133,14 @@ await new Promise(r => server.listen(0, r));
 const PORT = server.address().port;
 
 let eventSeq = 0;
-const sendEvent = (event, path = '/api/stripe/webhook') => fetch(`http://127.0.0.1:${PORT}${path}`, {
+const sendEvent = (event, path = '/api/stripe/webhook') => {
+  fakeStripe.currentSubscription = { customer: 'cus_1', ...event.data.object };
+  return fetch(`http://127.0.0.1:${PORT}${path}`, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=1,v1=fake' },
   body: JSON.stringify({ id: `evt_${++eventSeq}`, ...event }),
 }).then(async r => ({ status: r.status, body: await r.json().catch(() => ({})) }));
+};
 
 const subscriptionUpdated = (status, metadata = subscriptionMetadata({ beauticianId: 'biz-1', plan: 'florrie' })) => ({
   type: 'customer.subscription.updated',
@@ -149,6 +152,7 @@ const stored = () => db.beauticians.find(b => b.id === 'biz-1');
 beforeEach(() => {
   db.beauticians = [{
     id: 'biz-1',
+    stripe_customer_id: 'cus_1',
     subscription_plan: 'florrie',
     subscription_status: 'active',
     subscription_stripe_id: 'sub_1',

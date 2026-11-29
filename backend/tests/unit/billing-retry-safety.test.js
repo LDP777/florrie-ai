@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const state = vi.hoisted(() => ({ events: [], writes: [], owner: null, beforeWrite:null, deleted: false, deletionReadError: false, failWrite: false, failClaim: false, failCompletion: false,
+const state = vi.hoisted(() => ({ events: [], writes: [], owner: null, providerObject:null, beforeWrite:null, deleted: false, deletionReadError: false, failWrite: false, failClaim: false, failCompletion: false,
   stripe: { subscriptions: { retrieve: vi.fn(), create: vi.fn() }, customers: { create: vi.fn() }, checkout: { sessions: { create: vi.fn() } }, webhooks: { constructEvent: p => JSON.parse(p) } },
   dunning: vi.fn(),notice: vi.fn(),
 }));
@@ -48,8 +48,8 @@ beforeEach(async () => {
   vi.stubEnv('STRIPE_SECRET_KEY','sk_test_fake'); vi.stubEnv('STRIPE_PRICE_FLORRIE','price_test'); vi.stubEnv('STRIPE_WEBHOOK_SECRET','whsec_test');
   ({ default: router, handleBillingEvent } = await import('../../src/routes/billing.js'));
   state.events=[]; state.writes=[]; state.deleted=false; state.deletionReadError=false; state.failWrite=false; state.failClaim=false; state.failCompletion=false; vi.clearAllMocks();
-  state.owner={id:'owner',subscription_stripe_id:'sub_existing',stripe_customer_id:'cus_owner'};state.beforeWrite=null;
-  state.stripe.subscriptions.retrieve.mockResolvedValue({id:'sub_existing',status:'active',created:100});
+  state.owner={id:'owner',subscription_stripe_id:'sub_existing',stripe_customer_id:'cus_owner',subscription_status:'active'};state.beforeWrite=null;state.providerObject=null;
+  state.stripe.subscriptions.retrieve.mockImplementation(async id=>({id,status:'active',created:100,customer:'cus_owner',metadata:{beautician_id:'owner',plan:'florrie'},...(state.providerObject?.id===id?state.providerObject:{})}));
   state.dunning.mockResolvedValue({ handled: true, statusWritten: true, marker: { written: true } });
   state.notice.mockResolvedValue({sent:true});
 });
@@ -59,7 +59,7 @@ function response() {
   return { result,res };
 }
 const event = (type='customer.subscription.updated', object={ id: 'sub_existing', status: 'active', metadata: { beautician_id: 'owner', plan: 'florrie' } }) => ({ id:'evt_test', type, data:{ object } });
-async function deliver(e) { const {result,res}=response(); await handleBillingEvent(e,res); return result; }
+async function deliver(e) { if(e.type.startsWith('customer.subscription.'))state.providerObject=e.data.object;const {result,res}=response(); await handleBillingEvent(e,res); return result; }
 async function route(path) {
   const {result,res}=response();
   const req={ body:{ plan:'florrie' }, beautician:{ id:'owner', subscription_stripe_id:'sub_existing' } };
@@ -133,6 +133,16 @@ describe('billing event ownership and recovery', () => {
     await deliver(event('customer.subscription.created'));
     expect(state.writes[0]).toMatchObject({ subscription_stripe_id:'sub_existing',subscription_plan:'florrie',subscription_status:'active' });
   });
+  it.each([
+    ['active','past_due','past_due'],
+    ['past_due','active','active'],
+    ['active','canceled','cancelled'],
+  ])('uses current Stripe state instead of an old %s subscription snapshot',async(oldStatus,currentStatus,expected)=>{
+    state.owner.subscription_status=expected;
+    state.stripe.subscriptions.retrieve.mockResolvedValue({id:'sub_existing',customer:'cus_owner',status:currentStatus,metadata:{beautician_id:'owner',plan:'florrie'}});
+    expect((await deliver(event('customer.subscription.updated',{id:'sub_existing',status:oldStatus,metadata:{beautician_id:'owner',plan:'florrie'}}))).status).toBe(200);
+    expect(state.owner.subscription_status).toBe(expected);
+  });
   it.each(['customer.subscription.created','customer.subscription.updated'])('does not let a stale %s replace the current subscription or announce its cancellation',async type=>{
     const payload=event(type,{id:'sub_old',status:'canceled',cancel_at_period_end:true,metadata:{beautician_id:'owner',plan:'florrie'}});
     expect((await deliver(payload)).status).toBe(200);
@@ -140,12 +150,34 @@ describe('billing event ownership and recovery', () => {
     expect(state.notice).not.toHaveBeenCalled();expect(state.events[0].processed_at).toBeTruthy();
   });
   it('allows a new checkout and its later update, then ignores the old subscription event',async()=>{
+    state.stripe.subscriptions.retrieve.mockImplementation(async id=>({id,status:id==='sub_new'?'active':'canceled',created:id==='sub_new'?200:100,customer:'cus_owner',metadata:{beautician_id:'owner',plan:'florrie'}}));
     await deliver(event('checkout.session.completed',{id:'cs_new',mode:'subscription',subscription:'sub_new',metadata:{beautician_id:'owner',plan:'florrie'}}));
     expect(state.owner.subscription_stripe_id).toBe('sub_new');
     await deliver({...event('customer.subscription.updated',{id:'sub_new',status:'active',metadata:{beautician_id:'owner',plan:'florrie'}}),id:'evt_new_update'});
     await deliver({...event('customer.subscription.updated',{id:'sub_existing',status:'canceled',metadata:{beautician_id:'owner',plan:'florrie'}}),id:'evt_old_update'});
     expect(state.owner.subscription_stripe_id).toBe('sub_new');expect(state.owner.subscription_status).toBe('active');
     expect(state.notice).not.toHaveBeenCalled();
+  });
+  it('does not reopen an ended subscription from a delayed checkout completion',async()=>{
+    state.owner.subscription_stripe_id=null;state.owner.subscription_status='cancelled';
+    state.stripe.subscriptions.retrieve.mockResolvedValue({id:'sub_existing',status:'canceled',customer:'cus_owner',metadata:{beautician_id:'owner',plan:'florrie'}});
+    expect((await deliver(event('checkout.session.completed',{mode:'subscription',subscription:'sub_existing',metadata:{beautician_id:'owner',plan:'florrie'}}))).status).toBe(200);
+    expect(state.owner.subscription_stripe_id).toBeNull();expect(state.owner.subscription_status).toBe('cancelled');expect(state.writes).toEqual([]);
+  });
+  it('does not replace an active subscription with a different checkout',async()=>{
+    state.stripe.subscriptions.retrieve.mockImplementation(async id=>({id,status:'active',created:id==='sub_new'?200:100,customer:'cus_owner',metadata:{beautician_id:'owner',plan:'florrie'}}));
+    await deliver(event('checkout.session.completed',{mode:'subscription',subscription:'sub_new',metadata:{beautician_id:'owner',plan:'florrie'}}));
+    expect(state.owner.subscription_stripe_id).toBe('sub_existing');expect(state.writes).toEqual([]);
+  });
+  it('retries when a recovered payment wins the write race for the same subscription',async()=>{
+    state.owner.subscription_status='past_due';
+    state.beforeWrite=()=>{state.owner.subscription_status='active';};
+    expect((await deliver(event('customer.subscription.updated',{id:'sub_existing',status:'past_due',metadata:{beautician_id:'owner',plan:'florrie'}}))).status).toBe(503);
+    expect(state.owner.subscription_status).toBe('active');expect(state.events[0].processed_at).toBeNull();
+  });
+  it('rejects a provider subscription belonging to a different customer',async()=>{
+    state.stripe.subscriptions.retrieve.mockResolvedValue({id:'sub_existing',status:'active',customer:'cus_other',metadata:{beautician_id:'owner',plan:'florrie'}});
+    expect((await deliver(event())).status).toBe(503);expect(state.writes).toEqual([]);
   });
   it('allows a verified newer paid Payment Element subscription to replace a terminal one',async()=>{
     state.stripe.subscriptions.retrieve.mockImplementation(async id=>id==='sub_existing'

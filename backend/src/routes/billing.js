@@ -531,50 +531,45 @@ export async function handleBillingEvent(event, res) {
 
   try {
     let subscriptionNoticeRelevant = true;
-    switch (event.type) {
+    let checkoutSubscription = null;
+    if (event.type === 'checkout.session.completed') {
+      const session = event.data.object;
+      const id = typeof session.subscription === 'string' ? session.subscription : session.subscription?.id;
+      if (!id || !session.metadata?.beautician_id) throw new Error('Subscription checkout is incomplete');
+      checkoutSubscription = await stripe.subscriptions.retrieve(id);
+      if (checkoutSubscription.id !== id || checkoutSubscription.metadata?.beautician_id !== session.metadata.beautician_id) {
+        throw new Error('Checkout subscription ownership could not be verified');
+      }
+    }
+    switch (checkoutSubscription ? 'customer.subscription.created' : event.type) {
       case 'customer.subscription.trial_will_end':
         await notifySubscriptionBilling(event);
         break;
-      case 'checkout.session.completed': {
-        const session = event.data.object;
-        const beauticianId = session.metadata?.beautician_id;
-        const { plan, problem, found } = readPlanFromMetadata(session.metadata);
-        if (problem) {
-          logger.error(
-            { beauticianId, sessionId: session.id, problem, found },
-            'Checkout completed but the plan could not be read from its metadata'
-          );
-        }
-        if (beauticianId && plan) {
-          const { error: actErr } = await supabase
-            .from('beauticians')
-            .update({
-              subscription_plan: plan,
-              subscription_status: internalStatusFor('active'),
-              subscription_stripe_id: session.subscription,
-            })
-            .eq('id', beauticianId);
-          if (actErr) {
-            logger.error({ err: actErr, beauticianId, plan, sessionId: session.id }, 'Subscription activation could not be written');
-            throw actErr;
-          } else {
-            logger.info({ beauticianId, plan }, 'Subscription activated');
-          }
-        }
-        break;
-      }
-
       case 'customer.subscription.created':
       case 'customer.subscription.updated': {
-        let sub = event.data.object;
+        let sub = checkoutSubscription || event.data.object;
         const beauticianId = sub.metadata?.beautician_id;
         let current;
         if (beauticianId) {
           const { data, error } = await supabase.from('beauticians')
-            .select('subscription_stripe_id,stripe_customer_id').eq('id', beauticianId).maybeSingle();
+            .select('subscription_stripe_id,stripe_customer_id,subscription_status').eq('id', beauticianId).maybeSingle();
           if (error) throw error;
           current = data;
           if (!current) { subscriptionNoticeRelevant = false; break; }
+          // Stripe can deliver an old active/past_due snapshot after recovery
+          // or cancellation. Reconcile the provider's current object, not the
+          // historical webhook payload. Checkout uses the same boundary.
+          const latest = checkoutSubscription || await stripe.subscriptions.retrieve(sub.id);
+          const customerId = typeof latest.customer === 'string' ? latest.customer : latest.customer?.id;
+          if (latest.id !== sub.id || latest.metadata?.beautician_id !== beauticianId
+            || !current.stripe_customer_id || customerId !== current.stripe_customer_id) {
+            throw new Error('Subscription ownership could not be verified');
+          }
+          sub = latest;
+          if (!current.subscription_stripe_id && ['canceled','incomplete_expired'].includes(sub.status)) {
+            subscriptionNoticeRelevant = false;
+            break;
+          }
           if (current.subscription_stripe_id && current.subscription_stripe_id !== sub.id) {
             // Stripe does not guarantee webhook order. Only a verified newer
             // subscription may replace a terminal one (including the Payment
@@ -582,8 +577,6 @@ export async function handleBillingEvent(event, res) {
             const previous = await stripe.subscriptions.retrieve(current.subscription_stripe_id);
             let replacement = null;
             if (['canceled','incomplete_expired'].includes(previous.status)) {
-              const latest = await stripe.subscriptions.retrieve(sub.id);
-              const customerId = typeof latest.customer === 'string' ? latest.customer : latest.customer?.id;
               if (latest.id === sub.id && latest.metadata?.beautician_id === beauticianId
                 && customerId === current.stripe_customer_id
                 && Number.isSafeInteger(latest.created) && Number.isSafeInteger(previous.created)
@@ -634,6 +627,10 @@ export async function handleBillingEvent(event, res) {
           update = current.subscription_stripe_id
             ? update.eq('subscription_stripe_id', current.subscription_stripe_id)
             : update.is('subscription_stripe_id', null);
+          update = update.eq('stripe_customer_id', current.stripe_customer_id);
+          update = current.subscription_status == null
+            ? update.is('subscription_status', null)
+            : update.eq('subscription_status', current.subscription_status);
           const { data: updated, error: updErr } = await update.select('id');
           if (updErr) {
             logger.error({ err: updErr, beauticianId, subscriptionId: sub.id, stripeStatus: sub.status, updates }, 'Subscription status update failed');
@@ -643,8 +640,9 @@ export async function handleBillingEvent(event, res) {
             });
             throw updErr;
           } else if (!updated?.length) {
-            subscriptionNoticeRelevant = false;
-            logger.info({ beauticianId, subscriptionId: sub.id }, 'Subscription changed while processing its event, ignoring');
+            // Retry against fresh Stripe state if another payment/cancellation
+            // won the write race, including one for this same subscription.
+            throw new Error('Subscription changed while processing its event');
           } else {
             logger.info({ beauticianId, plan, status }, 'Subscription updated');
           }
