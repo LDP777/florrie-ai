@@ -404,11 +404,13 @@ function rowDate(row) {
 /** What one patch_tests row actually attests to, or null for "nothing yet". */
 function rowSignal(row) {
   if (!row) return null;
+  // Recording who performed a test must not override the outcome they entered.
+  // Adverse results also take precedence over the legacy 'passed' status.
+  if (row.result === 'fail' || row.result === 'reaction') return 'adverse';
   if (row.status === RECORDED_BY_OWNER) return 'recorded';
   // 'pass' is the CHECK constraint's word. 'passed' is the dead spelling the
   // manage page used to test for; kept readable, never written.
   if (row.result === 'pass' || row.status === 'passed') return 'result';
-  if (row.result === 'fail' || row.result === 'reaction') return 'adverse';
   if (row.confirmed_at && row.appointments?.status === 'completed') return 'attended';
   return null;
 }
@@ -513,10 +515,11 @@ export async function patchTestEvidence(supabase, beauticianId, clientId, opts =
   };
   base.priorHistory = priorHistory;
 
-  // A row that attests to nothing yet but shows a test is in hand: on record
-  // with no slot ('pending'), or a slot booked and not yet attended. Not
-  // evidence, but a reason not to ask her for another one.
-  const pending = rows.some(r => !rowSignal(r) && (r.confirmed_at || r.status === 'pending'));
+  // Booking the treatment creates a pending requirement before any test slot
+  // exists. Only a confirmed, salon-owned active visit suppresses the booking
+  // prompt and reminder; cancelled, missed and missing visits do not.
+  const pending = rows.some(r => !rowSignal(r) && r.confirmed_at &&
+    ['confirmed', 'pending', 'in_progress'].includes(r.appointments?.status));
 
   const inWindow = rows
     .map(r => ({ signal: rowSignal(r), when: rowDate(r) }))

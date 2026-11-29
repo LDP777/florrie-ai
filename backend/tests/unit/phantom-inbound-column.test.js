@@ -167,6 +167,25 @@ describe('the first-time client booked in for a lash lift on Thursday', () => {
     expect(nudges[0].body).toContain('/manage/tok-1?book=patch');
   });
 
+  it('still reminds when booking created a pending requirement but no patch-test slot', async () => {
+    db.patch_tests.push({ id: 'required-test', beautician_id: 'b1', client_id: 'c1',
+      status: 'pending', result: 'pending', appointment_id: 'a1', confirmed_at: null, test_date: null });
+    await runAutonomousCycle();
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0].body).toContain('48 hours');
+    expect(nudges[0].body).toContain('/manage/tok-1?book=patch');
+    await runAutonomousCycle();
+    expect(nudges).toHaveLength(1);
+  });
+
+  it.each(['confirmed', 'cancelled', 'no_show'])('uses the actual %s patch-test visit when deciding whether to remind', async status => {
+    db.patch_tests.push({ id: 'booked-test', beautician_id: 'b1', client_id: 'c1',
+      status: 'pending', result: 'pending', appointment_id: 'patch-visit', confirmed_at: inHours(-2), test_date: null });
+    db.appointments.push({ id: 'patch-visit', beautician_id: 'b1', client_id: 'c1', status, starts_at: inHours(5) });
+    await runAutonomousCycle();
+    expect(nudges).toHaveLength(status === 'confirmed' ? 0 : 1);
+  });
+
   it('reminds four days ahead so there is time to arrange the test', async () => {
     db.appointments[0].starts_at = inHours(84);
     await runAutonomousCycle();
