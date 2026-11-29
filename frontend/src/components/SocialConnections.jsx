@@ -1,3 +1,4 @@
+import ChannelLogo from './ui/ChannelLogo.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase.js';
@@ -131,25 +132,25 @@ function ConnectionsForOwner({ owner }) {
     {error && <p role="alert" className="mc-alert">{error}</p>}
     <div className="mc-social-grid">
       <section className="mc-card mc-channel" aria-label="Instagram connection">
-        <div className="mc-heading"><span className="mc-icon mc-icon-instagram"><Icon name="camera" size={23}/></span><div><h2>Instagram</h2><span className={`mc-status${igProved ? ' mc-status-ready' : ''}`}>{igLabel}</span></div></div>
+        <div className="mc-heading"><span className="mc-icon mc-icon-instagram"><ChannelLogo channel="instagram"/></span><div><h2>Instagram</h2><span className={`mc-status${igProved ? ' mc-status-ready' : ''}`}>{igLabel}</span></div></div>
         <p className="mc-detail">{ig?.connected ? ig.page_name ? `@${ig.page_name.replace(/^@/, '')}` : 'Your salon’s Instagram account is saved.' : 'Client DMs and posts, together in Florrie.'}</p>
         <ConnectionSteps connected={ig?.connected && !ig.needs_reconnect} tested={igProved}/>
         {ig?.connected && !igVerified && <p className="mc-note">{ig.needs_reconnect ? 'Reconnect this account and approve message access.' : ig.token_valid !== true ? 'We couldn’t check Instagram access just now. Tap Check connections to try again.' : ig.webhook_subscribed === false ? 'Your account is saved. Finish message setup so enquiries can reach Inbox.' : 'Your sign-in works. Check a test enquiry below to confirm messages reach Inbox.'}</p>}
         {!ig?.connected && !igSignup?.available && <p className="mc-detail">{igSignup?.message || 'Checking whether this account can connect…'}</p>}
         {channels.instagramSignup?.error && <p className="mc-note">Couldn’t check sign-in availability. Tap Check connections to try again.</p>}
-        <div className="mc-actions">{igVerified ? !igProved && <Link className="mc-action" to="/inbox">Open Inbox <span aria-hidden="true">→</span></Link> : (!ig?.connected || ig.needs_reconnect) ? <Button onClick={connectInstagram} disabled={busy || !channels.instagram || !!channels.instagram.error || !igSignup?.available}>{busy ? 'Opening Instagram…' : igSignup?.status === 'approval_pending' ? 'Awaiting Meta approval' : ig?.connected ? 'Reconnect Instagram' : 'Connect Instagram'}</Button> : ig.token_valid === true && <Button variant="secondary" onClick={repairInstagram} disabled={repairing}>{repairing ? 'Checking message setup…' : 'Finish message setup'}</Button>}</div>
+        <div className="mc-actions">{igVerified ? !igProved && <Link className="mc-action" to="/inbox">Open Inbox <span aria-hidden="true">→</span></Link> : (!ig?.connected || ig.needs_reconnect) ? <Button onClick={connectInstagram} disabled={busy || !channels.instagram || !!channels.instagram.error || !igSignup?.available}><ChannelLogo channel="instagram" tone="white" size={20}/>{busy ? 'Opening Instagram…' : igSignup?.status === 'approval_pending' ? 'Awaiting Meta approval' : ig?.connected ? 'Reconnect Instagram' : 'Connect Instagram'}</Button> : ig.token_valid === true && <Button variant="secondary" onClick={repairInstagram} disabled={repairing}>{repairing ? 'Checking message setup…' : 'Finish message setup'}</Button>}</div>
         {repairNote && !igProved && <p role="status" className="mc-note">{repairNote}</p>}
         {ig?.connected && !ig.needs_reconnect && !blocked.current && <ChannelProof key={ig.account_id || 'instagram'} ownerId={owner.id} channel="instagram" connectionId={ig.account_id} auth={checkedAuth} onVerified={received => setProvedAccount(received ? ig.account_id : null)}/>}
         {!ig?.connected && <details className="mc-help"><summary>What do I need?</summary><p className="mc-detail">An Instagram Business or Creator account. Sign in through Instagram and approve access to messages and posts. You don’t need a Facebook Page.</p></details>}
       </section>
       <section ref={whatsappCard} className="mc-card mc-channel" aria-label="WhatsApp connection">
-        <div className="mc-heading"><span className="mc-icon mc-icon-whatsapp"><Icon name="message" size={23}/></span><div><h2>WhatsApp</h2><span className={`mc-status${waProved ? ' mc-status-ready' : ''}`}>{waLabel}</span></div></div>
+        <div className="mc-heading"><span className="mc-icon mc-icon-whatsapp"><ChannelLogo channel="whatsapp"/></span><div><h2>WhatsApp</h2><span className={`mc-status${waProved ? ' mc-status-ready' : ''}`}>{waLabel}</span></div></div>
         <p className="mc-detail">{wa?.connected ? 'Your salon’s number is saved.' : 'Client conversations and appointment reminders.'}</p>
         <ConnectionSteps connected={wa?.connected && !wa.pending_activation} tested={waProved}/>
         {!wa?.connected && !channels.whatsapp?.error && <>
           {showWhatsApp ? <WhatsAppSignup compact owner={owner} onReturn={refresh}/> : <>
             {signup && !signup.available && !signup.business_app_available && <p className="mc-detail">Connection is being prepared for your salon. Your current WhatsApp keeps working.</p>}
-            <div className="mc-actions"><Button onClick={()=>setShowWhatsApp(true)} disabled={!channels.whatsapp || !signup || !!channels.signup?.error}>{signup?.available || signup?.business_app_available ? 'Connect WhatsApp' : 'View setup options'}</Button></div>
+            <div className="mc-actions"><Button onClick={()=>setShowWhatsApp(true)} disabled={!channels.whatsapp || !signup || !!channels.signup?.error}><ChannelLogo channel="whatsapp" tone="white" size={20}/>{signup?.available || signup?.business_app_available ? 'Connect WhatsApp' : 'View setup options'}</Button></div>
           </>}
         </>}
         {(channels.whatsapp?.error || channels.signup?.error) && <p className="mc-note">Couldn’t check WhatsApp. Tap Check connections to try again.</p>}

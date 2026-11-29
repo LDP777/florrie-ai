@@ -108,6 +108,9 @@ try {
     const page=await ctx.newPage();await page.goto(`${origin}/today`);
     await page.getByRole('button',{name:'Skip for now',exact:true}).click();
     await page.getByRole('button',{name:'Continue to Florrie',exact:true}).waitFor();
+    await page.getByRole('heading',{name:'Meet your Florrie.',exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Add a card now',exact:true}).isVisible(),false,'billing stays optional and collapsed');
+    assert.equal(await page.getByRole('button',{name:'Turn on notifications',exact:true}).isVisible(),false,'notification permission stays contextual');
     if(initial==='unavailable'){
       await page.getByText('WhatsApp connection is not available for this account yet.',{exact:false}).waitFor();
       assert.equal(await page.getByRole('button',{name:'Connect WhatsApp →',exact:true}).count(),0);

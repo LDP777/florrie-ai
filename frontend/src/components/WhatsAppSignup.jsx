@@ -1,3 +1,4 @@
+import ChannelLogo from './ui/ChannelLogo.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Button from './ui/Button.jsx';
 import { API_BASE } from '../lib/config.js';
@@ -71,7 +72,7 @@ function SignupForOwner({ onReturn, owner, compact }) {
     </fieldset>
     {available && <p className="mc-detail">{mode==='business_app'?'Keep your Business app and number. Meta will explain what changes and ask whether to share chat history.':'Use a number that isn’t on WhatsApp and can receive a verification text or call.'}</p>}
     {error&&<p role="alert" className="mc-alert">{error}</p>}
-    {available ? <Button fullWidth={compact} onClick={connect} disabled={opening}>{opening?'Opening Meta…':'Continue with Meta'}</Button>
+    {available ? <Button fullWidth={compact} onClick={connect} disabled={opening}><ChannelLogo channel="whatsapp" tone="white" size={20}/>{opening?'Opening Meta…':'Continue with Meta'}</Button>
       : error ? !blocked.current && <Button variant="secondary" onClick={()=>setRetry(n=>n+1)}>Retry</Button>
       : <p className="mc-note" role="status">{availability?mode==='business_app'?'This option isn’t ready yet. Keep your WhatsApp account and chats; don’t delete or move your number.':'Connection is being prepared for your salon. You can finish the rest of your setup now.':'Checking setup…'}</p>}
     {available && <p className="mc-detail" style={{marginBottom:0}}>Next: sign in with Meta, then return here for a test enquiry.</p>}

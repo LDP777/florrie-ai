@@ -57,7 +57,11 @@ try {
  console.log('PASS: reset returns to the reset screen; mismatch makes no write; confirmed update signs out once and returns to login');
  await page.goto(`${origin}/onboarding`);
  await page.getByPlaceholder('e.g. Sophie', {exact:true}).fill('Alex');
- await page.getByPlaceholder('e.g. Sophie Lash Studio').fill('Fictional launch salon');
+ await page.getByPlaceholder('e.g. Sophie Lash Studio').pressSequentially('Fictional launch salon');
+ await page.getByText('See your booking page take shape',{exact:true}).click();
+ await page.getByRole('heading',{name:'Fictional launch salon',exact:true}).waitFor();
+ await page.getByText('florrie.ai/book/fictional-launch-salon',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>window.fixture.writes.length),0,'previewing a draft must not save it');
  await page.reload();
  await page.getByPlaceholder('e.g. Sophie', {exact:true}).waitFor();
  assert.equal(await page.getByPlaceholder('e.g. Sophie', {exact:true}).inputValue(),'Alex');
@@ -78,6 +82,10 @@ try {
  await page.getByRole('heading',{name:'Your treatments'}).waitFor();
  assert.equal(await page.getByPlaceholder('e.g. Brow Lamination').count(),2);
  assert.equal(await page.getByPlaceholder('0.00').nth(0).inputValue(),'35.25');
+ await page.getByText('See your booking page take shape',{exact:true}).click();
+ const salonPreview=page.getByRole('complementary',{name:'Your salon preview'});
+ await salonPreview.getByText('Signature brows',{exact:true}).waitFor();
+ await salonPreview.getByText('£35.25',{exact:true}).waitFor();
  await page.evaluate(()=>{window.fixture.loseTreatmentResponse=true;});
  await page.getByRole('button',{name:'Next',exact:true}).click();
  await page.getByText('Failed to save treatments. Please try again.',{exact:true}).waitFor();
@@ -98,8 +106,28 @@ try {
  await page.locator('input[type="time"]').nth(1).fill('17:00');
  await page.getByRole('button',{name:'Next',exact:true}).click();
  await page.getByRole('heading',{name:'Your booking link'}).waitFor();
+ assert.equal(await page.getByLabel('Booking link',{exact:true}).inputValue(),'fictional-launch-salon');
+ assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Your booking link');
  assert.deepEqual(await page.evaluate(()=>window.fixture.profile.working_hours.mon),{start:'09:00',end:'17:00'});
  console.log('PASS: invalid opening hours stay editable; corrected hours save before booking-link setup');
+ await page.getByRole('button',{name:'Next',exact:true}).click();
+ await page.getByRole('heading',{name:'Bring your clients over',exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>window.fixture.profile.booking_slug),'fictional-launch-salon');
+ await page.getByRole('button',{name:'Skip for now',exact:true}).click();
+ await page.getByRole('heading',{name:'Meet your Florrie.',exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Add a card now',exact:true}).isVisible(),false);
+ assert.equal(await page.getByRole('button',{name:'Turn on notifications',exact:true}).isVisible(),false);
+ assert.equal(await page.evaluate(()=>!!window.fixture.profile.onboarding_completed_at),false);
+ await ctx.route('**/api/billing/create-checkout',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({url:`${origin}/checkout-fixture`})}));
+ await page.getByText('Your free trial',{exact:true}).click();
+ await page.evaluate(()=>{window.fixture.failProfile=true;});
+ await page.getByRole('button',{name:'Add a card now',exact:true}).click();
+ await page.getByText('Could not save your setup. Please try again before opening checkout.',{exact:true}).waitFor();
+ assert.equal(new URL(page.url()).pathname,'/onboarding','failed completion cannot hand off to checkout');
+ await page.evaluate(()=>{window.fixture.failProfile=false;});
+ await page.getByRole('button',{name:'Review my setup',exact:true}).click();
+ await page.waitForFunction(()=>!!window.fixture.profile.onboarding_completed_at);
+ console.log('PASS: personalised booking link saves; optional settings stay tucked away; failed completion blocks checkout and retry finishes setup');
  // Exercise the actual Settings switch, including profiles from before the
  // preference column existed. Missing/null must render Off and enable on click.
  for (const preference of [undefined, null, false, true]) {

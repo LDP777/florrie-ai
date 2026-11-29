@@ -1,3 +1,4 @@
+import ChannelLogo from '../components/ui/ChannelLogo.jsx';
 import { PrivateAmount } from '../contexts/ClientPrivacyContext.jsx';
 import { useState, useEffect, useRef } from 'react';
 import { track } from '../lib/analytics.js';
@@ -15,6 +16,7 @@ import { parseCsv, clientsFromCsv } from '../lib/csv.js';
 import { startInstagramConnection } from '../lib/instagram-connect.js';
 import { readAuthenticatedJson } from '../lib/authenticated-json.js';
 import connectionStyles from './message-connections-style.js';
+import OnboardingJourney from '../components/OnboardingJourney.jsx';
 
 /** The zone the browser is running in, or null if it cannot say. */
 function detectBrowserTimezone() {
@@ -149,7 +151,6 @@ function OnboardingDraft({ onComplete, profile }) {
   const [billingLoading, setBillingLoading] = useState(false);
   const [billingError, setBillingError] = useState(null);
   const totalSteps = 6;
-  const progress = (step / totalSteps) * 100;
 
   // Funnel telemetry: one event per step reached (advance or skip), so the
   // signup funnel is measurable and stalls are visible in PostHog. Deliberate
@@ -333,7 +334,6 @@ function OnboardingDraft({ onComplete, profile }) {
         setStep(5);
         return;
       }
-      const cleanSlug = candidate;
       // onboarding_completed_at is NOT written here.
       //
       // It used to be, at step 4 of 6, which meant every exit from steps 5 and
@@ -344,7 +344,7 @@ function OnboardingDraft({ onComplete, profile }) {
       // wizard (markOnboardingComplete), and the step she left off at is
       // worked out from her own row when she comes back.
       await updateRow('beauticians', beautician.id, {
-        booking_slug: cleanSlug,
+        booking_slug: candidate,
       });
       await refresh();
       setStep(5);
@@ -466,7 +466,10 @@ function OnboardingDraft({ onComplete, profile }) {
         // Marked done BEFORE we leave: Stripe returns to "/", and an account
         // still flagged incomplete would drop the person who has just entered
         // her card back into the wizard.
-        await markOnboardingComplete();
+        if (!await markOnboardingComplete()) {
+          setBillingError('Could not save your setup. Please try again before opening checkout.');
+          return;
+        }
         window.location.href = data.url;
         return;
       }
@@ -552,30 +555,24 @@ function OnboardingDraft({ onComplete, profile }) {
     }));
   }
   return (
-    <div style={styles.page}>
-      {/* Progress bar */}
-      <div style={styles.progressBar}>
-        <div style={{ ...styles.progressFill, width: `${progress}%` }} />
-      </div>
-      <div style={styles.stepIndicator}>Step {step} of {totalSteps}</div>
-      <p style={{ ...styles.stepDesc, fontSize: 12 }}>Completed steps are saved to your salon. Unfinished entries stay on this device.</p>
+    <OnboardingJourney step={step} businessName={businessName} firstName={firstName} treatments={treatments} hours={hours} slug={slug} hasSavedTreatments={savedTreatments > 0}>
       {/* === STEP 1: Welcome === */}
       {step === 1 && (
         <div style={styles.stepContent}>
           <h1 style={styles.stepTitle}>Welcome to florrie.ai</h1>
           <p style={styles.stepDesc}>
-            Let's get your business set up. A few minutes now, then Florrie can take bookings for you.
+            Let’s make a booking page that feels like your salon.
           </p>
           {error && (
-            <div style={styles.errorBanner}>
+            <div role="alert" style={styles.errorBanner}>
               <span style={{ fontSize: 13, color: 'var(--danger-text)', fontWeight: 500 }}>{<Icon name="alert-triangle" inline />} {error}</span>
             </div>
           )}
           <div style={styles.formGroup}>
-            <label style={styles.formLabel}>Your first name</label>
+            <label htmlFor="setup-first-name" style={styles.formLabel}>Your first name</label>
             <input
               type="text"
-              placeholder="e.g. Sophie"
+              id="setup-first-name" placeholder="e.g. Sophie"
               value={firstName}
               onChange={e => setFirstName(e.target.value)}
               style={styles.formInput}
@@ -583,14 +580,14 @@ function OnboardingDraft({ onComplete, profile }) {
             />
           </div>
           <div style={styles.formGroup}>
-            <label style={styles.formLabel}>Business name</label>
+            <label htmlFor="setup-business-name" style={styles.formLabel}>Business name</label>
             <input
               type="text"
-              placeholder="e.g. Sophie Lash Studio"
+              id="setup-business-name" placeholder="e.g. Sophie Lash Studio"
               value={businessName}
               onChange={e => {
+                if (!slug || slug === cleanSlug(businessName)) setSlug(cleanSlug(e.target.value));
                 setBusinessName(e.target.value);
-                if (!slug) setSlug(cleanSlug(e.target.value));
               }}
               style={styles.formInput}
             />
@@ -623,10 +620,10 @@ function OnboardingDraft({ onComplete, profile }) {
         <div style={styles.stepContent}>
           <h1 style={styles.stepTitle}>Your treatments</h1>
           <p style={styles.stepDesc}>
-            Add the services you offer. You can always add more later.
+            Start with one treatment. Add the rest whenever you’re ready.
           </p>
           {error && (
-            <div style={styles.errorBanner}>
+            <div role="alert" style={styles.errorBanner}>
               <span style={{ fontSize: 13, color: 'var(--danger-text)', fontWeight: 500 }}>{<Icon name="alert-triangle" inline />} {error}</span>
             </div>
           )}
@@ -639,8 +636,9 @@ function OnboardingDraft({ onComplete, profile }) {
                 )}
               </div>
               <div style={styles.formGroup}>
-                <label style={styles.formLabel}>Name</label>
+                <label htmlFor={`setup-treatment-${t.id}`} style={styles.formLabel}>Name</label>
                 <input
+                  id={`setup-treatment-${t.id}`}
                   type="text"
                   placeholder="e.g. Brow Lamination"
                   value={t.name}
@@ -650,8 +648,9 @@ function OnboardingDraft({ onComplete, profile }) {
               </div>
               <div style={styles.formRow}>
                 <div style={styles.formGroup}>
-                  <label style={styles.formLabel}>Duration (mins)</label>
+                  <label htmlFor={`setup-duration-${t.id}`} style={styles.formLabel}>Duration (mins)</label>
                   <input
+                    id={`setup-duration-${t.id}`}
                     type="number"
                     value={t.duration_minutes}
                     onChange={e => updateTreatment(idx, 'duration_minutes', e.target.value)}
@@ -659,8 +658,9 @@ function OnboardingDraft({ onComplete, profile }) {
                   />
                 </div>
                 <div style={styles.formGroup}>
-                  <label style={styles.formLabel}>Price (£)</label>
+                  <label htmlFor={`setup-price-${t.id}`} style={styles.formLabel}>Price (£)</label>
                   <PrivateAmount><input
+                    id={`setup-price-${t.id}`}
                     type="number"
                     step="0.01"
                     placeholder="0.00"
@@ -672,8 +672,9 @@ function OnboardingDraft({ onComplete, profile }) {
               </div>
               <p style={styles.priceHint}>Clients can only book treatments that have a price set.</p>
               <div style={styles.formGroup}>
-                <label style={styles.formLabel}>Category</label>
+                <label htmlFor={`setup-category-${t.id}`} style={styles.formLabel}>Category</label>
                 <select
+                  id={`setup-category-${t.id}`}
                   value={t.category}
                   onChange={e => updateTreatment(idx, 'category', e.target.value)}
                   style={styles.formSelect}
@@ -716,7 +717,7 @@ function OnboardingDraft({ onComplete, profile }) {
             When are you available for bookings?
           </p>
           {error && (
-            <div style={styles.errorBanner}>
+            <div role="alert" style={styles.errorBanner}>
               <span style={{ fontSize: 13, color: 'var(--danger-text)', fontWeight: 500 }}>{<Icon name="alert-triangle" inline />} {error}</span>
             </div>
           )}
@@ -738,14 +739,14 @@ function OnboardingDraft({ onComplete, profile }) {
                 <div style={styles.timeInputs}>
                   <input
                     type="time"
-                    value={hours[day].start}
+                    aria-label={`${DAYS[idx]} opening time`} value={hours[day].start}
                     onChange={e => updateHour(day, 'start', e.target.value)}
                     style={styles.timeInput}
                   />
                   <span style={styles.timeSep}>to</span>
                   <input
                     type="time"
-                    value={hours[day].end}
+                    aria-label={`${DAYS[idx]} closing time`} value={hours[day].end}
                     onChange={e => updateHour(day, 'end', e.target.value)}
                     style={styles.timeInput}
                   />
@@ -776,7 +777,7 @@ function OnboardingDraft({ onComplete, profile }) {
             Clients will use this link to book with you.
           </p>
           {error && (
-            <div style={styles.errorBanner}>
+            <div role="alert" style={styles.errorBanner}>
               <span style={{ fontSize: 13, color: 'var(--danger-text)', fontWeight: 500 }}>{<Icon name="alert-triangle" inline />} {error}</span>
             </div>
           )}
@@ -786,7 +787,7 @@ function OnboardingDraft({ onComplete, profile }) {
               type="text"
               value={slug}
               onChange={e => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-              placeholder="your-name"
+              aria-label="Booking link" placeholder="your-name"
               style={styles.slugInput}
             />
           </div>
@@ -811,42 +812,21 @@ function OnboardingDraft({ onComplete, profile }) {
         <div style={styles.stepContent}>
           <h1 style={styles.stepTitle}>Bring your clients over</h1>
           <p style={styles.stepDesc}>
-            Export your client list from your old system and upload it here. Names, emails and mobiles come across; bookings do not.
+            Already have a client list? Bring it with you, or skip this for now.
           </p>
           {error && (
-            <div style={styles.errorBanner}>
+            <div role="alert" style={styles.errorBanner}>
               <span style={{ fontSize: 13, color: 'var(--danger-text)', fontWeight: 500 }}>{<Icon name="alert-triangle" inline />} {error}</span>
             </div>
           )}
-          {/* Import from Timely - branded */}
-          <div style={styles.importGuide}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-              <span style={{ fontSize: 20 }}>{<Icon name="clock" inline />}</span>
-              <span style={{ fontSize: 15, fontWeight: 600 }}>Import from Timely</span>
-            </div>
-            <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.8 }}>
-              <li>In Timely, go to <b>Clients → Export</b></li>
-              <li>Download the CSV file</li>
-              <li>Upload it below. We look for name, email and mobile columns and skip anyone already on your list</li>
-            </ol>
-          </div>
-          {/* Import from Fresha */}
-          <div style={{ ...styles.importGuide, borderColor: '#E8E4E0' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-              <span style={{ fontSize: 20 }}><Icon name="dot" size={15} /></span>
-              <span style={{ fontSize: 15, fontWeight: 600 }}>Import from Fresha</span>
-            </div>
-            <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.8 }}>
-              <li>In Fresha, go to <b>Clients → Export to CSV</b></li>
-              <li>Upload it here. Same thing, we sort the columns.</li>
-            </ol>
-          </div>
-          <p style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center', margin: '8px 0 12px' }}>
-            Works with any CSV that has name, email, or phone columns
-          </p>
+          <details className="oj-disclosure"><summary>Moving from another booking app?</summary>
+            <p>Export a CSV from your old app’s client list, then choose it below. We import names, emails and mobile numbers, and skip clients already on your list. Appointment history is not imported.</p>
+            <p>In Timely: Clients → Export. In Fresha: Clients → Export to CSV.</p>
+          </details>
           <div style={styles.importArea}>
             <input
               type="file"
+              aria-label="Client CSV file"
               accept=".csv"
               onChange={e => setImportFile(e.target.files?.[0] || null)}
               style={styles.fileInput}
@@ -873,196 +853,61 @@ function OnboardingDraft({ onComplete, profile }) {
           >
             {importStatus ? 'Next' : 'Skip for now'}
           </Button>
-          {!importStatus && (
-            <button onClick={skipStep} style={styles.skipBtn}>
-              Skip this step
-            </button>
-          )}
         </div>
       )}
-      {/* === STEP 6: You're All Set === */}
+      {/* === STEP 6: Your launch === */}
       {step === 6 && (
         <div style={styles.stepContent}>
-          <h1 style={styles.stepTitle}>Your salon is taking shape</h1>
-          <p style={styles.stepDesc}>Next, review your cancellation terms, add your logo and check your messages.</p>
-          <Button variant="secondary" fullWidth onClick={() => finishOnboarding('/setup')}>Continue to your setup checklist</Button>
-          {savedTreatments === 0 ? (
-            <div style={{ background: 'var(--warning-bg, #F7EEDD)', borderRadius: 14, padding: '12px 14px', margin: '0 0 14px', textAlign: 'left' }}>
-              <p style={{ fontSize: 13.5, fontWeight: 700, color: '#82580f', margin: '0 0 4px' }}>Your booking page is ready, but empty</p>
-              <p style={{ fontSize: 12.5, color: 'var(--text-secondary, #574A42)', margin: '0 0 8px', lineHeight: 1.45 }}>Nothing can be booked until you add a treatment. It takes a minute and you can do it from the Treatments page any time.</p>
-              <Button variant="secondary" size="sm" onClick={() => finishOnboarding('/treatments')}>Add a treatment now</Button>
-            </div>
-          ) : (
-            <p style={styles.stepDesc}>
-              Your booking link is saved. Check your treatments, hours and cancellation terms before sharing it.
-            </p>
-          )}
+          <div className="oj-complete"><Icon name="check" size={18}/>Your salon details are saved</div>
+          <h1 style={styles.stepTitle}>Meet your Florrie.</h1>
+          <p style={styles.stepDesc}>Your booking page is taking shape. Connect your messages, then check the details before sharing it.</p>
+          {error && <div role="alert" style={styles.errorBanner}>{error}</div>}
+          {savedTreatments === 0 && <div style={styles.errorBanner}>
+            <p style={{fontSize:13,margin:'0 0 8px'}}>Add a treatment before clients can book.</p>
+            <Button variant="secondary" onClick={()=>finishOnboarding('/treatments')}>Add a treatment now</Button>
+          </div>}
           <section className="mc-onboarding" aria-label="Connect your messages">
             <style>{connectionStyles}</style>
             <div className="mc-social-heading"><span className="mc-eyebrow">CONNECT YOUR MESSAGES</span><span className="mc-detail">Optional</span></div>
             <div className="mc-social-grid">
               <section className="mc-card mc-channel" aria-label="Instagram connection">
-                <div className="mc-heading"><span className="mc-icon mc-icon-instagram"><Icon name="camera" size={23}/></span><div><h2>Instagram</h2><p>Client DMs and posts</p></div></div>
+                <div className="mc-heading"><span className="mc-icon mc-icon-instagram"><ChannelLogo channel="instagram"/></span><div><h2>Instagram</h2><p>Client DMs and posts</p></div></div>
                 <p className="mc-detail">Sign in with your Business or Creator account.</p>
                 {instagramSetup && !instagramSetup.available && <p className="mc-detail">{instagramSetup.message || 'Instagram connection is being prepared for your salon.'}</p>}
-                {instagramSetupError ? <Button variant="secondary" onClick={()=>setWhatsappSetupRetry(n=>n+1)}>Retry Instagram check</Button> : <Button fullWidth onClick={connectInstagram} disabled={igConnecting || !instagramSetup?.available}>{igConnecting ? 'Opening Instagram…' : instagramSetup?.status === 'approval_pending' ? 'Awaiting Meta approval' : 'Connect Instagram'}</Button>}
+                {instagramSetupError ? <Button variant="secondary" onClick={()=>setWhatsappSetupRetry(n=>n+1)}>Retry Instagram check</Button> : <Button fullWidth onClick={connectInstagram} disabled={igConnecting || !instagramSetup?.available}><ChannelLogo channel="instagram" tone="white" size={20}/>{igConnecting ? 'Opening Instagram…' : instagramSetup?.status === 'approval_pending' ? 'Awaiting Meta approval' : 'Connect Instagram'}</Button>}
                 {igNote && <p role="alert" className="mc-alert">{igNote}</p>}
               </section>
               <section className="mc-card mc-channel" aria-label="WhatsApp connection">
-                <div className="mc-heading"><span className="mc-icon mc-icon-whatsapp"><Icon name="message" size={23}/></span><div><h2>WhatsApp</h2><p>Messages and reminders</p></div></div>
+                <div className="mc-heading"><span className="mc-icon mc-icon-whatsapp"><ChannelLogo channel="whatsapp"/></span><div><h2>WhatsApp</h2><p>Messages and reminders</p></div></div>
                 <p className="mc-detail">{whatsappSetup?.connection_mode ? 'Your number is saved. Check an enquiry reaches Inbox.' : whatsappSetup?.available || whatsappSetup?.business_app_available ? 'Choose your salon’s number, then sign in with Meta.' : whatsappSetupError ? 'Couldn’t check setup. Please try again.' : whatsappSetup ? 'WhatsApp connection is not available for this account yet. You can finish setting up your salon.' : 'Checking setup…'}</p>
-                {(whatsappSetup?.available || whatsappSetup?.business_app_available || whatsappSetup?.connection_mode) && <Button fullWidth onClick={()=>finishOnboarding('/connections?connect=whatsapp')}>{whatsappSetup?.connection_mode ? 'Review WhatsApp →' : 'Connect WhatsApp →'}</Button>}
+                {(whatsappSetup?.available || whatsappSetup?.business_app_available || whatsappSetup?.connection_mode) && <Button fullWidth onClick={()=>finishOnboarding('/connections?connect=whatsapp')}><ChannelLogo channel="whatsapp" tone="white" size={20}/>{whatsappSetup?.connection_mode ? 'Review WhatsApp →' : 'Connect WhatsApp →'}</Button>}
                 {whatsappSetupError && <Button variant="secondary" onClick={()=>setWhatsappSetupRetry(n=>n+1)}>Retry WhatsApp check</Button>}
               </section>
             </div>
             <p className="mc-detail">Connect on your own device. You can come back to this later.</p>
-            <Button variant="quiet" fullWidth onClick={()=>finishOnboarding('/')}>Continue to Florrie</Button>
           </section>
-          {(() => {
-            const bookingSlug = (slug || '').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
-            const bookingUrl = `https://florrie.ai/book/${bookingSlug}`;
-            const copy = async () => {
-              try { await navigator.clipboard?.writeText?.(bookingUrl); setLinkCopied(true); setTimeout(() => setLinkCopied(false), 1800); } catch {}
-            };
-            const share = async () => {
-              if (navigator.share) { try { await navigator.share({ title: 'Book with me', url: bookingUrl }); return; } catch {} }
-              copy();
-            };
-            return (
-              <div style={{ background: 'var(--gradient-hero)', borderRadius: 16, padding: 18, color: '#fff', marginBottom: 16, boxShadow: 'var(--elev-2)' }}>
-                <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', opacity: 0.85, marginBottom: 6 }}>Your booking link is live</div>
-                <div style={{ fontSize: 15, fontWeight: 700, wordBreak: 'break-all', marginBottom: 12 }}>florrie.ai/book/{bookingSlug}</div>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button className="fl-tap" onClick={copy} style={{ flex: 1, padding: '11px 0', borderRadius: 10, border: 'none', background: 'rgba(255,255,255,0.18)', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
-                    {linkCopied ? 'Copied' : 'Copy link'}
-                  </button>
-                  <button className="fl-tap" onClick={share} style={{ flex: 1, padding: '11px 0', borderRadius: 10, border: 'none', background: '#fff', color: 'var(--accent)', fontSize: 14, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
-                    Share
-                  </button>
-                </div>
-              </div>
-            );
-          })()}
-          {!isIOSNative() && (<>
-          <p style={styles.trialNote}>
-            Your 14 day trial is already running, with everything in the Florrie
-            plan switched on and no card needed. Add a card now and Florrie carries straight on when
-            it ends, or leave it and we will ask you nearer the time.
-          </p>
-          <div style={{ ...styles.planCard,
-            border: '1.5px solid var(--accent, #92405e)',
-            boxShadow: 'var(--elev-2)',
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <div style={styles.planName}>{PLAN.name}</div>
-              <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--accent, #92405e)' }}>{PLAN.monthlyLabel}</div>
-            </div>
-            <ul style={styles.planFeatures}>
-              {PLAN.features.map((f, i) => (
-                <li key={i} style={styles.planFeature}>
-                  <span style={{ color: 'var(--success, #386F52)' }}><Icon name="check" size={15} /></span> {f}
-                </li>
-              ))}
-            </ul>
-          </div>
-          </>)}
-          {billingError && (
-            <div style={styles.errorBanner}>
-              <span style={{ fontSize: 13, color: 'var(--danger-text)', fontWeight: 500 }}>{<Icon name="alert-triangle" inline />} {billingError}</span>
-            </div>
-          )}
-          {isIOSNative() ? (
-            <>
-              {/* No purchase CTA and no link out to a payment page on native
-                  iOS, per App Store Guideline 3.1.3(b). The old copy here told
-                  her to go to florrie.ai and add a card "to start your 14 day
-                  trial", which was both a steer to an external purchase and
-                  untrue: the trial starts at signup either way. */}
-              <div style={styles.messagingCard}>
-                <p style={{ fontSize: 14, color: 'var(--text)', margin: 0, lineHeight: 1.5 }}>
-                  Your 14 day trial is running, with everything in the Florrie plan switched on.
-                  Nothing to set up and nothing to pay today.
-                </p>
-              </div>
-            </>
-          ) : (
-            <>
-              <Button
-                variant="primary"
-                size="lg"
-                fullWidth
-                onClick={startCardCapture}
-                disabled={billingLoading}
-                style={{ marginTop: 12, opacity: billingLoading ? 0.6 : 1 }}
-              >
-                {billingLoading ? 'Opening secure checkout...' : 'Add a card now'}
-              </Button>
-              <p style={styles.trialNote}>
-                Nothing to pay today. From day 15 it is {PLAN.monthlyLabel}, or {PLAN.annualLabel} on annual billing, and you can cancel before then from Settings. Card details are handled securely by Stripe, we never see them.
-              </p>
-            </>
-          )}
-          {/* Other sending options stay available without distracting from account connection. */}
-          <div style={styles.messagingCard}>
-            <button type="button" onClick={() => finishOnboarding('/sms')} style={styles.smsForkToggle}>
-              <span style={styles.smsForkToggleIcon}><Icon name="mail" size={18} /></span>
-              <span style={styles.smsForkToggleText}>
-                <span style={styles.smsForkToggleTitle}>SMS reminders</span>
-                <span style={styles.smsForkToggleHint}>Provided by Florrie. Check availability and try a test.</span>
-              </span>
-              <span style={styles.smsForkToggleArrow}>→</span>
-            </button>
-          </div>
-          {/* Push notification opt-in */}
-          <div style={styles.pushCard}>
-            <div style={styles.pushCardTop}>
-              <span style={styles.pushIcon}><Icon name="bell" size={15} /></span>
-              <div>
-                <div style={styles.pushTitle}>
-                  {pushGranted ? 'Notifications active' : 'Get notified when your AI acts'}
-                </div>
-                <div style={styles.pushDesc}>
-                  {pushGranted
-                    ? 'You\'ll hear from Florrie when something happens. Review requests sent, nudges fired, messages handled.'
-                    : 'Know the moment Florrie sends a review request, spots a lapsed client, or handles a message. No need to open the app.'}
-                </div>
-              </div>
-            </div>
-            {pushGranted ? (
-              <div style={styles.pushGrantedRow}>
-                <span style={{ color: 'var(--success, #386F52)', fontSize: 16 }}><Icon name="check" size={15} /></span>
-                <span style={{ fontSize: 13, color: 'var(--success, #386F52)', fontWeight: 600 }}>Notifications on</span>
-              </div>
-            ) : (
-              <Button
-                variant="secondary"
-                size="sm"
-                fullWidth
-                onClick={enableNotifications}
-                disabled={pushLoading}
-                style={{ border: '1.5px solid var(--accent, #92405e)' }}
-              >
-                {pushLoading ? 'Enabling…' : 'Turn on notifications'}
-              </Button>
-            )}
-          </div>
-          <Button
-            variant="secondary"
-            size="lg"
-            fullWidth
-            onClick={() => finishOnboarding('/')}
-            style={{ marginTop: 12 }}
-          >
-            Go to my dashboard
-          </Button>
-          <p style={{ textAlign: 'center', fontSize: 11, color: 'var(--text-muted)', marginTop: 8 }}>
-            {isIOSNative()
-              ? 'You can turn on notifications later in Settings.'
-              : 'You can add a card, or turn on notifications, any time in Settings.'}
-          </p>
+          <Button size="lg" fullWidth onClick={()=>finishOnboarding('/setup')}>Review my setup</Button>
+          <p className="oj-next-note">Review your booking page, policies and payments in one place.</p>
+          <details className="oj-disclosure"><summary>Your booking link</summary>
+            <p style={{overflowWrap:'anywhere'}}>florrie.ai/book/{cleanSlug(slug)}</p>
+            <Button variant="secondary" fullWidth onClick={async()=>{try{await navigator.clipboard.writeText(`https://florrie.ai/book/${cleanSlug(slug)}`);setLinkCopied(true);}catch{setError('Could not copy. Open your setup checklist to preview your booking page.');}}}>{linkCopied?'Copied':'Copy link'}</Button>
+            <Button variant="quiet" fullWidth onClick={async()=>{const url=`https://florrie.ai/book/${cleanSlug(slug)}`;if(navigator.share){try{await navigator.share({title:'Book with me',url});return;}catch{}}try{await navigator.clipboard.writeText(url);setLinkCopied(true);}catch{setError('Could not share. Open your setup checklist to preview your booking page.');}}}>Share</Button>
+          </details>
+          <details className="oj-disclosure"><summary>{pushGranted?'Booking notifications are on':'Booking notifications'}</summary>
+            <p>Hear when someone books, moves or cancels an appointment.</p>
+            {pushGranted?<p>Notifications on</p>:<Button variant="secondary" fullWidth onClick={enableNotifications} disabled={pushLoading}>{pushLoading?'Enabling…':'Turn on notifications'}</Button>}
+          </details>
+          {!isIOSNative() && <details className="oj-disclosure" open={!!billingError || undefined}><summary>Your free trial</summary>
+            <p>Your 14 day trial is running. No card is needed today. After the trial, Florrie is {PLAN.monthlyLabel}, or {PLAN.annualLabel} with annual billing.</p>
+            <p>If you add a card, your subscription continues after the trial. Cancel from Settings before then to avoid a charge.</p>
+            {billingError && <p role="alert">{billingError}</p>}
+            <Button variant="secondary" fullWidth onClick={startCardCapture} disabled={billingLoading}>{billingLoading?'Opening secure checkout…':'Add a card now'}</Button>
+          </details>}
+          <details className="oj-disclosure"><summary>Text reminders</summary><p>Florrie provides SMS. Check availability and send a test when it’s ready.</p><Button variant="secondary" fullWidth onClick={()=>finishOnboarding('/sms')}>SMS reminders</Button></details>
+          <Button variant="quiet" fullWidth onClick={()=>finishOnboarding('/')}>Continue to Florrie</Button>
         </div>
       )}
-    </div>
+    </OnboardingJourney>
   );
 }
 const styles = {
@@ -1103,9 +948,9 @@ const styles = {
     gap: 4
   },
   stepTitle: {
-    fontSize: 24,
-    fontWeight: 700,
-    margin: '0 0 4px',
+    fontSize: 32,
+    fontWeight: 500,
+    margin: '0 0 8px',
     color: 'var(--text-primary)',
     fontFamily: "var(--font-display, 'Playfair Display', Georgia, serif)",
     letterSpacing: '-0.02em'
@@ -1161,7 +1006,7 @@ const styles = {
     borderRadius: 16,
     padding: 16,
     marginBottom: 10,
-    boxShadow: 'var(--shadow-sm)'
+    border: '1px solid var(--border-light)'
   },
   treatmentHeader: {
     display: 'flex',
@@ -1171,6 +1016,7 @@ const styles = {
   },
   treatmentNum: { fontSize: 12, fontWeight: 600, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.04em' },
   removeBtn: {
+    minHeight: 44,
     padding: '4px 10px',
     borderRadius: 'var(--radius-xs)',
     border: 'none',
@@ -1183,6 +1029,8 @@ const styles = {
   // Hours
   dayRow: {
     display: 'flex',
+    flexWrap: 'wrap',
+    gap: '6px 12px',
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: '10px 0',
@@ -1190,6 +1038,7 @@ const styles = {
   },
   dayToggle: {
     display: 'flex',
+    minHeight: 44,
     alignItems: 'center',
     gap: 8,
     cursor: 'pointer'
@@ -1197,6 +1046,7 @@ const styles = {
   dayName: { fontSize: 14, fontWeight: 500 },
   timeInputs: { display: 'flex', alignItems: 'center', gap: 6 },
   timeInput: {
+    minHeight: 44,
     padding: '6px 8px',
     borderRadius: 'var(--radius-xs)',
     border: '1.5px solid var(--border)',
@@ -1218,6 +1068,7 @@ const styles = {
   slugPrefix: { fontSize: 14, color: 'var(--text-muted)', whiteSpace: 'nowrap' },
   slugInput: {
     flex: 1,
+    minWidth: 0,
     border: 'none',
     outline: 'none',
     fontSize: 15,
@@ -1245,7 +1096,7 @@ const styles = {
   priceHint: { fontSize: 11, color: 'var(--text-muted)', margin: '2px 0 0' },
   legalNote: { textAlign: 'center', fontSize: 12, color: 'var(--text-muted)', margin: '12px 0 0' },
   legalLink: { color: 'var(--accent)', textDecoration: 'underline' },
-  fileInput: { marginBottom: 12, fontSize: 13 },
+  fileInput: { marginBottom: 12, fontSize: 13, maxWidth: '100%' },
   importResult: { fontSize: 13, color: 'var(--success)', marginTop: 10, fontWeight: 500 },
   // Error and skip
   errorBanner: {
