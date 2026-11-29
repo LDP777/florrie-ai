@@ -42,6 +42,7 @@ try {
         if (url.includes('/api/whatsapp/') && opts.method && opts.method !== 'GET') {
           window.__connectionActions.push('unexpected-whatsapp-write'); return json({},500);
         }
+        if (url.includes('/api/instagram/connect-check')) return json({ signup: {available:true} });
         if (url.includes('/api/instagram/connect')) {
           window.__connectionActions.push('instagram-connect');
           return json({ url:'https://www.instagram.com/oauth/authorize?client_id=test' });
@@ -77,7 +78,7 @@ try {
     }
     await ctx.close();
   }
-  for (const initial of ['available','unavailable','unknown','connected']) {
+  for (const initial of ['available','unavailable','unknown','connected','instagram-pending']) {
     const ctx=await browser.newContext({viewport:{width:390,height:844}});
     await ctx.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
     await ctx.addInitScript(fetchStubSource());
@@ -98,6 +99,9 @@ try {
           if(initial==='unknown'&&window.__waChecks===1)return json({},503);
           return json({available:initial==='available'||initial==='unknown',connection_mode:initial==='connected'?'legacy':null});
         }
+        if(url.includes('/api/instagram/connect-check'))return json({signup:{available:initial!=='instagram-pending',status:initial==='instagram-pending'?'approval_pending':'available',message:'Connections for new salons are awaiting Meta approval.'}});
+        if(url.includes('/api/whatsapp/status'))return json({connected:initial==='connected'});
+        if(url.includes('/api/email/status'))return json({providers:[],connection:null});
         return base(input,opts);
       };
     },initial);
@@ -113,10 +117,16 @@ try {
     }else if(initial==='unknown'){
       await page.getByRole('button',{name:'Retry WhatsApp check',exact:true}).click();
       await page.getByRole('button',{name:'Connect WhatsApp →',exact:true}).waitFor();
+    }else if(initial==='instagram-pending'){
+      assert.equal(await page.getByRole('button',{name:'Awaiting Meta approval',exact:true}).isEnabled(),false);
     }else await page.getByRole('button',{name:'Connect WhatsApp →',exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.__finishWrites.length),0,'checking channel availability must not finish onboarding');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    await page.getByRole('button',{name:'Continue to Florrie',exact:true}).click();
+    if(initial==='available'){
+      await page.getByRole('button',{name:'Connect WhatsApp →',exact:true}).click();
+      await page.getByRole('group',{name:'Which number will you use?',exact:true}).waitFor();
+      assert.match(page.url(),/\/connections\?connect=whatsapp/,'onboarding opens the number choice directly');
+    }else await page.getByRole('button',{name:'Continue to Florrie',exact:true}).click();
     await page.waitForFunction(()=>window.__finishWrites.some(row=>row.onboarding_completed_at));
     console.log(`PASS onboarding WhatsApp ${initial}: accurate state, optional connection, completion available`);
     await ctx.close();

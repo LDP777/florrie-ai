@@ -46,12 +46,12 @@ export default function ChannelProof({ ownerId, channel, auth, connectionId, onV
   }
   return <div className="mc-proof">
     <h3>{result?.received ? 'Your test arrived' : 'Check an enquiry'}</h3>
-    {!challenge ? <><p className="mc-detail">Prove that a message from another account reaches this salon’s Inbox.</p><Button variant="secondary" onClick={start}>Start {channel === 'instagram' ? 'Instagram' : 'WhatsApp'} check</Button></> : <>
+    {!challenge ? <><p className="mc-detail">Send a quick test from another account. We’ll check it reaches your Inbox.</p><Button variant="secondary" onClick={start}>Start {channel === 'instagram' ? 'Instagram' : 'WhatsApp'} check</Button></> : <>
       {result?.received ? <>
         <p role="status" className="mc-note">Test enquiry received in this salon’s Inbox. Open the conversation to check it.</p>
         <Link className="mc-action" to="/inbox">Open Inbox →</Link>
       </> : <>
-      <p className="mc-detail">From another {channel === 'instagram' ? 'Instagram account' : 'WhatsApp number'}, send only this message to your connected salon account. This check lasts 24 hours.</p>
+      <p className="mc-detail">From another {channel === 'instagram' ? 'Instagram account' : 'WhatsApp number'}, send this message to your salon.</p>
       <code style={{ display: 'block', overflowWrap: 'anywhere', padding: '12px 0', fontSize: 14 }}>{challenge.code}</code>
       <div className="mc-actions"><Button variant="quiet" onClick={copy}>{copied ? 'Copied' : 'Copy test message'}</Button><Button variant="secondary" onClick={check} disabled={busy}>{busy ? 'Checking Inbox…' : 'Check it arrived'}</Button></div>
       {result && <p role="status" className="mc-note">We haven’t received this test message yet. Check the account you sent it to, allow a moment, then try again.</p>}

@@ -56,11 +56,9 @@ export default function MessageConnections() {
   const c = data?.connection, connected = c?.status === 'connected', present = c && c.status !== 'disconnected';
   const enabled = data?.providers?.some(p => p.available);
   return <main className="message-connections"><style>{styles}</style>
-    <Link to="/more?group=messages" className="mc-back">All tools</Link>
-    <PageHeader title="Your messages, together" eyebrow="Message connections" subtitle="Connect once. Keep enquiries close." />
-    <p className="mc-intro">Bring the channels your clients use into Florrie, beside your diary and client history. Start with Instagram or WhatsApp.</p>
-    <Link className="mc-action" to="/setup">Your launch checklist →</Link>
+    <PageHeader title="Your messages, together" eyebrow="Connections" subtitle="Sign in. Choose your account. Check an enquiry." />
     <SocialConnections owner={beautician}/>
+    <Link className="mc-action mc-footer-link" to="/setup">Back to your setup checklist →</Link>
     <details className="mc-card mc-existing"><summary>Sending tools <span>Text messages and WhatsApp templates</span></summary><p className="mc-detail">Manage the message formats and sending preferences for your connected accounts.</p><div className="mc-actions"><Link className="mc-action" to="/sms">SMS settings →</Link><Link className="mc-action" to="/whatsapp/templates">WhatsApp templates →</Link></div></details>
     <details className="mc-card mc-existing"><summary>Your Florrie email <span>For booking messages and client replies</span></summary><SalonEmailCard /></details>
     <details className="mc-card mc-existing" open={present || !!notice || !!error || params.get('email') === 'incomplete' || undefined}>
@@ -84,6 +82,5 @@ export default function MessageConnections() {
         {present && <div className="mc-disconnect">{confirmDisconnect ? <><p>Stop email syncing and remove this account’s saved access? Existing conversations will stay in Inbox.</p><Button variant="secondary" disabled={!!busy} onClick={() => act('disconnect')}>Disconnect email</Button> <button disabled={!!busy} onClick={() => setConfirmDisconnect(false)}>Keep connected</button></> : <button disabled={!!busy} onClick={() => setConfirmDisconnect(true)}>Disconnect email</button>}</div>}
       </>}
     </details>
-    <section className="mc-last"><Icon name="chat" size={23} /><div><h2>Ready for the next message</h2><p>After connecting, send a test enquiry from another account and check it in Inbox. Review drafts in Outbox before sending.</p><Link className="mc-action" to="/inbox">Open Inbox <span aria-hidden="true">→</span></Link></div></section>
   </main>;
 }

@@ -34,7 +34,7 @@ try {
     },available);
     const page=await ctx.newPage(); await page.goto(`${origin}/whatsapp`);
     await page.getByLabel('A separate business number',{exact:true}).check();
-    if(!available){await page.getByText('Self-service setup is being checked before release.',{exact:false}).waitFor();assert.equal(await page.getByRole('button',{name:'Continue with Meta'}).count(),0);}
+    if(!available){await page.getByText('Connection is being prepared for your salon.',{exact:false}).waitFor();assert.equal(await page.getByRole('button',{name:'Continue with Meta'}).count(),0);}
     else {await page.getByRole('button',{name:'Continue with Meta',exact:true}).click();await page.getByRole('alert').filter({hasText:'Setup is temporarily unavailable'}).waitFor();assert.equal(await page.getByRole('button',{name:'Continue with Meta'}).isEnabled(),true);}
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     assert.equal(await page.evaluate(()=>window.__writes.filter(u=>!u.includes('/embedded/start')).length),0);

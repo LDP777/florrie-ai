@@ -3,7 +3,7 @@ export function signupPage(config, nonce) {
   const settings = JSON.stringify({appId:config.appId,configId:config.configId,version:config.version}).replace(/</g,'\\u003c');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect WhatsApp · Florrie</title>
 <style nonce="${nonce}">body{margin:0;background:#FBF6F1;color:#241B17;font:16px/1.6 system-ui,sans-serif}main{max-width:30rem;margin:8vh auto;padding:24px}h1{font:36px Georgia,serif;color:#92405E}button,a{font:inherit}button{border:0;border-radius:18px;background:#92405E;color:white;padding:16px 24px;min-height:52px;cursor:pointer}button:disabled{opacity:.5}a{color:#92405E}#status{min-height:3rem}small{display:block;margin-top:24px}</style></head>
-<body><main><h1>Connect your WhatsApp</h1><p>Choose your business and number securely with Meta. Only the account you authorise will connect to your salon.</p><p id="mode-note">Use a separate business number for this setup. Keep your existing WhatsApp account and chat history.</p><button id="connect" disabled>Loading Meta…</button><p id="status" role="status" aria-live="polite"></p><a id="back" href="https://florrie.ai/whatsapp">Back to Florrie</a><small>Replies use your current Florrie settings. Review whether Florrie drafts or sends replies before connecting.</small></main>
+<body><main><h1>Connect your WhatsApp</h1><p>Choose your business and number securely with Meta. Only the account you authorise will connect to your salon.</p><p id="mode-note">Use a separate business number for this setup. Keep your existing WhatsApp account and chat history.</p><button id="connect" disabled>Loading Meta…</button><p id="status" role="status" aria-live="polite"></p><a id="back" href="https://florrie.ai/connections?connect=whatsapp">Back to Florrie</a><small>Replies use your current Florrie settings. Review whether Florrie drafts or sends replies before connecting.</small></main>
 <script nonce="${nonce}">
 const config=${settings};
 let signupMode='cloud_api';
@@ -24,7 +24,7 @@ async function finish(){
   try{
     const result=await request('complete',{code,waba_id:details.waba_id,phone_number_id:details.phone_number_id});
     if(result?.connected!==true)throw new Error('Florrie could not confirm this connection. Return to Florrie to check its status.');
-    stop('WhatsApp connected. Return to Florrie to see your connection.');
+    stop('WhatsApp connected. Return to Florrie to check a test enquiry.');
   }catch(e){stop(e.message);}
 }
 window.addEventListener('message',event=>{

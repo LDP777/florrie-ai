@@ -6,8 +6,8 @@ export const APP_UPDATES = [
     changes: [
       {
         id: 'finish-message-setup-yourself',
-        title: 'Finish Instagram setup in Florrie',
-        description: 'Retry unfinished message setup without signing in again. Check a test enquiry and see when it reaches Inbox. Connection checks also work on your first visit.',
+        title: 'Simpler message connections',
+        description: 'Find Instagram and WhatsApp together during setup. Choose your WhatsApp number in the same screen, retry unfinished Instagram setup, and check that an enquiry reaches Inbox.',
         to: '/connections', linkLabel: 'View connections',
         commits: ['b14347a'],
       },

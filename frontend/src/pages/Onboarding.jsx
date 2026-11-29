@@ -14,6 +14,7 @@ import { cleanSlug, slugProblem, suggestSlug, withSuffix, isUniqueViolation } fr
 import { parseCsv, clientsFromCsv } from '../lib/csv.js';
 import { startInstagramConnection } from '../lib/instagram-connect.js';
 import { readAuthenticatedJson } from '../lib/authenticated-json.js';
+import connectionStyles from './message-connections-style.js';
 
 /** The zone the browser is running in, or null if it cannot say. */
 function detectBrowserTimezone() {
@@ -130,13 +131,18 @@ function OnboardingDraft({ onComplete, profile }) {
   const [whatsappSetup, setWhatsappSetup] = useState(null);
   const [whatsappSetupError, setWhatsappSetupError] = useState(false);
   const [whatsappSetupRetry, setWhatsappSetupRetry] = useState(0);
+  const [instagramSetup, setInstagramSetup] = useState(null);
+  const [instagramSetupError, setInstagramSetupError] = useState(false);
   useEffect(() => {
     if (step !== 6 || !beautician?.id) return;
     let active = true;
-    setWhatsappSetupError(false);
+    setWhatsappSetupError(false); setInstagramSetupError(false);
     readAuthenticatedJson({ auth: supabase.auth, url: `${API}/api/whatsapp/embedded/availability` })
-      .then(data => { if (active) setWhatsappSetup(data); })
+      .then(data => { if (typeof data.available !== 'boolean') throw new Error('Incomplete setup status'); if (active) setWhatsappSetup(data); })
       .catch(() => { if (active) setWhatsappSetupError(true); });
+    readAuthenticatedJson({ auth: supabase.auth, url: `${API}/api/instagram/connect-check` })
+      .then(data => { if (typeof data.signup?.available !== 'boolean') throw new Error('Incomplete setup status'); if (active) setInstagramSetup(data.signup); })
+      .catch(() => { if (active) setInstagramSetupError(true); });
     return () => { active = false; };
   }, [step, beautician?.id, whatsappSetupRetry]);
   // Card capture (step 6): starts the 14-day trial with a card on file
@@ -484,7 +490,7 @@ function OnboardingDraft({ onComplete, profile }) {
     }
   }
   async function connectInstagram() {
-    if (igConnectBusy.current) return;
+    if (igConnectBusy.current || !instagramSetup?.available) return;
     igConnectBusy.current = true;
     setIgConnecting(true);
     setIgNote(null);
@@ -492,14 +498,20 @@ function OnboardingDraft({ onComplete, profile }) {
       try { track('onboarding_instagram_connect_tapped', { step }); } catch { /* noop */ }
       const native = isNativeApp();
       await startInstagramConnection({
-        api: API, getToken: getAuthToken, native,
+        api: API, native, returnTo: 'connections', getToken: async () => {
+          const { data } = await supabase.auth.getSession();
+          if (data?.session?.user?.id !== beautician.auth_id) throw new Error('Please sign in again for your salon.');
+          return data.session.access_token;
+        },
         beforeOpen: async () => {
           // Basics are saved before step 6. Finish this optional step before
           // leaving so OAuth returns to Settings instead of restarting import.
           if (!await markOnboardingComplete()) throw new Error('Could not save your setup. Try again.');
+          const { data } = await supabase.auth.getSession();
+          if (data?.session?.user?.id !== beautician.auth_id) throw new Error('Please sign in again for your salon.');
         },
       });
-      if (native && onComplete) onComplete('/settings?section=connections');
+      if (native && onComplete) onComplete('/connections');
     } catch (err) {
       setIgNote(err.message || 'Could not start the connection. Try again from Settings.');
     } finally {
@@ -885,25 +897,27 @@ function OnboardingDraft({ onComplete, profile }) {
               Your booking link is saved. Check your treatments, hours and cancellation terms before sharing it.
             </p>
           )}
-          <div style={{ background: 'var(--tone-1, #fbf1ea)', borderRadius: 16, padding: '14px 16px', margin: '0 0 14px', textAlign: 'left' }}>
-            <p style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary, #241B17)', margin: '0 0 4px' }}>
-              Connect your Instagram
-            </p>
-            <p style={{ fontSize: 12.5, color: 'var(--text-secondary, #574A42)', margin: '0 0 10px', lineHeight: 1.45 }}>
-              Use an Instagram Business or Creator account. Sign in with Instagram on this
-              device and choose what Florrie can access. You can then read and reply to
-              DMs in Inbox and prepare posts in Content. You can also connect later.
-            </p>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={connectInstagram}
-              disabled={igConnecting}
-            >
-              {igConnecting ? 'Opening Instagram…' : 'Connect Instagram'}
-            </Button>
-            {igNote && <p style={{ fontSize: 12, color: 'var(--text-secondary, #574A42)', margin: '8px 0 0' }}>{igNote}</p>}
-          </div>
+          <section className="mc-onboarding" aria-label="Connect your messages">
+            <style>{connectionStyles}</style>
+            <div className="mc-social-heading"><span className="mc-eyebrow">CONNECT YOUR MESSAGES</span><span className="mc-detail">Optional</span></div>
+            <div className="mc-social-grid">
+              <section className="mc-card mc-channel" aria-label="Instagram connection">
+                <div className="mc-heading"><span className="mc-icon mc-icon-instagram"><Icon name="camera" size={23}/></span><div><h2>Instagram</h2><p>Client DMs and posts</p></div></div>
+                <p className="mc-detail">Sign in with your Business or Creator account.</p>
+                {instagramSetup && !instagramSetup.available && <p className="mc-detail">{instagramSetup.message || 'Instagram connection is being prepared for your salon.'}</p>}
+                {instagramSetupError ? <Button variant="secondary" onClick={()=>setWhatsappSetupRetry(n=>n+1)}>Retry Instagram check</Button> : <Button fullWidth onClick={connectInstagram} disabled={igConnecting || !instagramSetup?.available}>{igConnecting ? 'Opening Instagram…' : instagramSetup?.status === 'approval_pending' ? 'Awaiting Meta approval' : 'Connect Instagram'}</Button>}
+                {igNote && <p role="alert" className="mc-alert">{igNote}</p>}
+              </section>
+              <section className="mc-card mc-channel" aria-label="WhatsApp connection">
+                <div className="mc-heading"><span className="mc-icon mc-icon-whatsapp"><Icon name="message" size={23}/></span><div><h2>WhatsApp</h2><p>Messages and reminders</p></div></div>
+                <p className="mc-detail">{whatsappSetup?.connection_mode ? 'Your number is saved. Check an enquiry reaches Inbox.' : whatsappSetup?.available || whatsappSetup?.business_app_available ? 'Choose your salon’s number, then sign in with Meta.' : whatsappSetupError ? 'Couldn’t check setup. Please try again.' : whatsappSetup ? 'WhatsApp connection is not available for this account yet. You can finish setting up your salon.' : 'Checking setup…'}</p>
+                {(whatsappSetup?.available || whatsappSetup?.business_app_available || whatsappSetup?.connection_mode) && <Button fullWidth onClick={()=>finishOnboarding('/connections?connect=whatsapp')}>{whatsappSetup?.connection_mode ? 'Review WhatsApp →' : 'Connect WhatsApp →'}</Button>}
+                {whatsappSetupError && <Button variant="secondary" onClick={()=>setWhatsappSetupRetry(n=>n+1)}>Retry WhatsApp check</Button>}
+              </section>
+            </div>
+            <p className="mc-detail">Connect on your own device. You can come back to this later.</p>
+            <Button variant="quiet" fullWidth onClick={()=>finishOnboarding('/')}>Continue to Florrie</Button>
+          </section>
           {(() => {
             const bookingSlug = (slug || '').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
             const bookingUrl = `https://florrie.ai/book/${bookingSlug}`;
@@ -988,29 +1002,8 @@ function OnboardingDraft({ onComplete, profile }) {
               </p>
             </>
           )}
-          {/* WhatsApp-first connect card. SMS is already live so it sits below as reassurance. */}
+          {/* Other sending options stay available without distracting from account connection. */}
           <div style={styles.messagingCard}>
-            <div style={styles.channelRow}>
-              <span style={styles.waIcon}><Icon name="message" size={15} /></span>
-              <div style={styles.channelCopy}>
-                <div style={styles.waTitleRow}>
-                  <span style={styles.channelTitle}>WhatsApp: your AI receptionist</span>
-                  {whatsappSetup?.available === true && <span style={styles.waRecommend}>Optional</span>}
-                </div>
-                <div style={styles.channelDesc}>{whatsappSetup?.connection_mode ? 'Your existing WhatsApp connection is saved. Review it and your reply settings when you are ready.' : whatsappSetup?.available === true ? 'Bring client messages into Florrie. Choose drafts first or automatic replies.' : whatsappSetupError ? 'Could not check WhatsApp setup. You can retry or finish setting up your salon.' : whatsappSetup ? 'WhatsApp connection is not available for this account yet. You can finish setup and use your booking page now.' : 'Checking whether WhatsApp connection is available for your account…'}</div>
-                {whatsappSetup?.available === true && !whatsappSetup?.connection_mode && <div style={styles.waMeta}>Sign in with Meta on this device. Use a separate business number; keep your current WhatsApp account and chats.</div>}
-              </div>
-            </div>
-            <div style={styles.waButtonRow}>
-              {(whatsappSetup?.available === true || whatsappSetup?.connection_mode) && <button onClick={() => finishOnboarding('/whatsapp')} style={styles.waPrimaryBtn}>
-                {whatsappSetup?.connection_mode ? 'Review WhatsApp →' : 'Connect WhatsApp →'}
-              </button>}
-              {whatsappSetupError && <Button variant="secondary" size="sm" onClick={() => setWhatsappSetupRetry(n => n + 1)}>Retry WhatsApp check</Button>}
-              <button onClick={() => finishOnboarding('/')} style={styles.waSkipBtn}>
-                Continue to Florrie
-              </button>
-            </div>
-            <div style={styles.channelDivider} />
             <button type="button" onClick={() => finishOnboarding('/sms')} style={styles.smsForkToggle}>
               <span style={styles.smsForkToggleIcon}><Icon name="mail" size={18} /></span>
               <span style={styles.smsForkToggleText}>

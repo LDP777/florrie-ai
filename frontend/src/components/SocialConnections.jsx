@@ -7,7 +7,15 @@ import { readAuthenticatedJson } from '../lib/authenticated-json.js';
 import { startInstagramConnection, finishInstagramMessageSetup } from '../lib/instagram-connect.js';
 import Button from './ui/Button.jsx';
 import ChannelProof from './ChannelProof.jsx';
+import WhatsAppSignup from './WhatsAppSignup.jsx';
 import Icon from './ui/Icon.jsx';
+
+function ConnectionSteps({ connected, tested }) {
+  return <ol className="mc-progress" aria-label="Connection progress">
+    <li className={connected ? 'is-done' : 'is-current'}><span aria-hidden="true">{connected ? '✓' : '1'}</span>Connect account</li>
+    <li className={tested ? 'is-done' : connected ? 'is-current' : ''}><span aria-hidden="true">{tested ? '✓' : '2'}</span>Check an enquiry</li>
+  </ol>;
+}
 
 export default function SocialConnections({ owner }) {
   return owner?.id ? <ConnectionsForOwner key={owner.id} owner={owner}/> : null;
@@ -19,6 +27,10 @@ function ConnectionsForOwner({ owner }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [repairing, setRepairing] = useState(false), [repairNote, setRepairNote] = useState('');
   const [provedAccount, setProvedAccount] = useState(null);
+  const [provedPhone, setProvedPhone] = useState(null);
+  const [showWhatsApp, setShowWhatsApp] = useState(params.get('connect') === 'whatsapp');
+  const whatsappCard = useRef(null);
+  const focusedWhatsApp = useRef(false);
   const generation = useRef(0), alive = useRef(true), blocked = useRef(false);
   const checkedAuth = useMemo(() => Object.fromEntries(['getSession', 'refreshSession'].map(method => [method, async () => {
     const result = await supabase.auth[method]();
@@ -62,6 +74,16 @@ function ConnectionsForOwner({ owner }) {
     }).catch(() => {});
     return () => { authListener?.subscription?.unsubscribe(); disposed = true; alive.current = false; generation.current++; document.removeEventListener('visibilitychange', visible); void listener?.remove(); };
   }, [refresh, owner.auth_id]);
+  useEffect(() => {
+    if (params.get('connect') === 'whatsapp') {
+      setShowWhatsApp(true);
+      // Wait for the status read so the app's route scroll reset has finished.
+      if (channels.whatsapp && !focusedWhatsApp.current) {
+        focusedWhatsApp.current = true;
+        whatsappCard.current?.scrollIntoView({ block: 'start' });
+      }
+    }
+  }, [params, channels.whatsapp]);
   async function connectInstagram() {
     if (busy) return;
     setBusy(true); setError('');
@@ -98,43 +120,45 @@ function ConnectionsForOwner({ owner }) {
   const ig = channels.instagram?.data, wa = channels.whatsapp?.data, signup = channels.signup?.data;
   const igSignup = channels.instagramSignup?.data?.signup, sms = channels.sms?.data;
   const igProved = !!ig?.account_id && provedAccount === ig.account_id;
+  const waProved = !!wa?.phone_number_id && provedPhone === wa.phone_number_id;
   const igVerified = ig?.connected && !ig.needs_reconnect && ig.token_valid === true && (ig.webhook_subscribed === true || igProved);
   const igLabel = !channels.instagram ? 'Checking…' : channels.instagram.error ? 'Couldn’t check' : ig?.needs_reconnect ? 'Reconnect needed' : igProved && igVerified ? 'Test enquiry received' : igVerified ? 'Access verified' : ig?.connected ? ig.token_valid === true ? 'Account connected' : 'Couldn’t check access' : 'Not connected';
-  const waLabel = !channels.whatsapp ? 'Checking…' : channels.whatsapp.error ? 'Couldn’t check' : wa?.retry_exhausted ? 'Needs attention' : wa?.pending_activation ? 'Finishing setup' : wa?.connected ? 'Connection saved' : 'Not connected';
+  const waLabel = !channels.whatsapp ? 'Checking…' : channels.whatsapp.error ? 'Couldn’t check' : wa?.retry_exhausted ? 'Needs attention' : wa?.pending_activation ? 'Finishing setup' : waProved ? 'Test enquiry received' : wa?.connected ? 'Connection saved' : 'Not connected';
   return <>
-    <div className="mc-social-heading"><span className="mc-eyebrow">WHERE YOUR CLIENTS ALREADY ARE</span><Button variant="quiet" onClick={refresh}>Check connections</Button></div>
+    <div className="mc-social-heading"><span className="mc-eyebrow">YOUR ACCOUNTS</span><Button variant="quiet" size="sm" onClick={refresh}>Check connections</Button></div>
     {params.get('ig') === 'error' && <p role="alert" className="mc-alert">Instagram setup didn’t finish. Check you’re signing into a Business or Creator account, then try again.</p>}
     {params.get('ig') === 'success' && <p role="status" className="mc-note">{params.get('ig_setup') === 'pending' && !igVerified ? 'Instagram sign-in finished. Tap Finish message setup below, then check a test enquiry.' : 'Instagram sign-in finished. Check a test enquiry below.'}</p>}
     {error && <p role="alert" className="mc-alert">{error}</p>}
     <div className="mc-social-grid">
-      <section className="mc-card" aria-label="Instagram connection">
-        <div className="mc-heading"><span className="mc-icon"><Icon name="camera" size={23}/></span><div><h2>Instagram</h2><span className="mc-status">{igLabel}</span></div></div>
-        <p className="mc-detail">{ig?.connected ? ig.page_name ? `Connected account: @${ig.page_name.replace(/^@/, '')}` : 'Your salon’s Instagram account is saved.' : 'Bring client DMs into Inbox and publish the posts you approve.'}</p>
-        {!ig?.connected && <ol className="mc-steps"><li>Use an Instagram Business or Creator account.</li><li>Sign in with Instagram and approve Florrie’s access.</li><li>Check a test enquiry in your Florrie Inbox.</li></ol>}
+      <section className="mc-card mc-channel" aria-label="Instagram connection">
+        <div className="mc-heading"><span className="mc-icon mc-icon-instagram"><Icon name="camera" size={23}/></span><div><h2>Instagram</h2><span className={`mc-status${igProved ? ' mc-status-ready' : ''}`}>{igLabel}</span></div></div>
+        <p className="mc-detail">{ig?.connected ? ig.page_name ? `@${ig.page_name.replace(/^@/, '')}` : 'Your salon’s Instagram account is saved.' : 'Client DMs and posts, together in Florrie.'}</p>
+        <ConnectionSteps connected={ig?.connected && !ig.needs_reconnect} tested={igProved}/>
         {ig?.connected && !igVerified && <p className="mc-note">{ig.needs_reconnect ? 'Reconnect this account and approve message access.' : ig.token_valid !== true ? 'We couldn’t check Instagram access just now. Tap Check connections to try again.' : ig.webhook_subscribed === false ? 'Your account is saved. Finish message setup so enquiries can reach Inbox.' : 'Your sign-in works. Check a test enquiry below to confirm messages reach Inbox.'}</p>}
-        {!ig?.connected && <p className="mc-detail">{igSignup?.message || 'Checking whether this account can connect…'}</p>}
+        {!ig?.connected && !igSignup?.available && <p className="mc-detail">{igSignup?.message || 'Checking whether this account can connect…'}</p>}
         {channels.instagramSignup?.error && <p className="mc-note">Couldn’t check sign-in availability. Tap Check connections to try again.</p>}
         <div className="mc-actions">{igVerified ? !igProved && <Link className="mc-action" to="/inbox">Open Inbox <span aria-hidden="true">→</span></Link> : (!ig?.connected || ig.needs_reconnect) ? <Button onClick={connectInstagram} disabled={busy || !channels.instagram || !!channels.instagram.error || !igSignup?.available}>{busy ? 'Opening Instagram…' : igSignup?.status === 'approval_pending' ? 'Awaiting Meta approval' : ig?.connected ? 'Reconnect Instagram' : 'Connect Instagram'}</Button> : ig.token_valid === true && <Button variant="secondary" onClick={repairInstagram} disabled={repairing}>{repairing ? 'Checking message setup…' : 'Finish message setup'}</Button>}</div>
         {repairNote && !igProved && <p role="status" className="mc-note">{repairNote}</p>}
         {ig?.connected && !ig.needs_reconnect && !blocked.current && <ChannelProof key={ig.account_id || 'instagram'} ownerId={owner.id} channel="instagram" connectionId={ig.account_id} auth={checkedAuth} onVerified={received => setProvedAccount(received ? ig.account_id : null)}/>}
-        <Link className="mc-action" to="/settings?section=ai">Reply settings <span aria-hidden="true">→</span></Link>
+        {!ig?.connected && <details className="mc-help"><summary>What do I need?</summary><p className="mc-detail">An Instagram Business or Creator account. Sign in through Instagram and approve access to messages and posts. You don’t need a Facebook Page.</p></details>}
       </section>
-      <section className="mc-card" aria-label="SMS reminders">
-        <div className="mc-heading"><span className="mc-icon"><Icon name="mail" size={23}/></span><div><h2>SMS reminders</h2><span className="mc-status">{!channels.sms ? 'Checking…' : channels.sms.error ? 'Couldn’t check' : sms?.provider?.available ? 'Ready for a test' : 'Approval in progress'}</span></div></div>
-        <p className="mc-detail">{sms?.provider?.message || 'Florrie provides the sending service. You do not need another account.'}</p>
-        <p className="mc-detail">Use texts for appointment reminders, including when WhatsApp cannot deliver. Clients can make changes through their booking link.</p>
-        <Link className="mc-action" to="/sms">Check SMS setup <span aria-hidden="true">→</span></Link>
-      </section>
-      <section className="mc-card" aria-label="WhatsApp connection">
-        <div className="mc-heading"><span className="mc-icon"><Icon name="chat" size={23}/></span><div><h2>WhatsApp</h2><span className="mc-status">{waLabel}</span></div></div>
-        <p className="mc-detail">{wa?.connected ? 'Your number is saved. Open WhatsApp setup to check activation and reply settings.' : 'Connect your salon’s number through Meta, from your own device.'}</p>
-        <ol className="mc-steps"><li>Choose the number you use for your salon.</li><li>Sign in to Meta and follow the number check.</li><li>Check a test enquiry in your Florrie Inbox.</li></ol>
-        {!wa?.connected && <p className="mc-note">{signup?.business_app_available ? 'Already use the WhatsApp Business app? Choose the option to keep using it during setup.' : 'Keeping an existing WhatsApp Business app connected is still being checked. Keep your account and chats. A separate, unused business number may be eligible.'}</p>}
-        {signup && !signup.available && !wa?.connected && <p className="mc-detail">Self-service setup is not available for this salon yet. Your current WhatsApp keeps working.</p>}
-        {wa?.connected && !blocked.current && <ChannelProof key={wa.phone_number_id || 'whatsapp'} ownerId={owner.id} channel="whatsapp" connectionId={wa.phone_number_id} auth={checkedAuth}/>}
-        <Link className="mc-action" to="/whatsapp">{wa?.connected ? 'Manage WhatsApp' : 'Check WhatsApp setup'} <span aria-hidden="true">→</span></Link>
+      <section ref={whatsappCard} className="mc-card mc-channel" aria-label="WhatsApp connection">
+        <div className="mc-heading"><span className="mc-icon mc-icon-whatsapp"><Icon name="message" size={23}/></span><div><h2>WhatsApp</h2><span className={`mc-status${waProved ? ' mc-status-ready' : ''}`}>{waLabel}</span></div></div>
+        <p className="mc-detail">{wa?.connected ? 'Your salon’s number is saved.' : 'Client conversations and appointment reminders.'}</p>
+        <ConnectionSteps connected={wa?.connected && !wa.pending_activation} tested={waProved}/>
+        {!wa?.connected && !channels.whatsapp?.error && <>
+          {showWhatsApp ? <WhatsAppSignup compact owner={owner} onReturn={refresh}/> : <>
+            {signup && !signup.available && !signup.business_app_available && <p className="mc-detail">Connection is being prepared for your salon. Your current WhatsApp keeps working.</p>}
+            <div className="mc-actions"><Button onClick={()=>setShowWhatsApp(true)} disabled={!channels.whatsapp || !signup || !!channels.signup?.error}>{signup?.available || signup?.business_app_available ? 'Connect WhatsApp' : 'View setup options'}</Button></div>
+          </>}
+        </>}
+        {(channels.whatsapp?.error || channels.signup?.error) && <p className="mc-note">Couldn’t check WhatsApp. Tap Check connections to try again.</p>}
+        {(wa?.pending_activation || wa?.retry_exhausted) && <p className="mc-note">{wa.retry_exhausted ? 'Your number needs attention. Open WhatsApp settings to see the next step.' : 'Meta is finishing your number setup. Check connections again shortly.'}</p>}
+        {wa?.connected && !wa.pending_activation && !blocked.current && <ChannelProof key={wa.phone_number_id || 'whatsapp'} ownerId={owner.id} channel="whatsapp" connectionId={wa.phone_number_id} auth={checkedAuth} onVerified={received=>setProvedPhone(received ? wa.phone_number_id : null)}/>}
+        {(wa?.connected || wa?.pending_activation || wa?.retry_exhausted) && <Link className="mc-action" to="/whatsapp">WhatsApp settings <span aria-hidden="true">→</span></Link>}
       </section>
     </div>
-    <p className="mc-detail">Connecting a channel doesn’t switch on automatic replies. Choose how Florrie helps in your reply settings, then check a test message before relying on it.</p>
+    <div className="mc-replies"><Icon name="shield" size={19}/><p>Connecting keeps your reply preferences as they are.</p><Link className="mc-action" to="/settings?section=ai">Reply settings →</Link></div>
+    <section className="mc-card mc-sms-summary" aria-label="SMS reminders"><div className="mc-heading"><span className="mc-icon"><Icon name="mail" size={23}/></span><div><h2>SMS reminders</h2><span className="mc-status">{!channels.sms ? 'Checking…' : channels.sms.error ? 'Couldn’t check' : sms?.provider?.available ? 'Ready for a test' : 'Approval in progress'}</span></div></div><p className="mc-detail">Provided by Florrie. No separate account to connect.</p><Link className="mc-action" to="/sms">Check SMS setup →</Link></section>
   </>;
 }

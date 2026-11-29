@@ -7,11 +7,11 @@ import { readAuthenticatedJson } from '../lib/authenticated-json.js';
 import { startWhatsAppConnection } from '../lib/whatsapp-connect.js';
 import { createOwnerAuth } from '../lib/owner-auth.js';
 
-export default function WhatsAppSignup({ onReturn, owner }) {
-  return owner?.id ? <SignupForOwner key={owner.id} onReturn={onReturn} owner={owner}/> : null;
+export default function WhatsAppSignup({ onReturn, owner, compact = false }) {
+  return owner?.id ? <SignupForOwner key={owner.id} onReturn={onReturn} owner={owner} compact={compact}/> : null;
 }
 
-function SignupForOwner({ onReturn, owner }) {
+function SignupForOwner({ onReturn, owner, compact }) {
   const [availability,setAvailability] = useState(null);
   const [error,setError] = useState('');
   const [opening,setOpening] = useState(false);
@@ -42,11 +42,11 @@ function SignupForOwner({ onReturn, owner }) {
     return()=>{active=false;};
   },[retry,checkedAuth]);
   useEffect(()=>{
-    const visible=()=>{if(document.visibilityState==='visible')onReturn();};
+    const visible=()=>{if(document.visibilityState==='visible')onReturn?.();};
     document.addEventListener('visibilitychange',visible);
     let listener,cancelled=false;
     if(isNativeApp()) import('@capacitor/browser').then(async({Browser})=>{
-      listener=await Browser.addListener('browserFinished',()=>onReturn());
+      listener=await Browser.addListener('browserFinished',()=>onReturn?.());
       if(cancelled)await listener.remove();
     }).catch(()=>{});
     return()=>{cancelled=true;document.removeEventListener('visibilitychange',visible);void listener?.remove();};
@@ -61,18 +61,19 @@ function SignupForOwner({ onReturn, owner }) {
       return data.session?.access_token;
     }});}catch(e){if(alive.current)setError(e.message);}finally{if(alive.current)setOpening(false);}
   }
-  return <section style={{background:'var(--surface, #FFFCF9)',border:'1px solid var(--border)',borderRadius:24,padding:24,marginTop:20}}>
-    <h2 style={{fontFamily:'var(--font-serif)',margin:'0 0 12px'}}>Your WhatsApp, connected</h2>
-    <p>Sign in to Meta, choose your salon and verify its number. You can do this on your own phone.</p>
-    <fieldset style={{border:0,padding:0,margin:'16px 0'}}><legend>Which number do you want to use?</legend>
-      <label style={{display:'flex',gap:10,padding:'14px 0',minHeight:44}}><input type="radio" name="whatsapp-mode" disabled={opening} checked={mode==='business_app'} onChange={()=>setMode('business_app')} />My existing WhatsApp Business app number</label>
-      <label style={{display:'flex',gap:10,padding:'14px 0',minHeight:44}}><input type="radio" name="whatsapp-mode" disabled={opening} checked={mode==='cloud_api'} onChange={()=>setMode('cloud_api')} />A separate business number</label>
+  const available = mode === 'business_app' ? availability?.business_app_available : availability?.available;
+  return <section className={compact ? 'mc-wa-signup' : undefined} aria-label="Choose your WhatsApp number" style={compact ? undefined : {background:'var(--surface, #FFFCF9)',border:'1px solid var(--border)',borderRadius:24,padding:24,marginTop:20}}>
+    {!compact && <><h2 style={{fontFamily:'var(--font-serif)',margin:'0 0 12px'}}>Connect WhatsApp</h2>
+    <p>Sign in with Meta and choose your salon’s number.</p></>}
+    <fieldset className="mc-number-options" style={{border:0,padding:0,margin:'16px 0'}}><legend>Which number will you use?</legend>
+      <label className="mc-number-option" style={{display:'flex',gap:10,padding:'14px 12px',minHeight:44}}><input type="radio" name="whatsapp-mode" disabled={opening} checked={mode==='business_app'} onChange={()=>setMode('business_app')} /><span>My WhatsApp Business app number</span></label>
+      <label className="mc-number-option" style={{display:'flex',gap:10,padding:'14px 12px',minHeight:44}}><input type="radio" name="whatsapp-mode" disabled={opening} checked={mode==='cloud_api'} onChange={()=>setMode('cloud_api')} /><span>A separate business number</span></label>
     </fieldset>
-    <p style={{color:'var(--text-muted)'}}>{mode==='business_app'?'Keep using your WhatsApp Business app, number and chats. Personal WhatsApp accounts need a separate business setup.':'Use a separate business number that can receive a verification text or call. Keep your current WhatsApp account and chats.'}</p>
-    {error&&<p role="alert">{error}</p>}
-    {(mode==='business_app'?availability?.business_app_available:availability?.available) ? <Button onClick={connect} disabled={opening}>{opening?'Opening Meta…':'Continue with Meta'}</Button>
+    {available && <p className="mc-detail">{mode==='business_app'?'Keep your Business app and number. Meta will explain what changes and ask whether to share chat history.':'Use a number that isn’t on WhatsApp and can receive a verification text or call.'}</p>}
+    {error&&<p role="alert" className="mc-alert">{error}</p>}
+    {available ? <Button fullWidth={compact} onClick={connect} disabled={opening}>{opening?'Opening Meta…':'Continue with Meta'}</Button>
       : error ? !blocked.current && <Button variant="secondary" onClick={()=>setRetry(n=>n+1)}>Retry</Button>
-      : <p>{availability?mode==='business_app'?'Connecting an existing WhatsApp Business app is being checked before release. Keep using your app; do not delete or move your number.':'Self-service setup is being checked before release. You can keep using Florrie and return here when it is ready.':'Checking setup…'}</p>}
-    <p style={{fontSize:13,color:'var(--text-muted)',marginBottom:0}}>After setup, return to Florrie and check a test enquiry in Connections. Your reply settings stay as you chose them.</p>
+      : <p className="mc-note" role="status">{availability?mode==='business_app'?'This option isn’t ready yet. Keep your WhatsApp account and chats; don’t delete or move your number.':'Connection is being prepared for your salon. You can finish the rest of your setup now.':'Checking setup…'}</p>}
+    {available && <p className="mc-detail" style={{marginBottom:0}}>Next: sign in with Meta, then return here for a test enquiry.</p>}
   </section>;
 }
