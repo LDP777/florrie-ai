@@ -2,6 +2,18 @@
 // Dates are release dates, not commit-author dates. See docs/app-updates.md.
 export const APP_UPDATES = [
   {
+    date: '2026-11-29',
+    changes: [
+      {
+        id: 'finish-message-setup-yourself',
+        title: 'Finish Instagram setup in Florrie',
+        description: 'Retry unfinished message setup without signing in again. Check a test enquiry and see when it reaches Inbox. Connection checks also work on your first visit.',
+        to: '/connections', linkLabel: 'View connections',
+        commits: ['b14347a'],
+      },
+    ],
+  },
+  {
     date: '2026-11-28',
     changes: [
       {
