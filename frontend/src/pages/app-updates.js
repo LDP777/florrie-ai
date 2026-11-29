@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-11-29',
     changes: [
       {
+        id: 'your-ai-permission',
+        title: 'Choose when Florrie can use AI',
+        description: 'A simple choice lets you allow AI replies, suggestions and content. Change it in Settings whenever you like. Your diary, reminders and manual messages stay available.',
+        to: '/settings?section=ai', linkLabel: 'Review AI permission',
+        commits: ['40ff846'],
+      },
+      {
         id: 'personal-salon-onboarding',
         title: 'An easier start with Florrie',
         description: 'See your booking page take shape as you add your salon details. Instagram and WhatsApp have their familiar logos, and optional settings stay out of the way until you need them.',
