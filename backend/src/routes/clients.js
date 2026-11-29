@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { clientErasure } from '../services/client-erasure.js';
 import { supabase } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 // Client limits removed — all plans have unlimited clients (Apr 2026)
@@ -8,7 +9,6 @@ import logger from '../lib/logger.js';
 import { parsePagination, buildPaginationMeta, handleQueryError, buildSearchFilter } from '../lib/queries.js';
 import { getOutstandingBalanceCents } from '../services/outstanding-balance.js';
 import { requireOwned } from '../lib/ownership.js';
-import { hasColumn } from '../lib/schema-probe.js';
 import {
   createClientSchema,
   updateClientSchema,
@@ -597,9 +597,9 @@ router.post('/:id/merge', requireAuth, async (req, res) => {
  * "everything we hold" and it would not be.
  *
  * Erasure is anonymisation, not deletion, for the money and the diary.
- * Appointments and transactions are the salon's financial records and have
- * their own legal retention basis (six years for HMRC), and her accounts have
- * to keep adding up after the client is gone. The client row is kept as a
+ * Appointment and transaction totals remain for the salon's accounts. The
+ * salon must document its applicable retention basis; this code does not
+ * assign a universal statutory period. The client row is kept as a
  * shell with every identifying column cleared so those rows still point at
  * SOMETHING. Messages are deleted outright: message content is personal data
  * with no retention basis of its own. Consultation answers are cleared for the
@@ -673,102 +673,16 @@ router.get('/:id/export', requireAuth, async (req, res) => {
  */
 router.delete('/:id', requireAuth, async (req, res) => {
   if (!await requireOwned(req, res, [{ table: 'clients', id: req.params.id }])) return;
-  const beauticianId = req.beautician.id;
-  const clientId = req.params.id;
-
-  const { data: upcoming, error: upErr } = await supabase
-    .from('appointments')
-    .select('id, starts_at, status')
-    .eq('beautician_id', beauticianId)
-    .eq('client_id', clientId)
-    .in('status', ['confirmed', 'pending'])
-    .gt('starts_at', new Date().toISOString())
-    .limit(1);
-  if (handleQueryError(upErr, res, 'check upcoming appointments before erasure')) return;
-  if ((upcoming || []).length > 0) {
-    return res.status(409).json({
-      error: 'This client has an upcoming appointment. Cancel it first, then erase their data.',
-      appointment_id: upcoming[0].id,
-      starts_at: upcoming[0].starts_at,
-    });
+  res.set('Cache-Control', 'no-store');
+  try {
+    const result = await clientErasure.request(req.beautician.id, req.params.id);
+    res.status(result.erased ? 200 : 202).json(result);
+  } catch (error) {
+    if (error?.code === 'P0002') return res.status(404).json({ error: 'Client not found.' });
+    if (error?.code === '23514') return res.status(409).json({ error: 'Cancel upcoming appointments and settle pending payments or refunds before erasing this client.' });
+    logger.error({ code: error?.code, clientId: req.params.id }, 'Client erasure could not be confirmed');
+    res.status(503).json({ error: 'Could not confirm client erasure. Please retry.' });
   }
-
-  // Order matters: the identifying row is cleared LAST, so a failure part way
-  // leaves a client the owner can still find and retry, not an anonymous
-  // shell with her messages still attached.
-  const { error: msgErr } = await supabase
-    .from('messages')
-    .delete()
-    .eq('beautician_id', beauticianId)
-    .eq('client_id', clientId);
-  if (handleQueryError(msgErr, res, 'delete client messages for erasure')) return;
-
-  const { error: formErr } = await supabase
-    .from('consultation_responses')
-    .update({ answers: null, signature_data: null })
-    .eq('beautician_id', beauticianId)
-    .eq('client_id', clientId);
-  if (formErr && !isMissingTableError(formErr)) {
-    if (handleQueryError(formErr, res, 'clear consultation answers for erasure')) return;
-  }
-
-  // The intelligence profile is inferred from her messages and visits
-  // (preferences, life events). Derived personal data, no retention basis.
-  const { error: intelErr } = await supabase
-    .from('client_intelligence')
-    .delete()
-    .eq('client_id', clientId);
-  if (intelErr && !isMissingTableError(intelErr)) {
-    if (handleQueryError(intelErr, res, 'delete client intelligence for erasure')) return;
-  }
-
-  // Every identifying column on the row. first_name is NOT NULL, so it takes
-  // the placeholder; the jsonb profile columns go back to their defaults.
-  // Probed rather than assumed: each of these arrived in a hand-applied
-  // migration, and one unknown column in an update fails the WHOLE update.
-  const [hasDeletedAt, hasArchivedAt, hasStripeCustomer] = await Promise.all([
-    hasColumn(supabase, 'clients', 'deleted_at'),
-    hasColumn(supabase, 'clients', 'archived_at'),
-    hasColumn(supabase, 'clients', 'stripe_customer_id'),
-  ]);
-  const now = new Date().toISOString();
-  const shell = {
-    first_name: 'Deleted client',
-    last_name: null,
-    email: null,
-    phone: null,
-    whatsapp_id: null,
-    instagram_id: null,
-    notes: null,
-    preferences: {},
-    life_events: {},
-    communication_patterns: {},
-    external_id: null,
-    ...(hasStripeCustomer ? { stripe_customer_id: null } : {}),
-    marketing_consent: false,
-    health_data_consent: false,
-    updated_at: now,
-    ...(hasDeletedAt ? { deleted_at: now } : {}),
-    // Out of the client list too; nothing auto-unarchives a row with no
-    // contact details because nothing can match a message or booking to it.
-    ...(hasArchivedAt ? { archived_at: now } : {}),
-  };
-  const { data: erased, error: eraseErr } = await supabase
-    .from('clients')
-    .update(shell)
-    .eq('id', clientId)
-    .eq('beautician_id', beauticianId)
-    .select('id, first_name')
-    .single();
-  if (handleQueryError(eraseErr, res, 'anonymise client row for erasure')) return;
-
-  logger.info({ beauticianId, clientId }, 'Client erased: messages deleted, consultation answers cleared, row anonymised');
-  res.json({
-    erased: true,
-    client: erased,
-    kept: ['appointments', 'transactions'],
-    deleted_at_recorded: hasDeletedAt,
-  });
 });
 
 export default router;

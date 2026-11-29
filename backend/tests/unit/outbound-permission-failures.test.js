@@ -161,3 +161,15 @@ describe('owner-confirmed review automation',()=>{
     expect((await evaluateOutbound({...review(),client:{...client,marketing_opted_out_at:new Date().toISOString()}})).decision).toBe('block');
   });
 });
+
+it.each(['pending_storage','needs_review','completed'])('blocks reminders and AI sends for a client with %s erasure',async status=>{
+ state.results.client_erasure_jobs={data:{id:'client-erase',status},error:null};
+ for(const messageType of ['appointment_reminder','patch_test','booking_confirmation','rebook_nudge','ai_reply'])
+  expect(await evaluateOutbound({...input,messageType})).toMatchObject({decision:'block',reason:'client_erased'});
+ const lookup=state.calls.find(call=>call.table==='client_erasure_jobs');
+ expect(lookup.filters).toContainEqual(['beautician_id','b1']); expect(lookup.filters).toContainEqual(['client_id','c1']);
+});
+it('holds a reminder if client erasure state cannot be verified',async()=>{
+ state.results.client_erasure_jobs={data:null,error:{message:'offline'}};
+ expect(await evaluateOutbound({...input,messageType:'appointment_reminder'})).toMatchObject({decision:'block',reason:'client_status_unavailable'});
+});

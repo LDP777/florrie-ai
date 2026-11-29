@@ -9,6 +9,7 @@ import { reconcileDueCourseHolds } from '../services/course-checkout.js';
 import { runValueCoaching } from '../services/value-coaching.js';
 import { runClientIntelligenceRefresh } from '../services/client-intelligence.js';
 import { retryAccountDeletions } from '../services/account-deletion.js';
+import { retryClientErasures } from '../services/client-erasure.js';
 import { runDefaultEncryptionMigration } from '../services/default-encryption-migration.js';
 import { reviewInstagramDataRequests } from '../services/instagram-privacy-review.js';
 import { reviewWhatsAppDataRequests } from '../services/whatsapp-privacy-review.js';
@@ -99,6 +100,7 @@ export const JOBS = [
   { name: 'waitlist-welcome-delivery', description: 'send queued launch waitlist welcome emails', intervalMs: MINUTE, leaseMs: 5 * MINUTE, handler: processWaitlistWelcomes },
   { name: 'value-coaching', description: 'derive weekly insights from completed bookings', intervalMs: HOUR, startupDelayMs: 4 * MINUTE, handler: runValueCoaching },
   { name: 'client-intelligence-refresh', description: 'refresh visit patterns from completed appointments', intervalMs: HOUR, startupDelayMs: 4 * MINUTE, leaseMs: 30 * MINUTE, handler: runClientIntelligenceRefresh },
+  { name: 'client-erasure-cleanup', description: 'verify and retry attachment removal for client erasure requests', intervalMs: 5 * MINUTE, handler: retryClientErasures },
   { name: 'account-deletion-cleanup', description: 'resume incomplete account deletion requests', intervalMs: 5 * MINUTE, handler: retryAccountDeletions },
   { name: 'default-encryption-migration', description: 'rewrap existing default credentials after the dedicated key is configured', intervalMs: 5 * MINUTE, startupDelayMs: MINUTE, leaseMs: 10 * MINUTE, handler: runDefaultEncryptionMigration },
   { name: 'whatsapp-privacy-review', description: 'flag WhatsApp privacy requests requiring operator review', intervalMs: HOUR, startupDelayMs: 6 * MINUTE, handler: reviewWhatsAppDataRequests },

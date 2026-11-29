@@ -6,8 +6,8 @@
  * she could not. Both routes are scoped to the signed-in salon (another
  * tenant's client id is a 404, never a 403, see lib/ownership.js), export is
  * all-or-nothing, and erasure anonymises rather than deleting the money and
- * the diary: appointments and transactions are financial records with their
- * own retention basis.
+ * the diary. The salon must document its retention basis for financial records.
+ * Database erasure and attachment recovery have their own PostgreSQL tests.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
@@ -80,6 +80,11 @@ function builder(table) {
 }
 
 vi.mock('../../src/config.js', () => ({ supabase: { from: builder } }));
+vi.mock('../../src/services/client-erasure.js', () => ({ clientErasure: { request: async (owner,client) => {
+  state.erasureCall={owner,client};
+  if(state.erasureError) throw state.erasureError;
+  return state.erasureResult;
+} } }));
 vi.mock('../../src/middleware/auth.js', () => ({ requireAuth: (req, _res, next) => next() }));
 vi.mock('../../src/services/client-intelligence.js', () => ({ refreshAllIntelligence: async () => ({}) }), { virtual: true });
 
@@ -115,6 +120,7 @@ beforeEach(() => {
   clock += 6 * 60 * 1000;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(clock);
+  state.erasureCall=null; state.erasureError=null; state.erasureResult={erased:true,status:"completed",client:{id:"c1",first_name:"Deleted client"}};
   state.errors = {};
   state.deletes = [];
   state.updates = [];
@@ -167,67 +173,29 @@ describe('GET /api/clients/:id/export', () => {
 });
 
 describe('DELETE /api/clients/:id', () => {
-  it("404s on another tenant's client and changes nothing", async () => {
-    const { status } = await call('/:id', 'delete', { id: 'c2' });
-    expect(status).toBe(404);
-    expect(state.deletes).toEqual([]);
-    expect(state.updates).toEqual([]);
+  it("404s on another tenant's client without asking the cleanup service", async () => {
+    expect((await call('/:id','delete',{id:'c2'})).status).toBe(404);
+    expect(state.erasureCall).toBeNull();
   });
-
-  it('409s while a future confirmed appointment exists', async () => {
-    state.rows.appointments.push({ id: 'a2', beautician_id: 'b1', client_id: 'c1', status: 'confirmed', starts_at: FUTURE });
-    const { status, payload } = await call('/:id', 'delete', { id: 'c1' });
-    expect(status).toBe(409);
-    expect(payload.error).toMatch(/Cancel it first/);
-    expect(state.deletes).toEqual([]);
-    expect(state.rows.clients[0].first_name).toBe('Shauna');
+  it('passes only the authenticated owner and requested client to durable cleanup',async()=>{
+    const {status,payload}=await call('/:id','delete',{id:'c1'});
+    expect(status).toBe(200);expect(payload.erased).toBe(true);
+    expect(state.erasureCall).toEqual({owner:'b1',client:'c1'});
   });
-
-  it('a future CANCELLED appointment does not block erasure', async () => {
-    state.rows.appointments.push({ id: 'a2', beautician_id: 'b1', client_id: 'c1', status: 'cancelled_by_client', starts_at: FUTURE });
-    const { status } = await call('/:id', 'delete', { id: 'c1' });
-    expect(status).toBe(200);
+  it.each(['pending_storage','needs_review'])('reports %s as incomplete instead of erased',async status=>{
+    state.erasureResult={erased:false,local_data_erased:true,status};
+    const result=await call('/:id','delete',{id:'c1'});
+    expect(result.status).toBe(202);expect(result.payload.erased).toBe(false);
   });
-
-  it('anonymises the row, deletes messages, clears answers, and keeps appointments and transactions', async () => {
-    const { status, payload } = await call('/:id', 'delete', { id: 'c1' });
-    expect(status).toBe(200);
-    expect(payload.erased).toBe(true);
-
-    const c = state.rows.clients.find(r => r.id === 'c1');
-    expect(c.first_name).toBe('Deleted client');
-    for (const col of ['last_name', 'email', 'phone', 'whatsapp_id', 'instagram_id', 'notes', 'stripe_customer_id']) {
-      expect(c[col], col).toBeNull();
-    }
-    expect(c.archived_at).toBeTruthy();
-    // deleted_at does not exist in this database, so it was not written.
-    expect(c).not.toHaveProperty('deleted_at');
-    expect(payload.deleted_at_recorded).toBe(false);
-
-    // Her messages are gone; the other client's are not.
-    expect(state.rows.messages.map(m => m.id)).toEqual(['m2']);
-    // Answers cleared, row kept.
-    expect(state.rows.consultation_responses[0].answers).toBeNull();
-    expect(state.rows.consultation_responses[0].signature_data).toBeNull();
-    expect(state.rows.consultation_responses).toHaveLength(1);
-    // Money and diary survive.
-    expect(state.rows.appointments).toHaveLength(1);
-    expect(state.rows.transactions).toHaveLength(1);
-    expect(state.deletes.map(d => d.table)).not.toContain('appointments');
-    expect(state.deletes.map(d => d.table)).not.toContain('transactions');
+  it('requires live bookings and refunds to be settled before erasure',async()=>{
+    state.erasureError={code:'23514'};
+    const result=await call('/:id','delete',{id:'c1'});
+    expect(result.status).toBe(409);expect(result.payload.error).toMatch(/upcoming appointments/);
   });
-
-  it('stamps deleted_at when the column exists', async () => {
-    state.clientColumns.push('deleted_at');
-    const { payload } = await call('/:id', 'delete', { id: 'c1' });
-    expect(payload.deleted_at_recorded).toBe(true);
-    expect(state.rows.clients[0].deleted_at).toBeTruthy();
-  });
-
-  it('stops before anonymising when the message delete fails, so the owner can retry', async () => {
-    state.errors.messages = { code: 'XX000', message: 'boom' };
-    const { status } = await call('/:id', 'delete', { id: 'c1' });
-    expect(status).toBe(500);
-    expect(state.rows.clients[0].first_name).toBe('Shauna');
+  it('does not report a failed transaction as success or expose its details',async()=>{
+    state.erasureError={code:'XX000',message:'private database error'};
+    const result=await call('/:id','delete',{id:'c1'});
+    expect(result.status).toBe(503);expect(result.payload).not.toHaveProperty('erased');
+    expect(JSON.stringify(result)).not.toContain('private database error');
   });
 });

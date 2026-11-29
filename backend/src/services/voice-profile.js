@@ -224,6 +224,13 @@ Respond with JSON only: {"never_say": ["..."]}, at most 10 items, lower case, no
  * Returns the profile, or null when there is not enough of her own writing yet.
  */
 export async function buildVoiceProfile(beauticianId, { strict = false } = {}) {
+  const { data: revisionRows, error: revisionError } = await supabase.from('beauticians')
+    .select('client_erasure_version').eq('id', beauticianId).limit(1);
+  const revision = revisionRows?.[0]?.client_erasure_version;
+  if (revisionError || !Number.isInteger(revision)) {
+    if (strict) throw new Error('Could not verify voice history privacy');
+    return null;
+  }
   const history = await loadHistory(beauticianId);
   if (!history) { if (strict) throw new Error('Could not read voice history'); return null; }
 
@@ -274,11 +281,13 @@ export async function buildVoiceProfile(beauticianId, { strict = false } = {}) {
     built_at: new Date().toISOString(),
   };
 
-  const { error: upErr } = await supabase
+  const { data: savedRows, error: upErr } = await supabase
     .from('beauticians')
     .update({ voice_profile: profile, voice_profile_updated_at: profile.built_at })
-    .eq('id', beauticianId);
-  if (upErr) {
+    .eq('id', beauticianId)
+    .eq('client_erasure_version', revision)
+    .select('id');
+  if (upErr || !savedRows?.length) {
     // This failed silently every week for anyone whose database never got the
     // voice_profile column, which lived only in docs/sql. Loud now.
     logger.error({ err: upErr, beauticianId }, 'voice profile: save failed; existing voice preserved');

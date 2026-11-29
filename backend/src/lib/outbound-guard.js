@@ -181,6 +181,12 @@ export async function evaluateOutbound({ beauticianId, clientId, messageType, ch
     const result = await supabase.from('account_deletions').select('id').eq('beautician_id', beauticianId).maybeSingle();
     if (result.error || !Object.hasOwn(result, 'data')) return decision('block', tier, 'account_status_unavailable');
     if (result.data) return decision('block', tier, 'account_deleted');
+    if (clientId) {
+      const erased = await supabase.from('client_erasure_jobs').select('id')
+        .eq('beautician_id', beauticianId).eq('client_id', clientId).maybeSingle();
+      if (erased.error || !Object.hasOwn(erased, 'data')) return decision('block', tier, 'client_status_unavailable');
+      if (erased.data) return decision('block', tier, 'client_erased');
+    }
   } catch {
     return decision('block', tier, 'account_status_unavailable');
   }

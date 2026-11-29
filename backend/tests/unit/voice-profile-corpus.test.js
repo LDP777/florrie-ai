@@ -24,21 +24,26 @@ const state = {
   clients: [],
   saved: null,
   saveError: null,
+  erasureVersion: 0,
+  erasureRace: false,
 };
 
 vi.mock('../../src/config.js', () => {
   const make = (table) => {
-    const ctx = { table, cols: '', isUpdate: false, payload: null };
+    const ctx = { table, cols: '', isUpdate: false, payload: null, filters: {} };
     const b = {
       select: (cols) => { ctx.cols = String(cols || ''); return b; },
       update: (p) => { ctx.isUpdate = true; ctx.payload = p; return b; },
-      eq: () => b, in: () => b, not: () => b, order: () => b, limit: () => b,
+      eq: (key,value) => {ctx.filters[key]=value; return b;}, in: () => b, not: () => b, order: () => b, limit: () => b,
       then: (resolve) => {
         if (ctx.table === 'beauticians' && ctx.isUpdate) {
+          if(ctx.filters.client_erasure_version!==state.erasureVersion) return resolve({data:[],error:null});
           state.saved = ctx.payload;
-          return resolve({ data: null, error: state.saveError });
+          return resolve({ data: state.saveError ? null : [{id:'b1'}], error: state.saveError });
         }
+        if(ctx.table==='beauticians') return resolve({data:[{client_erasure_version:state.erasureVersion}],error:null});
         if (ctx.table === 'messages' && ctx.cols.includes('authored_by')) {
+          if(state.erasureRace) state.erasureVersion++;
           return resolve({ data: state.messagesError ? null : state.messages, error: state.messagesError });
         }
         if (ctx.table === 'messages') return resolve({ data: state.aiResponses, error: null });
@@ -105,6 +110,7 @@ beforeEach(() => {
   state.aiResponses = [];
   state.queued = [];
   state.clients = [{ id: 'c1', first_name: 'Sarah' }];
+  state.erasureVersion=0; state.erasureRace=false;
   state.saved = null;
   state.saveError = null;
 });
@@ -233,4 +239,9 @@ describe('failing quietly is not allowed to look like success', () => {
     expect(profile.style.kiss.token).toBe('xx');
     expect(Array.isArray(profile.never_say)).toBe(true);
   });
+});
+
+it('does not restore voice examples when a client is erased while history is being processed',async()=>{
+ state.messages=HERS.map(text=>row({content:text})); state.erasureRace=true;
+ expect(await buildVoiceProfile('b1')).toBeNull(); expect(state.saved).toBeNull();
 });
