@@ -11,6 +11,9 @@ const phoneKey = value => {
   const digits = String(value || '').replace(/\D/g, '').replace(/^00/, '');
   return digits.startsWith('0') ? `44${digits.slice(1)}` : digits;
 };
+const suppressed = reason => Object.assign(new Error('This reminder is no longer eligible for delivery'),
+  { code: 'REMINDER_SUPPRESSED', reason });
+export const isReminderSuppressed = error => error?.code === 'REMINDER_SUPPRESSED';
 
 async function change(row, values) {
   const result = await supabase.from('appointment_reminder_deliveries')
@@ -39,22 +42,23 @@ async function receipt(row) {
   return result.data?.status;
 }
 
-async function stillRelevant(row) {
+async function stillRelevant(row, { email = false } = {}) {
   const { data: appointment, error } = await supabase.from('appointments')
-    .select('id, status, starts_at, ends_at, treatment_id, extra_treatment_ids, client_id, beautician_id, clients(id, beautician_id, phone), beauticians(timezone, patch_test_expiry_months, patch_test_auto_remind, client_reminder_prefs)')
+    .select('id, status, starts_at, ends_at, treatment_id, extra_treatment_ids, client_id, beautician_id, clients(id, beautician_id, phone, email, deleted_at), beauticians(timezone, patch_test_expiry_months, patch_test_auto_remind, client_reminder_prefs)')
     .eq('id', row.appointment_id).eq('beautician_id', row.beautician_id).maybeSingle();
   if (error) throw error;
   const allowed = row.message_type === 'appointment_reminder' ? ['confirmed'] : ['confirmed', 'pending'];
   if (!appointment || !allowed.includes(appointment.status)
     || appointment.client_id !== row.client_id || appointment.clients?.beautician_id !== row.beautician_id
+    || appointment.clients?.deleted_at
     || Date.parse(appointment.starts_at) !== Date.parse(row.appointment_starts_at)
-    || phoneKey(appointment.clients?.phone) !== phoneKey(row.phone)
+    || (email ? !row.email || appointment.clients?.email !== row.email : phoneKey(appointment.clients?.phone) !== phoneKey(row.phone))
     || treatments(appointment) !== row.booking_snapshot.treatments
     || (row.booking_snapshot.ends_at && Date.parse(appointment.ends_at) !== Date.parse(row.booking_snapshot.ends_at))) return false;
   const starts = Date.parse(salonWallInstant(appointment.starts_at, appointment.beauticians?.timezone || 'Europe/London'));
   if (!Number.isFinite(starts) || starts <= Date.now() || Date.parse(row.expires_at) <= Date.now()) return false;
   // Conversation pause is deliberately absent. Only the relevant care choice applies.
-  if (appointment.beauticians?.client_reminder_prefs?.channel === 'email') return false;
+  if (!email && appointment.beauticians?.client_reminder_prefs?.channel === 'email') return false;
   if (row.message_type === 'patch_test' && appointment.beauticians?.patch_test_auto_remind === false) return false;
   if (row.message_type !== 'appointment_reminder') {
     const prep = await readBookingPreparation(supabase, appointment);
@@ -62,6 +66,18 @@ async function stillRelevant(row) {
     if (row.message_type === 'consultation_form' && !prep.forms.some(form => form.status !== 'received' && form.available)) return false;
   }
   return true;
+}
+
+// Re-read the booking and destination after phone delivery fails. A cached
+// client address must not turn a cancelled/erased reminder into an email.
+export function canSendReminderEmail({ appointment, client, messageType }) {
+  return stillRelevant({
+    beautician_id: appointment.beautician_id, client_id: client.id || appointment.client_id,
+    appointment_id: appointment.id, appointment_starts_at: appointment.starts_at,
+    booking_snapshot: { treatments: treatments(appointment), ends_at: appointment.ends_at || null },
+    message_type: messageType, email: client.email,
+    expires_at: new Date(Date.now() + 12 * HOUR).toISOString(),
+  }, { email: true });
 }
 
 async function attemptSms(row, sendSms) {
@@ -72,17 +88,20 @@ async function attemptSms(row, sendSms) {
   }
   if (!await stillRelevant(row)) {
     await change(row, { state: 'suppressed' });
-    return null;
+    throw suppressed('booking_or_client_changed');
   }
+  // An accepted WhatsApp message is not an SMS failure while its receipt is
+  // pending. Only an explicit failed receipt makes that fallback claimable.
+  if (row.state === 'awaiting_whatsapp' && status !== 'failed') return null;
   const claimed = await supabase.rpc('claim_appointment_reminder_sms', { p_id: row.id });
   if (claimed.error) throw claimed.error;
   const claim = claimed.data?.[0];
-  if (!claim) return null;
+  if (!claim) throw suppressed('already_claimed_or_removed');
   // Check again after the claim: a cancellation, phone edit or delivered receipt
   // may have arrived while this worker waited for the database row lock.
   if (!await stillRelevant(claim) || ['delivered', 'read'].includes(await receipt(claim))) {
     await change(claim, { state: 'suppressed' });
-    return null;
+    throw suppressed('booking_client_or_delivery_changed');
   }
   let result;
   try {
@@ -114,10 +133,11 @@ export async function sendTrackedReminder({ appointment, client, body, messageTy
     booking_snapshot: { treatments: treatments(appointment), ends_at: appointment.ends_at || null },
     source_key: sourceKey, expires_at: new Date(Date.now() + 12 * HOUR).toISOString(),
   }).select('*').maybeSingle();
-  if (created.error?.code === '23505') return null;
+  if (created.error?.code === '23505') throw suppressed('already_reserved');
+  if (created.error?.code === '23514') throw suppressed('reservation_blocked');
   if (created.error || !created.data) throw created.error || new Error('Reminder delivery could not be reserved');
   const row = created.data;
-  if (!await stillRelevant(row)) { await change(row, { state: 'suppressed' }); return null; }
+  if (!await stillRelevant(row)) { await change(row, { state: 'suppressed' }); throw suppressed('booking_or_client_changed'); }
   let wa;
   try { wa = sendWhatsApp ? await sendWhatsApp() : null; }
   catch (err) {
@@ -140,7 +160,8 @@ export async function sendTrackedReminder({ appointment, client, body, messageTy
     return { channel: 'whatsapp', result: wa };
   }
   const ready = await change(row, { state: 'sms_ready' });
-  return ready ? attemptSms(ready, sendSms) : null;
+  if (!ready) throw suppressed('reservation_removed');
+  return attemptSms(ready, sendSms);
 }
 
 /** Persist verified receipts BEFORE acknowledging Meta, including all entries in a batch. */
@@ -178,7 +199,9 @@ export async function processReminderSmsFallbacks(sendSms, providerIds = null) {
         // starve newer failed reminders. The original expiry stays unchanged.
         await change(row, {});
       }
-    } catch (err) { logger.warn({ deliveryId: row.id, code: err.code }, 'Reminder SMS fallback will be checked again'); }
+    } catch (err) {
+      if (!isReminderSuppressed(err)) logger.warn({ deliveryId: row.id, code: err.code }, 'Reminder SMS fallback will be checked again');
+    }
   }
   if (!providerIds) {
     // Provider ids and message bodies are retained only as long as this retry needs them.

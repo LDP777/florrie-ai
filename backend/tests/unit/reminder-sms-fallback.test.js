@@ -8,7 +8,7 @@ const prep = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock('../../src/lib/booking-preparation.js', async original => ({ ...await original(), readBookingPreparation: prep.read }));
 vi.mock('../../src/config.js', () => ({ supabase: { from: (...args) => db.from(...args), rpc: (...args) => db.rpc(...args) } }));
 vi.mock('../../src/lib/logger.js', () => ({ default: { info() {}, warn() {}, error() {} } }));
-const { sendTrackedReminder, saveWhatsAppReceipts, processReminderSmsFallbacks } = await import('../../src/services/reminder-sms-fallback.js');
+const { sendTrackedReminder, saveWhatsAppReceipts, processReminderSmsFallbacks, canSendReminderEmail } = await import('../../src/services/reminder-sms-fallback.js');
 const OWNER = '11111111-1111-4111-8111-111111111111';
 const CLIENT = '22222222-2222-4222-8222-222222222222';
 const APPT = '33333333-3333-4333-8333-333333333333';
@@ -25,7 +25,7 @@ beforeAll(async () => {
   pg = new PGlite(); db = reminderDb(pg);
   await pg.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
     CREATE TABLE beauticians(id uuid PRIMARY KEY,timezone text,patch_test_auto_remind boolean,client_reminder_prefs jsonb);
-    CREATE TABLE clients(id uuid PRIMARY KEY,beautician_id uuid,phone text);
+    CREATE TABLE clients(id uuid PRIMARY KEY,beautician_id uuid,phone text,email text,deleted_at timestamptz);
     CREATE TABLE appointments(id uuid PRIMARY KEY,beautician_id uuid,client_id uuid,starts_at timestamptz,status text);
     CREATE TABLE ai_actions(id uuid PRIMARY KEY,beautician_id uuid,client_id uuid,appointment_id uuid,
       action_type text,digital_employee text,outcome text CHECK(outcome IN ('success','pending','failed','escalated')),summary text,details jsonb);
@@ -38,10 +38,10 @@ beforeEach(async () => {
   await pg.exec('TRUNCATE beauticians, clients, appointments, ai_actions, appointment_reminder_deliveries, whatsapp_delivery_receipts CASCADE');
   const starts = new Date(Date.now() + 24*3600000).toISOString();
   await pg.query('INSERT INTO beauticians VALUES($1,$2,true,$3)', [OWNER,'Europe/London',{paused:true}]);
-  await pg.query('INSERT INTO clients VALUES($1,$2,$3)', [CLIENT,OWNER,PHONE]);
+  await pg.query('INSERT INTO clients(id,beautician_id,phone,email) VALUES($1,$2,$3,$4)', [CLIENT,OWNER,PHONE,'client@example.test']);
   await pg.query('INSERT INTO appointments VALUES($1,$2,$3,$4,$5)', [APPT,OWNER,CLIENT,starts,'confirmed']);
   appointment = {id:APPT,beautician_id:OWNER,client_id:CLIENT,starts_at:starts};
-  client = {id:CLIENT,phone:PHONE}; sms = vi.fn(async () => ({ id:'sms.1' }));
+  client = {id:CLIENT,phone:PHONE,email:'client@example.test'}; sms = vi.fn(async () => ({ id:'sms.1' }));
   prep.read.mockResolvedValue({ patch: {required:true,can_complete:false,state:'needed'}, forms:[{status:'pending',available:true}] });
 });
 
@@ -51,7 +51,8 @@ describe('WhatsApp reminder to SMS', () => {
     expect(result.channel).toBe('sms'); expect(sms).toHaveBeenCalledTimes(1);
     expect(sms.mock.calls[0][0]).toMatchObject({to:PHONE,clientId:CLIENT,singleAttempt:true,messageType:'appointment_reminder'});
     expect(sms.mock.calls[0][0].body).toContain('/manage/test');
-    await sendTrackedReminder(opts()); await processReminderSmsFallbacks(sms);
+    await expect(sendTrackedReminder(opts())).rejects.toMatchObject({code:'REMINDER_SUPPRESSED',reason:'already_reserved'});
+    await processReminderSmsFallbacks(sms);
     expect(sms).toHaveBeenCalledTimes(1); expect((await deliveries())[0].state).toBe('sms_sent');
   });
   it('falls back on a later failed receipt despite paused AI, with concurrent workers and repeat receipts', async () => {
@@ -137,5 +138,46 @@ describe('WhatsApp reminder to SMS', () => {
       has_function_privilege('authenticated','claim_appointment_reminder_sms(uuid)','EXECUTE') AS client_claim,
       has_function_privilege('service_role','claim_appointment_reminder_sms(uuid)','EXECUTE') AS worker_claim`);
     expect(rows[0]).toEqual({anon_read:false,client_write:false,client_claim:false,worker_claim:true});
+  });
+});
+
+describe('current booking and client govern reminder email fallback', () => {
+  const emailEligible = (messageType='appointment_reminder') => canSendReminderEmail({appointment,client,messageType});
+
+  it('keeps selected care emails available while conversation AI is paused', async () => {
+    await pg.exec("UPDATE beauticians SET client_reminder_prefs='{\"paused\":true,\"channel\":\"email\"}'::jsonb");
+    expect(await emailEligible()).toBe(true);
+    expect(await emailEligible('patch_test')).toBe(true);
+    expect(await emailEligible('consultation_form')).toBe(true);
+  });
+
+  it.each([
+    ['cancelled', "UPDATE appointments SET status='cancelled'"],
+    ['moved', "UPDATE appointments SET starts_at=starts_at+interval '1 day'"],
+    ['erased', 'UPDATE clients SET deleted_at=now()'],
+    ['new email', "UPDATE clients SET email='changed@example.test'"],
+    ['removed email', 'UPDATE clients SET email=null'],
+    ['removed client', 'DELETE FROM clients'],
+    ['foreign salon', "UPDATE clients SET beautician_id='44444444-4444-4444-8444-444444444444'"],
+    ['removed booking', 'DELETE FROM appointments'],
+  ])('rejects stale email delivery when the live record is %s', async (_, mutation) => {
+    expect(await emailEligible()).toBe(true);
+    await pg.exec(mutation);
+    expect(await emailEligible()).toBe(false);
+  });
+
+  it('honours completed preparation and the salon patch reminder choice', async () => {
+    await pg.exec('UPDATE beauticians SET patch_test_auto_remind=false');
+    expect(await emailEligible('patch_test')).toBe(false);
+    prep.read.mockResolvedValue({patch:{required:false},forms:[{status:'received',available:true}]});
+    expect(await emailEligible('consultation_form')).toBe(false);
+  });
+
+  it('marks an already-ineligible phone reminder as suppression, before contacting a provider', async () => {
+    await pg.exec("UPDATE appointments SET status='cancelled'");
+    const whatsapp = vi.fn();
+    await expect(sendTrackedReminder(opts({sendWhatsApp:whatsapp}))).rejects.toMatchObject({code:'REMINDER_SUPPRESSED'});
+    expect(whatsapp).not.toHaveBeenCalled(); expect(sms).not.toHaveBeenCalled();
+    expect((await deliveries())[0].state).toBe('suppressed');
   });
 });

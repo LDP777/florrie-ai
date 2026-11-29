@@ -26,7 +26,7 @@ import { deDash } from '../lib/text.js';
 import { appointmentIcs, googleCalendarUrl } from '../lib/ical.js';
 import { apiPublicBase } from '../lib/public-url.js';
 import { salonEmail } from './salon-email.js';
-import { sendTrackedReminder, processReminderSmsFallbacks } from './reminder-sms-fallback.js';
+import { sendTrackedReminder, processReminderSmsFallbacks, isReminderSuppressed, canSendReminderEmail } from './reminder-sms-fallback.js';
 import { applyWhatsAppStatuses } from './delivery-receipts.js';
 import { sendTrackedSmsWorks, checkSmsDeliveries } from './sms-deliveries.js';
 import { smsWorksTrialAllowed } from './sms-works.js';
@@ -1527,7 +1527,10 @@ export async function sendNudge({ client, body, templateName, templateParams, te
         },
       });
       if (delivered) return delivered;
-    } catch (err) { logger.warn({ appointmentId: appointment.id, code: err.code }, 'Phone care reminder could not be confirmed; trying email'); }
+    } catch (err) {
+      if (isReminderSuppressed(err)) return null;
+      logger.warn({ appointmentId: appointment.id, code: err.code }, 'Phone care reminder could not be confirmed; checking email fallback');
+    }
   }
   // Path 1: active WhatsApp session — send free-form, it'll land immediately
   if (!emailOnly && !tracked && client?.whatsapp_id && (tenantWhatsAppEnabled() || WA_TOKEN || twilioConfigured()) && beauticianPrefs?.whatsapp_connected && await inWhatsAppSession(client)) {
@@ -1558,6 +1561,8 @@ export async function sendNudge({ client, body, templateName, templateParams, te
 
   // Path 4: Email — last resort
   if (client?.email) {
+    if (appointment?.id && ['patch_test', 'consultation_form'].includes(messageType)
+      && !await canSendReminderEmail({ appointment: { ...appointment, beautician_id: beauticianId }, client, messageType })) return null;
     const result = await sendEmail({
       to: client.email,
       subject: 'A message from your beautician',
@@ -2249,6 +2254,7 @@ export async function notifyReminder24h(appointmentId) {
   // successful reminder.
   const delivered = [];
   let failure = null;
+  let reminderSuppressed = false;
 
   try {
     // Each channel fails independently; a WhatsApp error cannot skip SMS or email.
@@ -2267,12 +2273,15 @@ export async function notifyReminder24h(appointmentId) {
         if (phone) delivered.push(phone.channel);
       }
     } catch (err) {
+      reminderSuppressed = isReminderSuppressed(err);
       failure = 'Phone reminder could not be confirmed';
-      logger.warn({ appointmentId, code: err.code }, failure);
+      if (!reminderSuppressed) logger.warn({ appointmentId, code: err.code }, failure);
     }
 
     // Email — always send unless explicitly disabled
-    if (client.email) {
+    if (client.email && !reminderSuppressed && await canSendReminderEmail({
+      appointment: appt, client: { ...client, id: appt.client_id }, messageType: 'appointment_reminder',
+    })) {
       const html = emailTemplate({
         bizName,
         brandColor: biz.brand_color,

@@ -185,6 +185,10 @@ function builder(table) {
     select() { return b; },
     insert(p) {
       if (table === 'ai_actions') err = err || checkAiAction(p) || checkReminderUnique(p);
+      if (table === 'appointment_reminder_deliveries') {
+        err = boom.reservation || (db[table].some(row => row.source_key === p.source_key)
+          ? {code:'23505',message:'duplicate reminder reservation'} : null);
+      }
       pending = { op: 'insert', payload: p };
       return b;
     },
@@ -247,7 +251,11 @@ vi.mock('../../src/lib/logger.js', () => ({
  * quota check is the first thing sendWhatsApp does, it is not wrapped in a
  * try, and a metering table being unreachable mid-send is an ordinary Tuesday.
  */
-const boom = { metering: null };
+const boom = { metering: null, reservation: null };
+vi.mock('../../src/lib/booking-preparation.js', async original => ({
+  ...await original(),
+  readBookingPreparation: async () => ({patch:{required:true,can_complete:false,state:'needed'},forms:[{status:'pending',available:true}]}),
+}));
 vi.mock('../../src/services/whatsapp-metering.js', () => ({
   checkWhatsAppQuota: async () => {
     if (boom.metering) throw new Error(boom.metering);
@@ -273,7 +281,7 @@ vi.mock('@sentry/node', () => ({ captureMessage: () => {}, captureException: () 
  */
 const sent = { meta: [], bird: [], resend: [] };
 const wa = { reminderOk: true, throwPost: false };
-const bird = { ok: true, throwPost: false };
+const bird = { ok: true, throwPost: false, beforePost: null };
 const resend = { ok: true };
 
 const PHONE_ID = 'phone_1';
@@ -305,6 +313,9 @@ global.fetch = vi.fn(async (url, opts = {}) => {
   const u = String(url);
 
   if (u.includes('api.bird.com')) {
+    const beforePost = bird.beforePost;
+    bird.beforePost = null;
+    await beforePost?.();
     if(bird.throwPost) throw new Error('network timeout');
     const body = JSON.parse(opts.body || '{}');
     if (!bird.ok) return jsonRes(422, { message: 'one or more fields are invalid' });
@@ -351,7 +362,7 @@ global.fetch = vi.fn(async (url, opts = {}) => {
   throw new Error(`unexpected fetch: ${u}`);
 });
 
-const { notifyReminder24h } = await import('../../src/services/notifications.js');
+const { notifyReminder24h, sendNudge } = await import('../../src/services/notifications.js');
 
 /* ------------------------------------------------------------------ world -- */
 
@@ -425,7 +436,8 @@ beforeEach(() => {
   for (const k of Object.keys(logs)) logs[k].length = 0;
   wa.reminderOk = true; wa.throwPost = false; bird.throwPost = false; resend.ok = true; global.fetch.mockClear();
   bird.ok = true;
-  boom.metering = null;
+  bird.beforePost = null;
+  boom.metering = null; boom.reservation = null;
 });
 
 /* ============================================== 1. the claim is not a boast = */
@@ -706,5 +718,59 @@ describe('provider failures do not invent delivery or duplicate requests', () =>
     expect(global.fetch.mock.calls.filter(([url])=>String(url).includes(`/${PHONE_ID}/messages`))).toHaveLength(1);
     expect(sent.bird).toHaveLength(0);
     expect(db.appointment_reminder_deliveries[0].state).toBe('attention');
+  });
+});
+
+describe('a suppressed reminder cannot escape through email', () => {
+  const care = messageType => ({
+    appointment: structuredClone(db.appointments[0]), client: structuredClone(db.clients[0]),
+    beauticianId: 'b1', beauticianPrefs: {paused:true,channel:'sms'},
+    messageType, body:'Please complete the preparation for your appointment.',
+  });
+
+  it.each(['23514','23505'])('does not email a booked care reminder when reservation is refused with %s', async code => {
+    seed({email:'sophie@example.com'}); boom.reservation = {code};
+    expect(await sendNudge(care('patch_test'))).toBeNull();
+    expect(sent.meta).toHaveLength(0); expect(sent.bird).toHaveLength(0); expect(sent.resend).toHaveLength(0);
+  });
+
+  it('does not email a 24-hour reminder blocked by the erasure write barrier', async () => {
+    seed({email:'sophie@example.com'}); boom.reservation = {code:'23514'};
+    expect(await notifyReminder24h('a1')).toMatchObject({sent:false,channels:[]});
+    expect(sent.meta).toHaveLength(0); expect(sent.bird).toHaveLength(0); expect(sent.resend).toHaveLength(0);
+  });
+
+  it('does not turn a repeated care reminder into another email', async () => {
+    seed({email:'sophie@example.com'});
+    expect(await sendNudge(care('consultation_form'))).toMatchObject({channel:'sms'});
+    expect(await sendNudge(care('consultation_form'))).toBeNull();
+    expect(sent.bird).toHaveLength(1); expect(sent.resend).toHaveLength(0);
+  });
+
+  it.each(['patch_test','consultation_form'])('still emails a needed %s when SMS fails and AI replies are paused', async messageType => {
+    seed({email:'sophie@example.com'}); bird.throwPost = true;
+    expect(await sendNudge(care(messageType))).toMatchObject({channel:'email'});
+    expect(sent.resend).toHaveLength(1);
+    expect(sent.resend[0].to).toEqual(['sophie@example.com']);
+  });
+
+  it.each(['cancelled','erased','moved','email changed'])('rechecks the booking before care email when it is %s during the failed SMS attempt', async change => {
+    seed({email:'sophie@example.com'}); bird.throwPost = true;
+    bird.beforePost = () => {
+      if (change === 'cancelled') db.appointments[0].status = 'cancelled';
+      if (change === 'erased') db.appointments[0].clients.deleted_at = new Date().toISOString();
+      if (change === 'moved') db.appointments[0].starts_at = '2026-08-29T12:20:00.000Z';
+      if (change === 'email changed') db.appointments[0].clients.email = 'different@example.test';
+    };
+    expect(await sendNudge(care('consultation_form'))).toBeNull();
+    expect(sent.resend).toHaveLength(0);
+    expect(global.fetch.mock.calls.filter(([url])=>String(url).includes('api.bird.com'))).toHaveLength(1);
+  });
+
+  it('rechecks the client before a 24-hour email after the SMS provider fails', async () => {
+    seed({email:'sophie@example.com'}); wa.reminderOk = false; bird.throwPost = true;
+    bird.beforePost = () => { db.appointments[0].clients.deleted_at = new Date().toISOString(); };
+    expect(await notifyReminder24h('a1')).toMatchObject({sent:false,channels:[]});
+    expect(sent.resend).toHaveLength(0);
   });
 });
