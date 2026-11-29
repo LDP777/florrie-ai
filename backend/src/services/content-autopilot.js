@@ -1,3 +1,5 @@
+import { contentAsset, contentDeliveryUrl, contentImageUrlProblem, contentProviderError, isStoredContentAsset } from '../lib/content-assets.js';
+import { assertAiPermission } from '../lib/ai-permission.js';
 import { CONTENT_GOALS, contentPlanOptions } from '../lib/content-plan.js';
 import Anthropic from "../lib/ai-client.js";
 import { cleanReply } from '../lib/text.js';
@@ -38,7 +40,8 @@ async function captionCall(request, { beauticianId, hasImage, fallbackText } = {
   } catch (err) {
     if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
     if (!hasImage) throw err;
-    logger.warn({ err, beauticianId }, 'Caption with the photo failed; writing one without it');
+    // Provider errors can echo the signed media URL. Keep credentials out of logs.
+    logger.warn({ beauticianId, status: err?.status }, 'Caption with the photo failed; writing one without it');
     const textOnly = {
       ...request,
       messages: request.messages.map(m => ({
@@ -64,16 +67,15 @@ async function captionCall(request, { beauticianId, hasImage, fallbackText } = {
  *
  * The image is passed as a url source, the same shape routes/money.js already
  * uses in production for receipt scanning. Anthropic fetches the url from its
- * own servers, exactly as Meta does at publish time, so the url has to clear
- * the same bar: imageUrlProblem is reused rather than a second, subtly
- * different check. A blob:, a localhost address or a signed Supabase link is
- * skipped rather than sent to fail.
+ * own servers. Private Content references receive a fresh, short-lived URL
+ * only after the salon permits AI sharing. The durable reference stays saved.
  *
  * And if the vision call fails for any reason, the caption is written without
  * the picture rather than not at all. A plainer caption is a small loss; an
  * error where a draft should be is the screen she is standing in front of.
  */
 export async function generateCaption(beauticianId, imageUrl, treatmentType, additionalContext) {
+  await assertAiPermission(beauticianId);
   const { data: beautician } = await supabase
     .from('beauticians')
     .select('first_name, business_name, tone_model, brand_color, voice_profile')
@@ -100,9 +102,12 @@ export async function generateCaption(beauticianId, imageUrl, treatmentType, add
   const businessName = beautician.business_name || beautician.first_name;
   const toneNotes = beautician.tone_model?.formality || 'warm-professional';
 
-  // Only a url Anthropic can actually fetch. See imageUrlProblem.
-  const imageProblem = imageUrl ? imageUrlProblem(imageUrl) : 'no photo';
+  const storedPhoto = isStoredContentAsset(imageUrl);
+  const imageProblem = imageUrl ? (storedPhoto ? null : imageUrlProblem(imageUrl)) : 'no photo';
   const canSeePhoto = !imageProblem;
+  // Storage inputs never fall back to a less restrictive URL path. A foreign
+  // salon or receipt reference must fail before any provider sees it.
+  if (storedPhoto) imageUrl = await contentDeliveryUrl(beauticianId, imageUrl);
   if (imageUrl && imageProblem) {
     logger.info({ beauticianId, imageProblem }, 'Caption written without looking at the photo: the image url cannot be fetched');
   }
@@ -275,6 +280,7 @@ ${bookingLink ? `Include booking link: ${bookingLink}` : 'Tell them to DM to boo
  * Generates caption + hashtags and saves as draft for one-tap approval.
  */
 export async function createPostFromPhoto(beauticianId, imageUrl, treatmentType, context) {
+  if (isStoredContentAsset(imageUrl)) imageUrl = contentAsset(beauticianId, imageUrl).reference;
   const { caption, hashtags } = await generateCaption(
     beauticianId, imageUrl, treatmentType, context
   );
@@ -311,58 +317,10 @@ export async function createPostFromPhoto(beauticianId, imageUrl, treatmentType,
   return post;
 }
 
-/**
- * Why an image_url that WE can see is not good enough.
- *
- * Instagram does not receive the picture from us. We hand it a url and Meta's
- * servers fetch it themselves, from the public internet, with no cookies, no
- * Authorization header and none of our session. So three kinds of url look
- * perfectly fine in the app and fail at Meta:
- *
- *   - a blob: or data: url, which only exists in her browser
- *   - localhost or a private address, which Meta cannot reach
- *   - a Supabase SIGNED url (/object/sign/... plus a ?token=), which is
- *     time limited and tied to a signature. The public equivalent is
- *     /object/public/...
- *
- * All three come back from Meta as a container stuck in ERROR with a message
- * about the media, several seconds after the tap, which is the worst possible
- * moment for it to happen. Caught here instead, before anything is created.
- */
+/** Check external image links. Private Content references are owner-checked
+ * separately, then signed after approval for the provider's image download. */
 export function imageUrlProblem(imageUrl) {
-  const raw = String(imageUrl || '').trim();
-  if (!raw) return 'This post has no photo attached, so Instagram has nothing to publish.';
-
-  let u;
-  try {
-    u = new URL(raw);
-  } catch (permissionError) {
-    if (permissionError?.code?.startsWith('AI_PERMISSION_')) throw permissionError;
-    return 'The photo link on this post is not a valid web address.';
-  }
-
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
-    return 'The photo has not finished uploading yet, so Instagram cannot fetch it. Re-attach the photo and try again.';
-  }
-
-  const host = u.hostname.toLowerCase();
-  const privateHost =
-    host === 'localhost' ||
-    host.endsWith('.local') ||
-    /^127\./.test(host) ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-    host === '::1';
-  if (privateHost) {
-    return 'The photo is on an address only this server can reach. Instagram fetches the image itself, so it needs a public link.';
-  }
-
-  if (/\/object\/sign\//.test(u.pathname) || u.searchParams.has('token')) {
-    return 'The photo link is a private, signed link that expires. Instagram fetches the image itself and cannot use one. The content-images bucket needs to be public.';
-  }
-
-  return null;
+  return contentImageUrlProblem(imageUrl);
 }
 
 /**
@@ -430,12 +388,13 @@ function metaError(body, res, fallback) {
  * Uses the Instagram Graph API to publish.
  */
 export async function publishPost(beauticianId, postId, options = {}) {
-  const { data: post, error: postErr } = await supabase
+  const { data: savedPost, error: postErr } = await supabase
     .from('content_posts')
     .select('*')
     .eq('id', postId)
     .eq('beautician_id', beauticianId)
     .maybeSingle();
+  let post = savedPost;
 
   if (postErr) {
     logger.error({ err: postErr, beauticianId, postId }, 'Instagram publish: could not read the post');
@@ -520,9 +479,13 @@ export async function publishPost(beauticianId, postId, options = {}) {
 
   // Nothing below can rescue a photo Instagram cannot fetch, and every one of
   // these failures is cheaper to say now than after a container exists.
-  const urlProblem = imageUrlProblem(post.image_url);
+  let urlProblem;
+  try {
+    if (isStoredContentAsset(post.image_url)) contentAsset(beauticianId, post.image_url);
+    else urlProblem = imageUrlProblem(post.image_url);
+  } catch (error) { urlProblem = error.message; }
   if (urlProblem) {
-    logger.warn({ postId, beauticianId, imageUrl: post.image_url }, `Instagram publish blocked: ${urlProblem}`);
+    logger.warn({ postId, beauticianId }, `Instagram publish blocked: ${urlProblem}`);
     if (!options.v2) await markPostFailed(postId, urlProblem);
     return { published: false, reason: urlProblem };
   }
@@ -540,12 +503,18 @@ export async function publishPost(beauticianId, postId, options = {}) {
   const claim = options.claimTaken ? { claimed: true } : await claimForPublish(postId, beauticianId);
   if (!claim.claimed) {
     logger.warn({ postId, beauticianId, reason: claim.reason }, 'Instagram publish: another publish of this post is already in flight');
-    return { published: false, reason: 'This post is already being published. Give it a moment.' };
+    return { published: false, reason: claim.reason === 'claim_unavailable'
+      ? 'Could not reserve this post for publishing. Try again.' : 'This post is already being published. Give it a moment.' };
   }
+  // The storage-retirement trigger may have canonicalized a stale public URL
+  // while taking this claim. Send the claimed row, never an earlier snapshot.
+  if (claim.post) post = claim.post;
 
   let publishSent = false;
   let explicitRefusal = false;
   try {
+    if (options.beforePrepareMedia) await options.beforePrepareMedia();
+    const deliveryUrl = await contentDeliveryUrl(beauticianId, post.image_url, { expiresIn: 86400, allowExternal: true });
     // Step 1: Create media container
     const fullCaption = [post.caption, '', post.hashtags?.join(' ')].filter(Boolean).join('\n');
 
@@ -558,7 +527,7 @@ export async function publishPost(beauticianId, postId, options = {}) {
     // therefore cannot be wrong, so it is the retry: one wrong number in the
     // database must not be the reason a recording session fails.
     const createBody = JSON.stringify({
-      image_url: post.image_url,
+      image_url: deliveryUrl,
       // Stories: same two-step flow with media_type STORIES; captions
       // are not rendered on stories so they are omitted.
       ...(isStory ? { media_type: 'STORIES' } : { caption: fullCaption })
@@ -591,7 +560,7 @@ export async function publishPost(beauticianId, postId, options = {}) {
       }
       containerErr = metaError(body, res, 'Instagram would not accept the photo');
       connectionRejected ||= res.status === 401 || body?.error?.code === 190;
-      logger.warn({ beauticianId, postId, candidate, err: body?.error || res.status }, 'Instagram publish: media container rejected');
+      logger.warn({ beauticianId, postId, candidate, status: res.status, code: body?.error?.code }, 'Instagram publish: media container rejected');
     }
 
     if (!container?.id) throw Object.assign(new Error(containerErr || 'Failed to create media container'), { not_connected: connectionRejected });
@@ -679,13 +648,14 @@ export async function publishPost(beauticianId, postId, options = {}) {
 
   } catch (err) {
     if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
-    logger.error({ err, postId, beauticianId }, 'Instagram publish error');
-    if (options.v2) return { published: false, reason: err.message, disabled: err.disabled === true, needs_approval: err.needs_approval === true, not_connected: err.not_connected === true, uncertain: publishSent && !explicitRefusal };
+    logger.error({ postId, beauticianId, status: err?.status, code: err?.code }, 'Instagram publish error');
+    const reason = contentProviderError(err.message);
+    if (options.v2) return { published: false, reason, disabled: err.disabled === true, needs_approval: err.needs_approval === true, not_connected: err.not_connected === true, uncertain: publishSent && !explicitRefusal };
     // Nothing reached the profile, so let her try again once she has fixed
     // whatever it was.
     await releasePublishClaim(postId);
-    await markPostFailed(postId, err.message);
-    return { published: false, reason: err.message };
+    await markPostFailed(postId, reason);
+    return { published: false, reason };
   }
 }
 
@@ -696,12 +666,8 @@ const STALE_CLAIM_MS = 10 * 60 * 1000;
 /**
  * Take the publish claim, or say why we could not.
  *
- * publish_claimed_at arrives in migration 20260831_backend025. Where that has
- * not been applied the update is rejected whole by PostgREST, and the honest
- * answer then is to carry on: the status / external_post_id check above is the
- * primary guard and it still holds. Refusing to publish because a nice-to-have
- * column is missing would be a worse product than publishing without the
- * belt to go with the braces.
+ * The claim must succeed before any provider receives media. Its returned row
+ * also reflects private asset mappings applied by the storage-retirement trigger.
  */
 async function claimForPublish(postId, beauticianId) {
   const staleBefore = new Date(Date.now() - STALE_CLAIM_MS).toISOString();
@@ -711,15 +677,14 @@ async function claimForPublish(postId, beauticianId) {
     .eq('id', postId)
     .eq('beautician_id', beauticianId)
     .or(`publish_claimed_at.is.null,publish_claimed_at.lt.${staleBefore}`)
-    .select('id');
+    .select('*');
 
   if (error) {
-    logger.warn({ err: error, postId },
-      'Could not take the publish claim (is content_posts.publish_claimed_at there?); relying on the status check alone');
-    return { claimed: true, reason: 'claim_column_missing' };
+    logger.warn({ code: error.code, postId }, 'Could not reserve this post for publishing');
+    return { claimed: false, reason: 'claim_unavailable' };
   }
   if (!data?.length) return { claimed: false, reason: 'already_claimed' };
-  return { claimed: true, reason: 'claimed' };
+  return { claimed: true, reason: 'claimed', post: data[0] };
 }
 
 /** Hand the claim back so a fixed post can be published on the next tap. */

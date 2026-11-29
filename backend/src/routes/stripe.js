@@ -31,6 +31,7 @@ import { requireCronKey } from '../middleware/security.js';
 // without breaking the import.
 import { readPlanFromMetadata, PLAN_METADATA_KEY } from './billing.js';
 import { internalStatusFor, isCardlessDraft } from '../lib/subscription-status.js';
+import { subscriptionPeriodEnd } from '../lib/stripe-billing-period.js';
 import { handleDunningEvent } from '../services/dunning.js';
 import { teamSeatQuantity } from '../lib/team-seats.js';
 
@@ -1775,8 +1776,8 @@ router.post('/webhook', async (req, res) => {
             // knows 'cancelled' failed silently for months and left dead
             // subscriptions reading 'active'. See lib/subscription-status.js.
             subscription_status: internalStatusFor(sub.status),
-            subscription_current_period_end: sub.current_period_end
-              ? new Date(sub.current_period_end * 1000).toISOString()
+            subscription_current_period_end: subscriptionPeriodEnd(sub)
+              ? new Date(subscriptionPeriodEnd(sub) * 1000).toISOString()
               : null,
           };
 

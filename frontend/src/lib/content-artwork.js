@@ -1,3 +1,4 @@
+import { resolveContentImage } from './content-image.js';
 const COLOURS = { paper: '#FBF6F1', ink: '#241B17', rose: '#92405E', muted: '#6B5D54', line: '#E8DDD4', wash: '#F6E7EC' };
 const KINDS = { treatment: 'From the salon', knowledge: 'A helpful answer', booking: 'Appointments' };
 const FORMATS = { feed: { width: 1080, height: 1350, inset: 88 }, story: { width: 1080, height: 1920, inset: 180 } };
@@ -29,7 +30,7 @@ function safePhotoUrl(value) {
 }
 
 async function loadPhoto(value) {
-  const source = safePhotoUrl(value);
+  const source = safePhotoUrl(await resolveContentImage(value));
   const image = new Image();
   image.crossOrigin = 'anonymous';
   image.referrerPolicy = 'no-referrer';

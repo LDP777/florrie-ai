@@ -135,7 +135,7 @@ export async function processVoiceCommand({ audioBase64, text, mimeType, beautic
 
     for (const toolCall of toolUseBlocks) {
       if (CONFIRM_REQUIRED.has(toolCall.name)) {
-        logger.info({ toolName: toolCall.name, input: toolCall.input }, 'Voice tool held for confirmation');
+        logger.info({ toolName: toolCall.name }, 'Voice tool held for confirmation');
         proposals.push({ tool: toolCall.name, input: toolCall.input });
         toolResults.push({
           type: 'tool_result',
@@ -145,7 +145,7 @@ export async function processVoiceCommand({ audioBase64, text, mimeType, beautic
         continue;
       }
 
-      logger.info({ toolName: toolCall.name, input: toolCall.input }, 'Executing voice tool');
+      logger.info({ toolName: toolCall.name }, 'Executing voice tool');
 
       const result = await executeTool(toolCall.name, toolCall.input, beautician, supabase);
 

@@ -31,14 +31,17 @@ const fakeStripe = {
   paymentIntents: { retrieve: async () => ({ status: 'succeeded' }) },
   customers: { create: async () => ({ id: 'cus_1' }) },
   subscriptions: { create: async () => ({ id: 'sub_1' }) },
+  invoices: { retrieve: async id => structuredClone(liveInvoices.get(id)) },
 };
 vi.mock('stripe', () => ({
   default: class FakeStripe { constructor() { return fakeStripe; } },
 }));
 
 /* ----------------------------------------------------------------- the db -- */
-const db = { beauticians: [], stripe_events: [] };
+const db = { beauticians: [], stripe_events: [], billing_notices: [] };
 const schema = { paymentFailedAtExists: true };
+const liveInvoices = new Map();
+let noticeSeq=0, missingReceipt=false;
 
 function makeBuilder(table) {
   const preds = [];
@@ -62,6 +65,10 @@ function makeBuilder(table) {
       if (table === 'stripe_events' && db.stripe_events.some(e => e.id === inserted.id)) {
         return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "stripe_events_pkey"' } };
       }
+      if (table === 'billing_notices') {
+        if (db.billing_notices.some(n=>n.notice_key===inserted.notice_key)) return { data:null,error:{code:'23505'} };
+        inserted={id:`notice_${++noticeSeq}`,status:'pending',first_attempt_at:null,next_attempt_at:new Date().toISOString(),...inserted};
+      }
       db[table].push(inserted);
       return { data: [inserted], error: null };
     }
@@ -79,7 +86,15 @@ function makeBuilder(table) {
   };
   return b;
 }
-const supabase = { rpc: async name => { if (name === 'is_deleted_account_event') return { data: false, error: null }; throw new Error('Unexpected RPC: ' + name); }, from: t => makeBuilder(t) };
+const supabase = { rpc: async (name,args) => {
+  if (name === 'is_deleted_account_event') return { data: false, error: null };
+  if (name === 'claim_billing_notice') {
+    const row=db.billing_notices.find(n=>n.id===args.p_id);
+    if(!row||!['pending','sending'].includes(row.status)||row.lease_token) return {data:[],error:null};
+    Object.assign(row,{status:'sending',lease_token:args.p_lease});return {data:[structuredClone(row)],error:null};
+  }
+  throw new Error('Unexpected RPC: ' + name);
+}, from: t => makeBuilder(t) };
 
 const sentryMessages = [];
 const sentryExceptions = [];
@@ -105,7 +120,7 @@ vi.mock('../../src/middleware/auth.js', () => ({
 }));
 vi.mock('../../src/services/notifications.js', () => ({
   notifyBookingConfirmed: async () => ({}),
-  sendEmail: async (args) => { emails.push(args); return { id: 'email_1' }; },
+  sendEmail: async (args) => { emails.push(args); return missingReceipt ? null : { id: 'email_1' }; },
 }));
 vi.mock('../../src/services/push-notifications.js', () => ({ pushBookingConfirmed: async () => {} }));
 vi.mock('../../src/services/stripe-cleanup.js', () => ({ cleanupStripeEvents: async () => ({ deleted: 0 }) }));
@@ -125,11 +140,14 @@ await new Promise(r => server.listen(0, r));
 const PORT = server.address().port;
 
 let eventSeq = 0;
-const sendEvent = (event, path = '/api/stripe/webhook') => fetch(`http://127.0.0.1:${PORT}${path}`, {
+const sendEvent = (event, path = '/api/stripe/webhook') => {
+  if(event.type?.startsWith('invoice.') && !liveInvoices.has(event.data.object.id)) liveInvoices.set(event.data.object.id,structuredClone(event.data.object));
+  return fetch(`http://127.0.0.1:${PORT}${path}`, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=1,v1=fake' },
-  body: JSON.stringify({ id: `evt_${++eventSeq}`, ...event }),
+  body: JSON.stringify({ id: `evt_${++eventSeq}`, created:Math.floor(Date.now()/1000), ...event }),
 }).then(async r => ({ status: r.status, body: await r.json().catch(() => ({})) }));
+};
 
 // An invoice the way Stripe sends it for a subscription renewal: the
 // subscription's metadata is copied onto subscription_details.
@@ -139,6 +157,7 @@ const invoice = (overrides = {}) => ({
   subscription: 'sub_ellie',
   attempt_count: 1,
   amount_due: 2900,
+  amount_remaining:2900,status:'open',paid:false,created:Math.floor(Date.now()/1000),
   subscription_details: { metadata: { beautician_id: 'biz-1', plan: 'florrie' } },
   ...overrides,
 });
@@ -160,6 +179,7 @@ beforeEach(() => {
     payment_failed_at: null,
   }];
   db.stripe_events = [];
+  db.billing_notices=[];liveInvoices.clear();noticeSeq=0;missingReceipt=false;
   schema.paymentFailedAtExists = true;
   sentryMessages.length = 0;
   sentryExceptions.length = 0;
@@ -184,7 +204,7 @@ describe('invoice.payment_failed, column present', () => {
     const mail = emails[0];
     expect(mail.to).toBe('ellie@example.com');
     expect(mail.subject).toMatch(/payment did not go through/i);
-    expect(mail.text).toMatch(/7 days/);
+    expect(mail.text).toMatch(/7-day grace period/);
     expect(mail.text).toContain('https://app.florrie.test/pricing');
     expect(mail.text).toMatch(/clients are not affected/i);
     expect(mail.html).toContain('https://app.florrie.test/pricing');
@@ -201,6 +221,13 @@ describe('invoice.payment_failed, column present', () => {
   it('finds the salon by subscription id when the invoice carries no metadata', async () => {
     await sendEvent(paymentFailed(invoice({ subscription_details: null })));
     expect(stored().subscription_status).toBe('past_due');
+  });
+
+  it('handles the current Stripe invoice parent shape without legacy subscription fields', async () => {
+    await sendEvent(paymentFailed(invoice({ subscription_details: null, subscription: null,
+      parent: { type: 'subscription_details', subscription_details: { subscription: 'sub_ellie', metadata: { beautician_id: 'biz-1' } } } })));
+    expect(stored().subscription_status).toBe('past_due');
+    expect(emails).toHaveLength(1);
   });
 
   it('finds the salon by customer id as a last resort', async () => {
@@ -223,6 +250,7 @@ describe('invoice.payment_failed, column present', () => {
 
   it('does not process the same event twice across the two URLs', async () => {
     const ev = paymentFailed();
+    liveInvoices.set(ev.data.object.id,structuredClone(ev.data.object));
     const id = 'evt_shared';
     const post = (path) => fetch(`http://127.0.0.1:${PORT}${path}`, {
       method: 'POST',
@@ -233,6 +261,29 @@ describe('invoice.payment_failed, column present', () => {
     await post('/api/billing/webhook');
     expect(db.stripe_events.filter(e => e.id === id)).toHaveLength(1);
     expect(emails).toHaveLength(1);
+  });
+  it('returns a retryable error for a missing email receipt, preserving the queue and grace start',async()=>{
+    missingReceipt=true;const ev={...paymentFailed(),id:'evt_retry',created:Math.floor(Date.now()/1000)-3600};
+    expect((await sendEvent(ev)).status).toBe(503);
+    expect(db.stripe_events[0].processed_at).toBeNull();expect(db.billing_notices[0].status).toBe('pending');
+    const started=stored().payment_failed_at;
+    missingReceipt=false;expect((await sendEvent(ev)).status).toBe(200);
+    expect(stored().payment_failed_at).toBe(started);expect(db.billing_notices).toHaveLength(1);
+    expect(db.billing_notices[0]).toMatchObject({status:'sent',provider_id:'email_1'});
+    expect(emails[0]).toEqual(emails[1]);
+    expect((await sendEvent(ev)).body.duplicate).toBe(true);expect(emails).toHaveLength(2);
+  });
+  it('does not mark a recovered invoice past_due or send its delayed failure',async()=>{
+    liveInvoices.set('in_1',invoice({status:'paid',paid:true,amount_remaining:0}));
+    expect((await sendEvent(paymentFailed())).status).toBe(200);
+    expect(stored().subscription_status).toBe('active');expect(stored().payment_failed_at).toBeNull();
+    expect(emails).toHaveLength(0);expect(db.billing_notices).toHaveLength(0);
+  });
+  it('ignores failures and recoveries belonging to an old subscription',async()=>{
+    stored().subscription_stripe_id='sub_new';
+    await sendEvent(paymentFailed());expect(stored().subscription_status).toBe('active');
+    stored().subscription_status='past_due';await sendEvent(paid());
+    expect(stored().subscription_status).toBe('past_due');expect(emails).toHaveLength(0);
   });
 });
 

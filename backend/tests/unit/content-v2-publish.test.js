@@ -215,3 +215,92 @@ describe('flagged Google posting', () => {
     expect(fetchImpl.mock.calls[1][0]).toContain('pageToken=next%2Bpage');
   });
 });
+
+describe('Google publishing with a private saved photo', () => {
+  const base = 'https://fictional.supabase.co';
+  const reference = `${base}/storage/v1/object/authenticated/florrie-private/salon-a/content-v2/post.jpg`;
+  const signed = reference.replace('/authenticated/', '/sign/') + '?token=fictional-media-secret';
+  let sign, recheck, order, local;
+  beforeEach(() => {
+    order = [];
+    Object.assign(post, { platform: 'google', image_url: reference });
+    post.material_hash = post.approved_hash = materialHash(post);
+    sign = vi.fn(async () => { order.push('sign'); return { data: { signedUrl: signed } }; });
+    db.storage = { from: bucket => { expect(bucket).toBe('florrie-private'); return { createSignedUrl: sign }; } };
+    recheck = vi.fn(async (_owner, _id, options) => { order.push(options?.publishing ? 'approval' : 'initial'); return structuredClone(post); });
+    fetchImpl.mockImplementation(async (_url, options) => {
+      order.push('send');
+      expect(JSON.parse(options.body).media[0].sourceUrl).toBe(signed);
+      return { ok: true, json: async () => ({ name: 'accounts/fictional/locations/fictional/localPosts/posted' }) };
+    });
+    const google = createGooglePosts({ db, fetchImpl, env: { GOOGLE_POSTS_ENABLED: 'true', SUPABASE_URL: base },
+      connection: { status: async () => ({ connected: true }), publishingContext: async () => ({ access: 'fictional-google-token', location: 'accounts/fictional/locations/fictional' }) } });
+    local = createContentV2Publisher({ db, materialHash, recheckPost: recheck, publishLegacy: provider, google, now: () => now });
+  });
+  it('rechecks approval before signing and again before sending, then saves only the durable photo reference', async () => {
+    expect((await local.publish('salon-a', 'post-a')).published).toBe(true);
+    expect(order).toEqual(['initial', 'approval', 'sign', 'approval', 'send']);
+    expect(sign).toHaveBeenCalledWith('salon-a/content-v2/post.jpg', 86400);
+    expect(post.image_url).toBe(reference); expect(post.status).toBe('posted');
+    expect(JSON.stringify(db.tables)).not.toContain('fictional-media-secret');
+    expect((await local.publish('salon-a', 'post-a')).already_posted).toBe(true);
+    expect(sign).toHaveBeenCalledTimes(1); expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+  it('does not sign or contact Google if approval is withdrawn before media preparation', async () => {
+    recheck.mockImplementation(async (_owner, _id, options) => {
+      if (options?.publishing) { post.approved_hash = null; post.status = 'draft'; }
+      return structuredClone(post);
+    });
+    expect((await local.publish('salon-a', 'post-a')).needs_approval).toBe(true);
+    expect(sign).not.toHaveBeenCalled(); expect(fetchImpl).not.toHaveBeenCalled();
+    expect(post.publish_claimed_at).toBeNull(); expect(post.publish_uncertain_since).toBeNull();
+  });
+  it('does not dispatch if approval is withdrawn during signing', async () => {
+    sign.mockImplementation(async () => { post.approved_hash = null; post.status = 'draft'; return { data: { signedUrl: signed } }; });
+    expect((await local.publish('salon-a', 'post-a')).needs_approval).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled(); expect(post.publish_uncertain_since).toBeNull();
+  });
+  it.each(['held', 'different-approved-copy'])('does not share a stale photo when preparation finds %s', async change => {
+    recheck.mockImplementation(async (_owner, _id, options) => {
+      if (options?.publishing) {
+        if (change === 'held') post.held = true;
+        else { post.caption = 'Newly approved words.'; post.approved_hash = post.material_hash = materialHash(post); }
+      }
+      return structuredClone(post);
+    });
+    expect((await local.publish('salon-a', 'post-a')).needs_approval).toBe(true);
+    expect(sign).not.toHaveBeenCalled(); expect(fetchImpl).not.toHaveBeenCalled();
+  });
+  it('leaves no dispatch uncertainty after a signing outage', async () => {
+    sign.mockResolvedValue({ error: { message: 'Storage unavailable' } });
+    expect((await local.publish('salon-a', 'post-a')).published).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled(); expect(post.publish_uncertain_since).toBeNull();
+    expect(post.status).toBe('failed'); expect(post.failure_reason).toContain('Could not prepare');
+  });
+  it.each([
+    reference.replace('salon-a/', 'salon-b/'),
+    reference.replace('/content-v2/', '/receipts/'),
+    signed.replace('salon-a/', 'salon-b/'),
+    signed.replace('/content-v2/', '/receipts/'),
+    reference.replace('fictional.supabase.co', 'foreign.example'),
+    reference.replace('/authenticated/florrie-private/', '/public/florrie-private/'),
+  ])('rejects an unowned or unrelated media path before storage or Google: %s', async url => {
+    post.image_url = url; post.material_hash = post.approved_hash = materialHash(post);
+    expect((await local.publish('salon-a', 'post-a')).published).toBe(false);
+    expect(sign).not.toHaveBeenCalled(); expect(fetchImpl).not.toHaveBeenCalled();
+    expect(post.publish_uncertain_since).toBeNull();
+  });
+  it('does not persist a signed URL echoed in Google’s rejection', async () => {
+    fetchImpl.mockResolvedValue({ ok: false, status: 400, json: async () => ({ error: { message: `Cannot fetch ${signed}` } }) });
+    const result = await local.publish('salon-a', 'post-a');
+    expect(result.published).toBe(false); expect(post.status).toBe('failed');
+    expect(JSON.stringify({ result, tables: db.tables })).not.toContain('fictional-media-secret');
+  });
+  it('preserves the provider reconciliation boundary when the Google request times out after dispatch', async () => {
+    fetchImpl.mockRejectedValue(new Error('Response lost'));
+    const result = await local.publish('salon-a', 'post-a');
+    expect(result).toMatchObject({ published: false, uncertain: true, posting: true });
+    expect(post.publish_claimed_at).toBeTruthy(); expect(post.publish_uncertain_since).toBeTruthy();
+    expect(post.image_url).toBe(reference);
+  });
+});

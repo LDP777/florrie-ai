@@ -5,7 +5,7 @@ import { API_BASE } from '../lib/config.js';
 import { isIOSNative } from '../lib/platform.js';
 import { contentRequest } from '../lib/content-workflow.js';
 import { contentV2Destination, readContentHandoff } from '../lib/content-navigation.js';
-import { uploadFile, objectPath, publicUrl, PUBLIC_BUCKET } from '../lib/storage.js';
+import { uploadFile, objectPath, privateContentUrl, PRIVATE_BUCKET } from '../lib/storage.js';
 import { shareContentImage } from '../lib/content-share.js';
 import { useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import Button from '../components/ui/Button.jsx';
@@ -82,7 +82,7 @@ function ContentForOwner({ owner, authId }) {
   function closeSheet(){sheetGeneration.current++;setSheet(null);setSheetError('');}
   async function copy(text){try{await navigator.clipboard.writeText(text);notify('Copied.');}catch{notify("Couldn't copy it. Select the words and copy them yourself.");}}
   async function updatePhoto(id,changes){if(locked.current||hidden)return;locked.current=true;setBusy(true);try{await request('/photos',{method:'PATCH',body:{id,...changes}});const data=await request('/photos');setSheetData(data);refresh();}catch(err){setSheetError(err.message);notify(err.message);}finally{locked.current=false;setBusy(false);}}
-  async function uploadPhotos(files){if(locked.current||hidden)return;locked.current=true;setBusy(true);setSheetError('');try{for(const file of files){if(!/^image\//.test(file.type)||file.size>20*1024*1024)throw new Error('Choose an image under 20MB.');const path=objectPath(owner.id,'gallery',`${crypto.randomUUID()}-${file.name}`);await uploadFile({bucket:PUBLIC_BUCKET,path,file});const image_url=publicUrl(path);if(!image_url)throw new Error('Could not read the saved image. Try again.');await request('/photos',{method:'POST',body:{image_url,after_url:image_url,permission_status:'pending'}});}setSheetData(await request('/photos'));refresh();}catch(err){setSheetError(err.message);}finally{locked.current=false;setBusy(false);}}
+  async function uploadPhotos(files){if(locked.current||hidden)return;locked.current=true;setBusy(true);setSheetError('');try{for(const file of files){if(!/^image\//.test(file.type)||file.size>20*1024*1024)throw new Error('Choose an image under 20MB.');const path=objectPath(owner.id,'gallery',`${crypto.randomUUID()}-${file.name}`);await uploadFile({bucket:PRIVATE_BUCKET,path,file});const image_url=privateContentUrl(path);if(!image_url)throw new Error('Could not read the saved image. Try again.');await request('/photos',{method:'POST',body:{image_url,after_url:image_url,permission_status:'pending'}});}setSheetData(await request('/photos'));refresh();}catch(err){setSheetError(err.message);}finally{locked.current=false;setBusy(false);}}
   async function forgetRule(id){try{await request(`/voice/${id}`,{method:'DELETE'});setSheetData(await request('/voice'));refresh();notify('Writing rule forgotten.');}catch(err){notify(err.message);}}
   async function connect(channel='instagram') {
     const provider=channel==='google'?'google':'instagram';

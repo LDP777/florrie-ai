@@ -1,3 +1,4 @@
+import ContentImage from '../components/ContentImage.jsx';
 import { PrivateText, PrivateSection, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import ContentResults from '../components/ContentResults.jsx';
 import ContentAssistant from '../components/ContentAssistant.jsx';
@@ -10,7 +11,7 @@ import { useBeautician, supabase, fetchRows, insertRow } from '../lib/supabase.j
 import { API_BASE } from '../lib/config.js';
 import logger from '../lib/logger.js';
 import { localDateStr } from '../lib/dates.js';
-import { uploadFile, objectPath, publicUrl, PUBLIC_BUCKET } from '../lib/storage.js';
+import { uploadFile, objectPath, privateContentUrl, PRIVATE_BUCKET } from '../lib/storage.js';
 function getToken() {
   // Supabase stores session under sb-<project-ref>-auth-token, find it by pattern
   const key = Object.keys(localStorage).find(k => /^sb-.+-auth-token$/.test(k));
@@ -450,8 +451,8 @@ export default function ContentAutopilot() {
     try {
       let imageUrl = composeExistingImage;
       if (composeImageFile) {
-        const {path} = await uploadFile({bucket:PUBLIC_BUCKET,path:objectPath(beautician.id,'gallery',composeImageFile.name),file:composeImageFile});
-        imageUrl = publicUrl(path,{bucket:PUBLIC_BUCKET});
+        const {path} = await uploadFile({bucket:PRIVATE_BUCKET,path:objectPath(beautician.id,'gallery',composeImageFile.name),file:composeImageFile});
+        imageUrl = privateContentUrl(path);
         if (!imageUrl) throw new Error('Could not upload the photo. Your caption is unchanged.');
         if (generation !== aiGeneration.current) return;
         setComposeExistingImage(imageUrl); setComposeImageFile(null); setComposeImagePreview(imageUrl);
@@ -544,11 +545,11 @@ export default function ContentAutopilot() {
       let afterUrl = null;
       for (const [file, label] of [[galleryBefore, 'before'], [galleryAfter, 'after']]) {
         const { path } = await uploadFile({
-          bucket: PUBLIC_BUCKET,
+          bucket: PRIVATE_BUCKET,
           path: objectPath(beautician.id, 'gallery', `${label}-${file.name}`),
           file,
         });
-        const url = publicUrl(path, { bucket: PUBLIC_BUCKET });
+        const url = privateContentUrl(path);
         if (!url) throw new Error('Could not save that photo. Please try again.');
         if (label === 'before') beforeUrl = url;
         else afterUrl = url;
@@ -628,7 +629,7 @@ export default function ContentAutopilot() {
     try {
       let imageUrl = composeExistingImage;
       // The image is what Instagram fetches at publish time, so it goes in the
-      // public bucket and the row holds a public URL.
+      // private bucket and the row holds a durable, authenticated reference.
       //
       // A failed upload used to be a logger.warn and a null image_url: the
       // draft saved, the photo vanished, and the only sign was a "needs photo"
@@ -637,11 +638,11 @@ export default function ContentAutopilot() {
       // the draft, so this stops and says so.
       if (composeImageFile && supabase) {
         const { path } = await uploadFile({
-          bucket: PUBLIC_BUCKET,
+          bucket: PRIVATE_BUCKET,
           path: objectPath(beautician.id, 'gallery', composeImageFile.name),
           file: composeImageFile,
         });
-        imageUrl = publicUrl(path, { bucket: PUBLIC_BUCKET });
+        imageUrl = privateContentUrl(path);
         if (!imageUrl) throw new Error('Could not save that photo. Please try again.');
       }
       const hashtags = parseHashtags(composeHashtags);
@@ -725,8 +726,8 @@ export default function ContentAutopilot() {
     try {
       let imageUrl = editPhotoUrl;
       if (editPhoto) {
-        const { path } = await uploadFile({ bucket: PUBLIC_BUCKET, path: objectPath(beautician.id, 'gallery', editPhoto.name), file: editPhoto });
-        imageUrl = publicUrl(path, { bucket: PUBLIC_BUCKET });
+        const { path } = await uploadFile({ bucket: PRIVATE_BUCKET, path: objectPath(beautician.id, 'gallery', editPhoto.name), file: editPhoto });
+        imageUrl = privateContentUrl(path);
         if (!imageUrl) throw new Error('Photo upload did not finish.');
       }
       const result = await contentRequest(`${API_BASE}/api/content/${postId}`, {token: getToken(), method: 'PATCH', body: {caption, hashtags: parseHashtags(editHashtags), image_url: imageUrl}});
@@ -882,7 +883,7 @@ export default function ContentAutopilot() {
             <div className="fl-compose-step-heading"><span aria-hidden="true">1</span><div><h2 id="compose-photo-title">Photo</h2><p>Choose the work you want to share.</p></div></div>
             <button className="fl-tap fl-compose-photo" type="button" disabled={generatingAI || saving} onClick={() => fileRef.current?.click()}>
               {composeImagePreview
-                ? <img src={composeImagePreview} alt="Selected post photo" onError={hideBrokenImage} />
+                ? <ContentImage src={composeImagePreview} alt="Selected post photo" onError={hideBrokenImage} />
                 : <span className="fl-compose-photo-icon"><Icon name="camera" size={25}/></span>}
               <span><strong>{composeImagePreview ? 'Photo added, tap to change' : 'Add a photo'}</strong><small>{composeImagePreview ? 'You can check the full image in Preview post.' : 'You can save a draft and add this later.'}</small></span>
               <Icon name={composeImagePreview ? 'edit' : 'plus'} size={18}/>
@@ -942,7 +943,7 @@ export default function ContentAutopilot() {
             <div className="fl-compose-preview-card">
               <div className="fl-compose-preview-account"><span>{beautician?.booking_slug || beautician?.business_name || 'your_salon'}</span><small>{composeMediaKind === 'story' ? 'Story' : 'Feed post'}</small></div>
               <div className="fl-compose-preview-image" data-format={composeMediaKind}>
-                {composeImagePreview ? <img src={composeImagePreview} alt="Post preview" onError={hideBrokenImage}/> : <span>Add a photo to see it here</span>}
+                {composeImagePreview ? <ContentImage src={composeImagePreview} alt="Post preview" onError={hideBrokenImage}/> : <span>Add a photo to see it here</span>}
               </div>
               <p className="fl-compose-preview-caption">{composeCaption || 'Your caption will appear here as you write.'}{composeHashtags && <span> {composeHashtags}</span>}</p>
             </div>
@@ -1064,7 +1065,7 @@ export default function ContentAutopilot() {
               {/* Image */}
               {post.image_url && (
                 <div style={styles.imageContainer}>
-                  <img src={post.image_url} alt="" onError={hideBrokenImage} style={styles.postImage} />
+                  <ContentImage src={post.image_url} alt="" onError={hideBrokenImage} style={styles.postImage} />
                 </div>
               )}
               {draftErrors[post.id] && <p role="alert" style={styles.failureReason}>{draftErrors[post.id]}</p>}
@@ -1074,7 +1075,7 @@ export default function ContentAutopilot() {
                   <label style={styles.fieldLabel}>Photo
                     <input aria-label="Draft photo" type="file" accept="image/*" disabled={draftAction !== null} style={styles.fileInput} onChange={e => { const file=e.target.files?.[0]; if(file) {setEditPhoto(file);setEditPhotoPreview(URL.createObjectURL(file));} }} />
                   </label>
-                  {editPhotoPreview && <img src={editPhotoPreview} alt="Draft photo preview" style={{width:'100%',maxHeight:220,objectFit:'contain',borderRadius:12,marginBottom:10}} />}
+                  {editPhotoPreview && <ContentImage src={editPhotoPreview} alt="Draft photo preview" style={{width:'100%',maxHeight:220,objectFit:'contain',borderRadius:12,marginBottom:10}} />}
                   {gallery.length > 0 && <label style={styles.fieldLabel}>Or use a gallery photo
                     <select aria-label="Draft gallery photo" disabled={draftAction !== null} value={editPhoto ? '' : (editPhotoUrl || '')} style={styles.streamFormInput} onChange={e => {setEditPhoto(null);setEditPhotoUrl(e.target.value || null);setEditPhotoPreview(e.target.value || null);}}>
                       <option value="">Choose a photo</option>
@@ -1169,7 +1170,7 @@ export default function ContentAutopilot() {
             <div key={post.id} id={`content-post-${post.id}`} data-content-post={post.id} style={styles.postCard}>
               {post.image_url && (
                 <div style={styles.imageContainer}>
-                  <img src={post.image_url} alt="" onError={hideBrokenImage} style={styles.postImage} />
+                  <ContentImage src={post.image_url} alt="" onError={hideBrokenImage} style={styles.postImage} />
                 </div>
               )}
               <p style={styles.caption}>{post.caption}</p>
@@ -1261,7 +1262,7 @@ export default function ContentAutopilot() {
               <div style={styles.galleryPhotoPair}>
                 <div style={styles.galleryPhotoSlot} onClick={() => beforeRef.current?.click()}>
                   {galleryBeforePreview ? (
-                    <img src={galleryBeforePreview} alt="Before" onError={hideBrokenImage} style={styles.galleryThumb} />
+                    <ContentImage src={galleryBeforePreview} alt="Before" onError={hideBrokenImage} style={styles.galleryThumb} />
                   ) : (
                     <div style={styles.galleryPlaceholder}>
                       <span style={{ fontSize: 20 }}><Icon name="camera" size={15} /></span>
@@ -1273,7 +1274,7 @@ export default function ContentAutopilot() {
                 <span style={styles.galleryArrow}>→</span>
                 <div style={styles.galleryPhotoSlot} onClick={() => afterRef.current?.click()}>
                   {galleryAfterPreview ? (
-                    <img src={galleryAfterPreview} alt="After" onError={hideBrokenImage} style={styles.galleryThumb} />
+                    <ContentImage src={galleryAfterPreview} alt="After" onError={hideBrokenImage} style={styles.galleryThumb} />
                   ) : (
                     <div style={styles.galleryPlaceholder}>
                       <span style={{ fontSize: 20 }}><Icon name="sparkles" size={15} /></span>
@@ -1332,11 +1333,11 @@ export default function ContentAutopilot() {
             <div key={item.id} style={styles.galleryCard}>
               <div style={styles.galleryPhotoPairView}>
                 <div style={styles.galleryPhotoView}>
-                  <img src={item.before_url} alt="Before" onError={hideBrokenImage} style={styles.galleryViewImg} />
+                  <ContentImage src={item.before_url} alt="Before" onError={hideBrokenImage} style={styles.galleryViewImg} />
                   <span style={styles.galleryLabel}>Before</span>
                 </div>
                 <div style={styles.galleryPhotoView}>
-                  <img src={item.after_url} alt="After" onError={hideBrokenImage} style={styles.galleryViewImg} />
+                  <ContentImage src={item.after_url} alt="After" onError={hideBrokenImage} style={styles.galleryViewImg} />
                   <span style={styles.galleryLabel}>After</span>
                 </div>
               </div>
@@ -1383,7 +1384,7 @@ export default function ContentAutopilot() {
                   style={{ position: 'relative', aspectRatio: '1', border: 'none', padding: 0, cursor: 'pointer', overflow: 'hidden', background: post.image_url ? 'var(--bg-subtle, #ede7e3)' : 'var(--accent-bg, rgba(146,64,94,0.05))', WebkitTapHighlightColor: 'transparent' }}
                 >
                   {post.image_url
-                    ? <img src={post.image_url} alt="" onError={hideBrokenImage} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                    ? <ContentImage src={post.image_url} alt="" onError={hideBrokenImage} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                     : <span style={{ display: 'flex', width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', fontSize: 10.5, lineHeight: 1.35, color: 'var(--text-secondary, #574A42)', padding: 7, textAlign: 'center', overflow: 'hidden', fontFamily: 'inherit' }}>{(post.caption || 'Untitled').slice(0, 52)}</span>}
                   {badge && <span style={{ position: 'absolute', left: 5, bottom: 5, fontSize: 9, fontWeight: 700, color: '#FFFFFF', background: badgeBg, padding: '1px 6px', borderRadius: 999, letterSpacing: '0.02em' }}>{badge}</span>}
                 </button>

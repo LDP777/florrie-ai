@@ -10,9 +10,11 @@ const index = readFileSync(join(root, 'index.html'), 'utf8');
 const displayFont = index.match(/--font-display:\s*([^;]+);/)[1];
 const bodyFont = index.match(/--font-body:\s*([^;]+);/)[1];
 const source = readFileSync(join(root, 'src/lib/content-artwork.js'), 'utf8');
+const imageSource = readFileSync(join(root, 'src/lib/content-image.js'), 'utf8');
 const server = http.createServer((req, res) => {
-  res.setHeader('content-type', req.url === '/renderer.js' ? 'text/javascript' : 'text/html');
-  res.end(req.url === '/renderer.js' ? source : `<html><head><style>:root{--font-display:${displayFont};--font-body:${bodyFont};--bg:#15110F;--accent:#ffb1c8}body{font-family:var(--font-body)}</style></head><body><script type="module">import {renderContentArtwork} from '/renderer.js';window.renderContentArtwork=renderContentArtwork;</script></body></html>`);
+  const module = req.url === '/renderer.js' ? source : req.url === '/content-image.js' ? imageSource : null;
+  res.setHeader('content-type', module ? 'text/javascript' : 'text/html');
+  res.end(module || `<html><head><style>:root{--font-display:${displayFont};--font-body:${bodyFont};--bg:#15110F;--accent:#ffb1c8}body{font-family:var(--font-body)}</style></head><body><script type="module">import {renderContentArtwork} from '/renderer.js';window.renderContentArtwork=renderContentArtwork;</script></body></html>`);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const browser = await launch();

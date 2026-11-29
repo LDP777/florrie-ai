@@ -174,6 +174,16 @@ export async function clientAutonomyOverride(beauticianId, clientId, client = nu
 export async function evaluateOutbound({ beauticianId, clientId, messageType, channel = 'whatsapp', client = null, confirmedReviewVisit = false }) {
   clientId ||= client?.id;
   const tier = classifyTier(messageType);
+  // Deletion closes processing even when refund/provider cleanup is pending.
+  // This gate also covers transactional reminders; pausing AI alone does not.
+  if (!beauticianId) return decision('block', tier, 'account_unavailable');
+  try {
+    const result = await supabase.from('account_deletions').select('id').eq('beautician_id', beauticianId).maybeSingle();
+    if (result.error || !Object.hasOwn(result, 'data')) return decision('block', tier, 'account_status_unavailable');
+    if (result.data) return decision('block', tier, 'account_deleted');
+  } catch {
+    return decision('block', tier, 'account_status_unavailable');
+  }
   if (tier === 'transactional') {
     // Direct AI replies to a client Ellie already knows can land out of context,
     // especially on Instagram where we may be missing the earlier conversation.

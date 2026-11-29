@@ -1,3 +1,4 @@
+import { contentAsset } from '../lib/content-assets.js';
 import { requireAiPermission, sendAiPermissionError } from '../lib/ai-permission.js';
 import { contentPlanOptions } from '../lib/content-plan.js';
 import { Router } from 'express';
@@ -246,7 +247,8 @@ router.post('/caption', requireAuth, requireAiPermission, async (req, res) => {
 
   if (image_url !== undefined && image_url !== null) {
     if (typeof image_url !== 'string') return res.status(400).json({error:'Choose a saved photo.'});
-    const problem=imageUrlProblem(image_url);
+    let problem=imageUrlProblem(image_url);
+    if (!problem && image_url.includes('/object/authenticated/florrie-private/')) { try { contentAsset(req.beautician.id,image_url); } catch (err) { problem=err.message; } }
     if(problem)return res.status(400).json({error:problem});
   }
   try {
@@ -457,7 +459,8 @@ router.patch('/:id', requireAuth, async (req, res) => {
   if (hashtags !== undefined && (!Array.isArray(hashtags) || hashtags.some(tag => typeof tag !== 'string'))) return res.status(400).json({error:'Hashtags must be a list of text tags.'});
   if (image_url !== undefined && image_url !== null) {
     if (typeof image_url !== 'string') return res.status(400).json({error:'Choose a saved photo.'});
-    const problem = imageUrlProblem(image_url);
+    let problem = imageUrlProblem(image_url);
+    if (!problem && image_url.includes('/object/authenticated/florrie-private/')) { try { contentAsset(req.beautician.id,image_url); } catch (err) { problem=err.message; } }
     if (problem) return res.status(400).json({error:problem});
   }
   const updates = {};

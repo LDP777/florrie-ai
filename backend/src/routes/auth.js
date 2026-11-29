@@ -220,6 +220,19 @@ router.get('/account/deletion-status', async (req, res) => {
   } catch { res.status(503).json({ error: 'Could not read deletion progress. Try again.' }); }
 });
 
+// This high-entropy capability can only retry an already confirmed deletion.
+// It cannot create a request, select an owner or approve provider cleanup.
+router.post('/account/deletion-status/retry', async (req, res) => {
+  res.set('Cache-Control','no-store');
+  const token = req.get('X-Deletion-Token');
+  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return res.status(404).json({ error: 'Deletion request not found.' });
+  try {
+    const deletion = await accountDeletion.retryByToken(token);
+    if (!deletion) return res.status(404).json({ error: 'Deletion request not found.' });
+    res.status(deletion.completed ? 200 : 202).json({ deletion });
+  } catch { res.status(503).json({ error: 'Could not retry cleanup. Your saved request remains queued.' }); }
+});
+
 router.get('/account', accountIdentity, async (req, res) => {
   res.set('Cache-Control','no-store');
   try { res.json({ deletion: await accountDeletion.status(req.user) }); }

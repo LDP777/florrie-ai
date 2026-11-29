@@ -1,3 +1,4 @@
+import PrivateContentImage from '../ContentImage.jsx';
 import { useEffect, useState } from 'react';
 import Icon from '../ui/Icon.jsx';
 import { useClientPrivacy } from '../../contexts/ClientPrivacyContext.jsx';
@@ -8,7 +9,7 @@ export function ContentImage({ post, className = '', alt = '' }) {
   const [failed, setFailed] = useState(false);
   const source = postImage(post);
   useEffect(() => setFailed(false), [source]);
-  return <span className={`cv2-image ${className}`}>{hidden ? <Icon name="eye-off" size={24}/> : source && !failed ? <img src={source} alt={alt} onError={() => setFailed(true)}/> : <span className="cv2-image-empty"><Icon name="image" size={24}/><span>{failed ? 'Image could not load' : 'Artwork is being prepared'}</span></span>}</span>;
+  return <span className={`cv2-image ${className}`}>{hidden ? <Icon name="eye-off" size={24}/> : source && !failed ? <PrivateContentImage src={source} alt={alt} onError={() => setFailed(true)}/> : <span className="cv2-image-empty"><Icon name="image" size={24}/><span>{failed ? 'Image could not load' : 'Artwork is being prepared'}</span></span>}</span>;
 }
 
 function Highlight({ text, changes, active }) {
@@ -23,7 +24,7 @@ export default function ContentPostPreview({ post, owner, compact = false }) {
   useEffect(() => { setHighlight(true); const timer = setTimeout(() => setHighlight(false), 15000); return () => clearTimeout(timer); }, [post.id, post.version]);
   const handle = owner?.instagram_username || owner?.instagram_handle || owner?.business_name || 'Your salon';
   return <article className={`cv2-preview${compact ? ' is-compact' : ''}`} aria-label={hidden ? 'Post details hidden' : 'Post preview'}>
-    <header className="cv2-preview-head"><span className="cv2-avatar"><img src="/florrie-petal.svg" alt=""/></span><span><strong>{hidden ? 'Your salon' : handle}</strong><small>{post.channel === 'google' || post.platform === 'google' ? 'Google Business Profile' : 'Instagram · Feed post'}</small></span></header>
+    <header className="cv2-preview-head"><span className="cv2-avatar"><PrivateContentImage src="/florrie-petal.svg" alt=""/></span><span><strong>{hidden ? 'Your salon' : handle}</strong><small>{post.channel === 'google' || post.platform === 'google' ? 'Google Business Profile' : 'Instagram · Feed post'}</small></span></header>
     <ContentImage post={post} alt={hidden ? '' : postTitle(post)}/>
     <div className="cv2-preview-copy"><div className="cv2-preview-icons" aria-hidden="true"><Icon name="heart" size={21}/><Icon name="message" size={21}/><Icon name="send" size={21}/></div>
       {hidden ? <p>Show client details to read this post.</p> : <><p><strong>{handle}</strong>{' '}<Highlight text={post.caption || ''} changes={post.change_note?.changes} active={highlight}/></p>{asArray(post.hashtags).length > 0 && <p className="cv2-hashtags">{post.hashtags.join(' ')}</p>}</>}

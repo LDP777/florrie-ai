@@ -21,8 +21,9 @@
  *
  * VIDEO 2, publishing. A draft with a photo has to reach the profile.
  *
- *   Instagram fetches the image from the url ITSELF, server side, so a signed
- *   or private link fails at Meta and not at us. And the two step flow is only
+ *   Instagram fetches the image from the url itself. Private Content photos
+ *   need a fresh owner-checked delivery link; a saved arbitrary signed URL is
+ *   not trusted. The two step flow is only
  *   correct if the container's status is polled before media_publish: the old
  *   code published immediately, read neither response, and marked the post
  *   'posted' with an undefined external id. A draft that looks published and
@@ -46,7 +47,7 @@ process.env.INSTAGRAM_VERIFY_TOKEN = 'verify-me';
 process.env.FRONTEND_URL = 'https://florrie.test';
 process.env.ANTHROPIC_API_KEY = 'sk-test';
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
 import express from 'express';
 import { createServer } from 'http';
 import crypto from 'crypto';
@@ -100,6 +101,8 @@ const BASE_COLUMNS = {
     'stream_id',
     // docs/sql/20260709_voice_profile.sql
     'media_kind',
+    // 20260831_backend025: reserving the publish must succeed before media is shared.
+    'publish_claimed_at',
   ],
   clients: [
     'id', 'beautician_id', 'first_name', 'last_name', 'phone', 'email',
@@ -394,6 +397,7 @@ function seedConnected(over = {}) {
 }
 
 beforeEach(() => {
+  vi.stubEnv('SUPABASE_URL', 'https://xyz.supabase.co');
   delete process.env.INSTAGRAM_PUBLIC_SIGNUP_ENABLED;
   delete process.env.INSTAGRAM_SIGNUP_ALLOWLIST;
   resetSchema();
@@ -404,6 +408,10 @@ beforeEach(() => {
   graph = {};
   currentBeauticianId = 'b-ellie';
   idCounter = 0;
+});
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  await new Promise(resolve => server.close(resolve));
 });
 
 /* ===========================================================================
@@ -861,26 +869,30 @@ describe('publish: the two step flow, done in the documented order', () => {
     }];
   }
 
-  it('refuses a signed storage url before it creates anything', () => {
-    // Instagram fetches the image server side, with none of our session, so a
-    // signed link is a guaranteed failure several seconds after the tap.
+  it('requires saved Content photos instead of trusting arbitrary temporary access links', () => {
+    // Private Content is validated and freshly signed by the owner helper.
+    // A supplied temporary public-bucket link cannot bypass that boundary.
     const signed = 'https://xyz.supabase.co/storage/v1/object/sign/content-images/b-ellie/1.jpg?token=eyJhbGciOi';
-    expect(imageUrlProblem(signed)).toMatch(/signed/i);
+    expect(imageUrlProblem(signed)).toMatch(/temporary access link/i);
     expect(imageUrlProblem('blob:https://florrie.test/9c1')).toBeTruthy();
-    expect(imageUrlProblem('http://localhost:5173/x.jpg')).toMatch(/public link/i);
+    expect(imageUrlProblem('http://localhost:5173/x.jpg')).toMatch(/only this server can reach/i);
     expect(imageUrlProblem('')).toMatch(/no photo/i);
     // And the one that must pass.
     expect(imageUrlProblem(PUBLIC_IMG)).toBeNull();
   });
 
-  it('does not create a container for an unreachable image, and says why', async () => {
+  it.each([
+    'https://xyz.supabase.co/storage/v1/object/sign/x.jpg?token=abc',
+    'https://xyz.supabase.co/storage/v1/object/public/content-images/another-salon/1.jpg',
+    'https://xyz.supabase.co/storage/v1/object/authenticated/florrie-private/b-ellie/receipts/1.jpg',
+  ])('does not create a container for an untrusted or unrelated stored image: %s', async imageUrl => {
     seedConnected();
-    seedDraft({ image_url: 'https://xyz.supabase.co/storage/v1/object/sign/x.jpg?token=abc' });
+    seedDraft({ image_url: imageUrl });
 
     const result = await publishPost('b-ellie', 'post-1');
 
     expect(result.published).toBe(false);
-    expect(result.reason).toMatch(/signed/i);
+    expect(result.reason).toMatch(/this salon’s Content library/i);
     expect(graphCalls.filter(c => c.url.includes('/media'))).toHaveLength(0);
     expect(db.content_posts[0].status).toBe('failed');
   });

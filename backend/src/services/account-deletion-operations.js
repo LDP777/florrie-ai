@@ -1,4 +1,5 @@
 import Stripe from 'stripe';
+import { createHash } from 'node:crypto';
 import { decrypt, isEncrypted } from '../lib/crypto.js';
 export class CleanupReviewRequired extends Error {
   constructor(message) { super(message); this.name = 'CleanupReviewRequired'; }
@@ -6,7 +7,27 @@ export class CleanupReviewRequired extends Error {
 
 const missingStripe = err => err?.code === 'resource_missing' && err?.statusCode === 404;
 const checked = async promise => { const result = await promise; if (result.error) throw result.error; return result.data; };
-const credentialObject = value => typeof value === 'string' && isEncrypted(value) ? decrypt(value) : value;
+const credentialObject = (value, key) => typeof value === 'string' && isEncrypted(value) ? decrypt(value, key) : value;
+const missingAuth = error => error?.code === 'user_not_found' || (error?.status === 404 && error.code === 'not_found');
+
+async function revokeGoogle(value, { request, key, connected = false }) {
+  const tokens = credentialObject(value, key);
+  const token = tokens?.refresh_token || tokens?.access_token;
+  if (!token) {
+    if (value || connected) throw new CleanupReviewRequired('Google connection has no revocable token');
+    return;
+  }
+  const response = await request('https://oauth2.googleapis.com/revoke', { method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token }).toString(),
+    signal: AbortSignal.timeout(15000), redirect: 'error' });
+  if (response.status === 200) return;
+  // Revoking one Google grant can invalidate another token from the same
+  // project. Accept only Google's explicit invalid-token result on a retry.
+  const error = await response.json().catch(() => ({}));
+  if (response.status === 400 && error?.error === 'invalid_token') return;
+  if (response.status >= 500 || response.status === 429) throw new Error('Google revocation will be retried');
+  throw new CleanupReviewRequired('Google revocation was not confirmed');
+}
 
 export async function deleteBilling(snapshot, stripe) {
   const customerId = snapshot.stripe_customer_id;
@@ -51,27 +72,41 @@ export async function deleteStoredObjects(snapshot, db) {
   throw new Error('Storage cleanup has more batches to process');
 }
 
-export function createDeletionOperations(db, { stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null, request = (...args) => fetch(...args) } = {}) {
+export function createDeletionOperations(db, { stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null, request = (...args) => fetch(...args), env = process.env } = {}) {
   const manual = (provider, present) => async snapshot => { if (present(snapshot)) throw new CleanupReviewRequired(`${provider} access must be revoked and confirmed`); };
   return {
+    access: async snapshot => {
+      const { data, error } = await db.auth.admin.updateUserById(snapshot.auth_id, { ban_duration: '876000h' });
+      if (missingAuth(error)) return;
+      if (error) throw error;
+      if (data?.user?.id !== snapshot.auth_id || !(Date.parse(data.user.banned_until) > Date.now())) throw new Error('Account access freeze was not confirmed');
+    },
     business: async (_snapshot, job) => { await checked(db.rpc('erase_deletion_business',{ p_deletion_id: job.id })); },
     billing: snapshot => deleteBilling(snapshot,stripe),
     storage: snapshot => deleteStoredObjects(snapshot,db),
     providers: {
-      google: async snapshot => {
-        const tokens = credentialObject(snapshot.google_calendar_tokens);
-        const token = tokens?.refresh_token || tokens?.access_token;
-        if (!token) {
-          if (snapshot.google_calendar_connected) throw new CleanupReviewRequired('Google connection has no revocable token');
-          return;
-        }
-        const response = await request('https://oauth2.googleapis.com/revoke',{ method:'POST', headers:{'content-type':'application/x-www-form-urlencoded'}, body:new URLSearchParams({token}).toString(), signal:AbortSignal.timeout(15000) });
-        if (!response.ok) throw new CleanupReviewRequired('Google revocation was not confirmed');
+      google: snapshot => revokeGoogle(snapshot.google_calendar_tokens, { request, connected: snapshot.google_calendar_connected }),
+      google_reviews: async snapshot => {
+        const connection = snapshot.connections?.google_reviews;
+        if (!connection?.tokens && !connection?.location_name) return;
+        if (!env.OAUTH_STATE_SECRET) throw new Error('Google review credential key is unavailable');
+        const key = createHash('sha256').update(`florrie.google-reviews.tokens:${env.OAUTH_STATE_SECRET}`).digest('hex');
+        return revokeGoogle(connection.tokens, { request, key, connected: !!connection.location_name });
       },
+      email_google: async snapshot => {
+        const connection = snapshot.connections?.email;
+        if (connection?.provider !== 'google') return;
+        const key = env.EMAIL_CONNECTIONS_KEY || env.WHATSAPP_CREDENTIALS_KEY;
+        if (connection.credentials && !/^[a-f0-9]{64}$/i.test(key || '')) throw new Error('Email credential key is unavailable');
+        return revokeGoogle(connection.credentials, { request, key, connected: connection.status !== 'disconnected' });
+      },
+      // Our mailbox scopes cannot delete Microsoft permission grants. In
+      // particular, the Graph grant API does not support personal accounts.
+      email_microsoft: manual('Microsoft mailbox', s => s.connections?.email?.provider === 'microsoft' && (s.connections.email.credentials || s.connections.email.status !== 'disconnected')),
       // These connections need provider-specific, verified revocation support.
       // Clearing a local token or deleting a Supabase user does not revoke them.
       instagram: manual('Instagram', s => !!(s.instagram_page_token || s.instagram_token || s.instagram_page_id)),
-      whatsapp: manual('WhatsApp', s => !!(s.whatsapp_token || s.whatsapp_phone_id)),
+      whatsapp: manual('WhatsApp', s => !!(s.whatsapp_token || s.whatsapp_phone_id || s.connections?.whatsapp?.phone_id || s.connections?.whatsapp?.credentials)),
       accounting: manual('Accounting provider', s => !!(s.xero_tokens || s.xero_tenant_id || s.quickbooks_tokens || s.quickbooks_realm_id)),
       stripe_connect: manual('Stripe Connect', s => !!s.stripe_account_id),
       apple: manual('Apple', s => s.identity_providers?.includes('apple')),
@@ -80,7 +115,7 @@ export function createDeletionOperations(db, { stripe = process.env.STRIPE_SECRE
     },
     auth: async snapshot => {
       const { data, error } = await db.auth.admin.deleteUser(snapshot.auth_id);
-      if (error?.code === 'user_not_found' || (error?.status === 404 && error.code === 'not_found')) return;
+      if (missingAuth(error)) return;
       if (error) throw error;
       if (data?.user?.id !== snapshot.auth_id) throw new Error('Authentication deletion was not confirmed');
     },

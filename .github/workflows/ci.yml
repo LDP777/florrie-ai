@@ -93,6 +93,11 @@ jobs:
       - run: npm run check:content:v2 --workspace frontend
         env:
           VISUAL_OUTPUT_DIR: ${{ github.workspace }}/frontend/test-results/content-v2
+      - run: node frontend/scripts/check-private-content.mjs
+      - run: node frontend/scripts/check-private-content.mjs
+        env:
+          PRIVATE_CONTENT_BROWSER: webkit
+      - run: node --test frontend/src/lib/content-image.test.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

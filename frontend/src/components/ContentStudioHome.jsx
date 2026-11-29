@@ -1,3 +1,4 @@
+import ContentImage from './ContentImage.jsx';
 import { useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -21,7 +22,7 @@ export function PostPreview({ post, small = false }) {
   const failed = !!source && failedSource === source;
   return <div className={`fl-studio-art ${small ? 'is-small' : ''} ${source && !failed ? 'has-photo' : ''}`}>
     {hidden ? <span role="img" aria-label="Post image hidden"><Icon name="image" size={25} /></span> : source && !failed
-      ? <img key={`${source}:${attempt}`} src={source} alt="Saved post preview" onError={() => setFailedSource(source)} />
+      ? <ContentImage key={`${source}:${attempt}`} src={source} alt="Saved post preview" onError={() => setFailedSource(source)} />
       : failed
         ? <Button variant="quiet" onClick={() => { setFailedSource(null); setAttempt(value => value + 1); }}><Icon name="image" size={20}/><span>Retry preview</span></Button>
         : <Icon name="camera" size={25} />}

@@ -81,8 +81,7 @@ export async function purgeExpiredConsultationResponses({ db = supabase, now = n
   while (batches < MAX_BATCHES_PER_RUN) {
     // Rows past their link expiry that were never completed. The purged_at
     // filter (when the column exists) keeps a row from being swept twice;
-    // without it the signature_data IS NULL guard plus the status flip does
-    // the same job one pass later.
+    // without it, requiring non-null answers keeps cleared rows out.
     let select = db
       .from('consultation_responses')
       .select('id')
@@ -102,16 +101,25 @@ export async function purgeExpiredConsultationResponses({ db = supabase, now = n
     if (withMarker) patch.purged_at = nowIso;
 
     const ids = rows.map(r => r.id);
-    const { error: writeErr } = await db
+    // The form can be completed or renewed after the read. Keep these
+    // conditions on the UPDATE so a stale batch cannot erase that response.
+    let update = db
       .from('consultation_responses')
       .update(patch)
-      .in('id', ids);
+      .in('id', ids)
+      .lt('expires_at', nowIso)
+      .neq('status', 'completed');
+    update = withMarker ? update.is('purged_at', null) : update.not('answers', 'is', null);
+    const { data: changedRows, error: writeErr } = await update.select('id');
     if (writeErr) {
       logger.error({ err: writeErr, batch: ids.length }, 'consultation-purge: update failed');
       throw writeErr;
     }
 
-    purged += ids.length;
+    if (!Array.isArray(changedRows)) {
+      throw new Error('Consultation purge did not return changed rows');
+    }
+    purged += changedRows.length;
     batches++;
     if (ids.length < PURGE_BATCH_SIZE) break;
   }

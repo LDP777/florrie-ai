@@ -13,13 +13,10 @@
  *
  * Buckets
  * -------
- *   content-images   PUBLIC.  Only for images that get PUBLISHED to Instagram.
- *                             Instagram fetches the image server side when a
- *                             post goes out, so an outside party has to be able
- *                             to reach it. Nothing else belongs here.
- *   florrie-private  PRIVATE. Receipts (financial documents) and before/after
- *                             treatment photos (someone else's face, taken in a
- *                             salon). Readable only through a signed URL.
+ *   content-images   PUBLIC.  Legacy published images only. New Content uploads
+ *                             use private storage, including at publish time.
+ *   florrie-private  PRIVATE. Content drafts, receipts and treatment photos.
+ *                             Read through an authenticated or signed URL.
  *   logos            PUBLIC.  Business logo, shown on the public booking page.
  *
  * Paths
@@ -31,7 +28,7 @@
  *
  * Storing a reference
  * -------------------
- * For a PRIVATE object, store the PATH in the database column, never a URL.
+ * For a PRIVATE object, store its path or an authenticated URL, never a signed URL.
  * A signed URL carries an expiry inside it: sign for an hour, write that string
  * into `expenses.receipt_url`, read the row back next week and you have a long
  * dead link with no way to renew it. The path never expires, and signing is a
@@ -46,9 +43,9 @@
 import { supabase } from './supabase.js';
 import logger from './logger.js';
 
-/** Published to Instagram. Public on purpose. */
+/** Legacy published media. New drafts must use PRIVATE_BUCKET. */
 export const PUBLIC_BUCKET = 'content-images';
-/** Receipts and client treatment photos. Signed URLs only. */
+/** Content drafts, receipts and client treatment photos. Authenticated access only. */
 export const PRIVATE_BUCKET = 'florrie-private';
 /** Business logo, shown on the public booking page. */
 export const LOGO_BUCKET = 'logos';
@@ -231,7 +228,14 @@ export async function signedUrlMap(entries, opts) {
  */
 export function publicUrl(value, { bucket = PUBLIC_BUCKET } = {}) {
   const ref = resolveRef(value, bucket);
-  if (!ref || !supabase) return null;
+  if (!ref || !supabase || ![PUBLIC_BUCKET, LOGO_BUCKET].includes(ref.bucket)) return null;
   const { data } = supabase.storage.from(ref.bucket).getPublicUrl(ref.path);
   return data?.publicUrl || null;
+}
+
+/** Durable private reference. This URL requires auth and is never a bearer link. */
+export function privateContentUrl(path) {
+  if (!supabase || typeof path !== 'string' || !/^[a-z0-9_-]+\/(gallery|content-v2|content-assistant)\//i.test(path)) return null;
+  const { data } = supabase.storage.from(PRIVATE_BUCKET).getPublicUrl(path);
+  return data?.publicUrl?.replace('/object/public/florrie-private/', '/object/authenticated/florrie-private/') || null;
 }

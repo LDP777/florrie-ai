@@ -123,19 +123,25 @@ export function createContentV2Publisher({ db = supabase, recheckPost, materialH
     post = claim.data;
     let sent = false;
     try {
-      const beforePublish = async () => {
+      const beforePrepareMedia = async () => {
         if (!(await connection(owner)).content_v2)
           throw Object.assign(new Error('Content v2 is not enabled for this salon. Your approval is safe.'), { disabled: true });
         const checked = await recheckPost(owner, id, { publishing: true });
-        if (!checked.approved_hash || checked.approved_hash !== materialHash(checked) || checked.facts?.some(fact => fact.status === 'block')) {
+        if (!checked.approved_hash || checked.approved_hash !== post.approved_hash
+          || checked.approved_hash !== materialHash(checked) || materialHash(checked) !== materialHash(post)
+          || !['approved', 'scheduled'].includes(checked.status) || checked.held || checked.deleted_at
+          || checked.facts?.some(fact => fact.status === 'block')) {
           throw Object.assign(new Error(checked.change_note?.reasons?.join(' ') || 'It changed after you approved it'), { needs_approval: true });
         }
+      };
+      const beforePublish = async () => {
+        await beforePrepareMedia();
         post = await write(owner, post, { publish_uncertain_since: now().toISOString() });
         sent = true;
       };
       const result = post.platform === 'google'
-        ? await google.publish(owner, post, beforePublish)
-        : await publishLegacy(owner, id, { v2: true, claimTaken: true, beforePublish });
+        ? await google.publish(owner, post, beforePublish, beforePrepareMedia)
+        : await publishLegacy(owner, id, { v2: true, claimTaken: true, beforePublish, beforePrepareMedia });
       if (result.published && (result.instagramId || result.externalId))
         return await finished(owner, post, result.instagramId || result.externalId);
       if (result.uncertain) return { ...result, posting: true };

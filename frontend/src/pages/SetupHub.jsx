@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { supabase, useBeautician } from '../lib/supabase.js';
 import { API_BASE } from '../lib/config.js';
 import { readAuthenticatedJson } from '../lib/authenticated-json.js';
+import { useAiPermission } from '../contexts/AiPermissionContext.jsx';
 import PageHeader from '../components/ui/PageHeader.jsx';
 import Button from '../components/ui/Button.jsx';
 import Icon from '../components/ui/Icon.jsx';
@@ -12,6 +13,7 @@ export default function SetupHub() {
   return beautician?.id ? <SalonSetup key={beautician.id} owner={beautician}/> : <p role="status">Loading your salon…</p>;
 }
 function SalonSetup({ owner }) {
+  const aiPermission = useAiPermission();
   const [status, setStatus] = useState(null), [error, setError] = useState(''), [reload, setReload] = useState(0);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -36,6 +38,7 @@ function SalonSetup({ owner }) {
     return () => { active = false; listener?.subscription?.unsubscribe(); document.removeEventListener('visibilitychange', visible); };
   }, [owner.auth_id, reload]);
   const items = status?.readiness?.items || [], next = items.find(i => !i.optional && i.state !== 'ready');
+  const replies = status ? describeReplies(status, aiPermission) : null;
   const groups = [...new Set(items.map(i => i.group))];
   const bookingUrl = status?.business?.slug ? `https://florrie.ai/book/${encodeURIComponent(status.business.slug)}` : null;
   async function copyLink() {
@@ -55,15 +58,35 @@ function SalonSetup({ owner }) {
         <p>{next?.detail || 'Preview your booking page, check your terms, then connect the channels your clients use.'}</p>
         <Button as={Link} to={next?.path || (bookingUrl ? `/book/${encodeURIComponent(status.business.slug)}` : '/business?tab=booking')}>{next?.state === 'unknown' ? 'Review this check' : next ? 'Continue setup' : 'Preview booking page'} <Icon name="arrow-right" size={16}/></Button>
       </section>
-      <section className="su-replies" aria-label="Current reply settings"><Icon name="message-circle" size={22}/><div><h2>How Florrie is helping</h2><p>{status.replies.summary}</p><p>Existing booking help: {status.replies.paused ? 'paused' : status.replies.booking_help ? 'enabled, with safety checks' : 'grounded replies off'}.</p><p>Instagram: {status.replies.paused ? 'paused' : status.replies.instagram === 'ai' ? 'AI reply mode' : status.replies.instagram === 'redirect' ? 'redirect message' : 'manual replies'}.</p><Link to="/settings?section=ai">Review reply settings →</Link></div></section>
+      <section className="su-replies" aria-label="Current reply settings"><Icon name="message-circle" size={22}/><div><h2>Your reply settings</h2><p>{replies.summary}</p><p>Existing booking help: {replies.bookingHelp}.</p><p>Instagram: {replies.instagram}.</p><Link to="/settings?section=ai">Review reply settings →</Link></div></section>
       {groups.map(group => <section key={group} className="su-group"><h2>{group}</h2>{items.filter(i => i.group === group).map(item => <Link className="su-row" to={item.path} key={item.key}>
         <span className={`su-dot su-dot-${item.state}`} aria-hidden="true">{item.state === 'ready' ? <Icon name="check" size={16}/> : item.state === 'unknown' ? '?' : '·'}</span>
-        <span className="su-row-body"><span className="su-label">{item.label}</span><span className="su-detail">{item.detail}</span><span className="su-state">{item.key === 'connections' ? (status.channels.test_receipt ? 'Test received' : 'Test in connections') : item.key === 'policy' ? 'Current terms' : item.state === 'unknown' ? 'Not checked' : item.state === 'ready' ? 'Saved' : item.optional ? 'Optional' : 'Needs attention'}</span></span><Icon name="chevron-right" size={18}/>
+        <span className="su-row-body"><span className="su-label">{item.label}</span><span className="su-detail">{item.key === 'replies' ? replies.summary : item.detail}</span><span className="su-state">{item.key === 'connections' ? (status.channels.test_receipt ? 'Test received' : 'Test in connections') : item.key === 'policy' ? 'Current terms' : item.state === 'unknown' ? 'Not checked' : item.state === 'ready' ? 'Saved' : item.optional ? 'Optional' : 'Needs attention'}</span></span><Icon name="chevron-right" size={18}/>
       </Link>)}</section>)}
       {bookingUrl && <section className="su-link"><h2>Your booking link</h2><p>{bookingUrl}</p><div><Button variant="secondary" onClick={copyLink}>{copied ? 'Link copied' : 'Copy link'}</Button><Button as="a" href={bookingUrl} target="_blank" rel="noopener noreferrer" variant="quiet">Preview</Button></div></section>}
       <p className="su-footnote">These checks describe your saved setup. Message delivery needs a test in Connections. Setup never switches on replies or changes your appointments.</p>
     </>}
   </main>;
+}
+
+function describeReplies({ replies, channels }, ai) {
+  const permissionKnown = !!ai?.permission && !ai.error;
+  const allowed = permissionKnown && ai.permission.granted === true;
+  const permissionStep = permissionKnown ? 'off until you allow AI' : 'AI permission not confirmed';
+  const connected = [channels.whatsapp && 'WhatsApp', channels.sms && 'SMS'].filter(Boolean);
+  const summary = replies.paused ? 'Automatic replies are paused in your settings.'
+    : !permissionKnown ? 'Check AI permission in Settings before relying on automatic replies.'
+    : !allowed ? 'AI replies are off. Allow AI in Settings when you’re ready.'
+    : !connected.length ? 'Connect WhatsApp or SMS to use your saved reply settings.'
+    : replies.automatic ? `${connected.join(' and ')} new-enquiry replies are enabled in your settings. Check delivery in Connections.`
+    : 'New-enquiry replies are off. Existing booking help follows the settings below.';
+  const bookingHelp = replies.paused ? 'paused' : !replies.booking_help ? 'off in your settings'
+    : !allowed ? permissionStep : !connected.length && !channels.instagram ? 'waiting for a message connection'
+    : 'enabled in your settings';
+  const savedMode = replies.instagram === 'ai' ? 'AI mode saved' : replies.instagram === 'redirect' ? 'redirect message saved' : 'manual replies';
+  const instagram = !channels.instagram ? `not connected (${savedMode})` : replies.paused ? 'paused'
+    : replies.instagram === 'ai' && !allowed ? permissionStep : savedMode;
+  return { summary, bookingHelp, instagram };
 }
 const css = `
 .salon-setup{max-width:760px;margin:auto;padding:20px 20px 36px;color:var(--text-primary);font-family:var(--font-body)}

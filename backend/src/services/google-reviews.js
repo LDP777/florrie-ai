@@ -8,6 +8,7 @@ const problem = (message,status=503) => Object.assign(new Error(message),{status
 const reconnectProblem = () => Object.assign(problem('Reconnect Google to continue.',409),{code:'google_reconnect_required'});
 const locationPattern = /^accounts\/[0-9]+\/locations\/[0-9]+$/;
 const reviewIdPattern = /^[a-zA-Z0-9_-]{1,200}$/;
+const connectionVersion = saved => createHash('sha256').update(JSON.stringify([saved?.tokens,saved?.location_name])).digest('hex');
 
 export function createGoogleReviews({ db, fetchImpl=fetch, env=process.env }) {
   const table=()=>db.from('google_review_connections');
@@ -77,15 +78,15 @@ export function createGoogleReviews({ db, fetchImpl=fetch, env=process.env }) {
   async function context(owner) {
     const {access,saved}=await token(owner);
     if(!locationPattern.test(saved.location_name||'')) throw problem('Choose your Google Business Profile first.',409);
-    return {access,location:saved.location_name};
+    return {access,location:saved.location_name,connection_version:connectionVersion(saved)};
   }
   async function review(owner,id) {
     if(!reviewIdPattern.test(id||'')) throw problem('Choose a Google review.',400);
-    const {access,location}=await context(owner);
+    const {access,location,connection_version}=await context(owner);
     const name=`${location}/reviews/${id}`;
     const result=await json(`https://mybusiness.googleapis.com/v4/${name}`,auth(access));
     if(result.name!==name) throw problem('Google returned a different review. Reload before replying.');
-    return {review:result,access,name};
+    return {review:result,access,name,connection_version};
   }
   return {
     ready,
@@ -163,6 +164,12 @@ export function createGoogleReviews({ db, fetchImpl=fetch, env=process.env }) {
     async reply(owner,id,text,fingerprint,approved) {
       if(approved!==true || typeof text!=='string' || !text.trim() || text.length>4096) throw problem('Review the reply and approve it before publishing.',400);
       const current=await review(owner,id);
+      // The owner can disconnect, reconnect or select a different business while
+      // Google's read is in flight. Do not publish through that earlier grant.
+      const latest=await row(owner);
+      if(!ready() || !latest?.tokens || connectionVersion(latest)!==current.connection_version) {
+        throw problem('The Google connection changed. Reload reviews and approve the reply again.',409);
+      }
       if(current.review.reviewReply?.comment===text.trim()) return {reply:current.review.reviewReply,already_posted:true};
       if(fingerprint!==reviewFingerprint(current.review)) throw problem('This review or its reply changed on Google. Reload and review it again.',409);
       const result=await json(`https://mybusiness.googleapis.com/v4/${current.name}/reply`,{...auth(current.access),method:'PUT',headers:{...auth(current.access).headers,'Content-Type':'application/json'},body:JSON.stringify({comment:text.trim()})});

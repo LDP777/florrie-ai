@@ -1808,7 +1808,7 @@ export default function Settings({ onLogout }) {
                 )}
                 {paid && status === 'active' && beautician.subscription_current_period_end && (
                   <div style={styles.fieldRow}>
-                    <span style={styles.fieldLabel}>Next payment</span>
+                    <span style={styles.fieldLabel}>Current period ends</span>
                     <span style={styles.fieldValue}>{fmt(beautician.subscription_current_period_end)}</span>
                   </div>
                 )}

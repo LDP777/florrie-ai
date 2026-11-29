@@ -99,4 +99,25 @@ describe('Google replies stay under the owner’s control',()=>{
  it('publishes only the approved exact reply and waits for Google confirmation',async()=>{network.mockResolvedValueOnce(ok(current)).mockResolvedValueOnce(ok({comment:'Thank you',updateTime:'now'}));expect(await service.reply(owner,'review_1','Thank you',reviewFingerprint(current),true)).toMatchObject({reply:{comment:'Thank you'}});const [url,options]=network.mock.calls[1];expect(url).toBe(`https://mybusiness.googleapis.com/v4/${location}/reviews/review_1/reply`);expect(options.method).toBe('PUT');expect(JSON.parse(options.body)).toEqual({comment:'Thank you'});});
  it('does not issue another write when the same reply already reached Google',async()=>{network.mockResolvedValue(ok({...current,reviewReply:{comment:'Thank you'}}));expect(await service.reply(owner,'review_1','Thank you','old-hash',true)).toMatchObject({already_posted:true});expect(network).toHaveBeenCalledTimes(1);});
  it('reports uncertain delivery without retrying an interrupted publish',async()=>{network.mockResolvedValueOnce(ok(current)).mockRejectedValueOnce(new Error('lost'));await expect(service.reply(owner,'review_1','Thank you',reviewFingerprint(current),true)).rejects.toThrow('uncertain');expect(network).toHaveBeenCalledTimes(2);});
+ it.each(['disconnect','reconnect','change business'])('stops an approved reply if the owner chooses to %s during the review check',async change=>{
+  network.mockImplementationOnce(async()=>{
+   if(change==='disconnect') await service.disconnect(owner);
+   if(change==='reconnect') rows[0].tokens='a-new-account-grant';
+   if(change==='change business') rows[0].location_name='accounts/12/locations/56';
+   return ok(current);
+  });
+  await expect(service.reply(owner,'review_1','Thank you',reviewFingerprint(current),true)).rejects.toMatchObject({status:409,message:expect.stringContaining('connection changed')});
+  expect(network).toHaveBeenCalledTimes(1);
+ });
+ it('does not publish when the final connection check is unavailable',async()=>{
+  network.mockImplementationOnce(async()=>{readError=true;return ok(current);});
+  await expect(service.reply(owner,'review_1','Thank you',reviewFingerprint(current),true)).rejects.toThrow('could not be checked');
+  expect(network).toHaveBeenCalledTimes(1);
+ });
+ it('can reply after refreshing this connection without touching another salon',async()=>{
+  rows=[];seed(owner,{expires_at:0});seed(other);const untouched={...rows[1]};
+  network.mockResolvedValueOnce(ok({access_token:'fresh-access',expires_in:3600})).mockResolvedValueOnce(ok(current)).mockResolvedValueOnce(ok({comment:'Thank you'}));
+  expect(await service.reply(owner,'review_1','Thank you',reviewFingerprint(current),true)).toMatchObject({reply:{comment:'Thank you'}});
+  expect(network.mock.calls[2][1].headers.Authorization).toBe('Bearer fresh-access');expect(rows[1]).toEqual(untouched);
+ });
 });

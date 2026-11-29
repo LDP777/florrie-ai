@@ -1,6 +1,6 @@
 import { describe,it,expect,vi,beforeAll,afterAll,beforeEach } from 'vitest';
 import express from 'express';
-const fake=vi.hoisted(()=>({ request:vi.fn(),status:vi.fn(),publicStatus:vi.fn(),createUser:vi.fn(),from:vi.fn() }));
+const fake=vi.hoisted(()=>({ request:vi.fn(),status:vi.fn(),publicStatus:vi.fn(),retryByToken:vi.fn(),createUser:vi.fn(),from:vi.fn() }));
 vi.mock('../../src/services/account-deletion.js',()=>({accountDeletion:fake}));
 vi.mock('../../src/config.js',()=>({supabase:{from:fake.from,auth:{admin:{createUser:fake.createUser}}},supabaseAnon:{auth:{getUser:async token=>token==='owner-token'?{data:{user:{id:'owner-id'}}}:{error:{message:'invalid'}}}}}));
 vi.mock('../../src/services/email-sequences.js',()=>({triggerSequence:vi.fn()}));
@@ -48,5 +48,17 @@ describe('truthful account endpoints',()=>{
   fake.publicStatus.mockResolvedValue({id:'d1',completed:true,status:'completed'});
   const response=await call('/account/deletion-status',{headers:{authorization:'','X-Deletion-Token':'a'.repeat(43)}});
   expect(response.status).toBe(200);expect((await response.json()).deletion.completed).toBe(true);expect(response.headers.get('cache-control')).toBe('no-store');
+ });
+ it('retries only the saved deletion selected by its token after auth removal',async()=>{
+  fake.retryByToken.mockResolvedValue({id:'d1',completed:false,status:'needs_review'});
+  const response=await call('/account/deletion-status/retry',{method:'POST',headers:{authorization:'','X-Deletion-Token':'b'.repeat(43)},body:JSON.stringify({auth_id:'victim',provider:'apple',confirmed:true})});
+  expect(response.status).toBe(202);expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(fake.retryByToken).toHaveBeenCalledWith('b'.repeat(43));expect(fake.request).not.toHaveBeenCalled();
+ });
+ it('rejects missing, malformed and unknown deletion capabilities',async()=>{
+  for(const value of ['', 'short']) expect((await call('/account/deletion-status/retry',{method:'POST',headers:{'X-Deletion-Token':value}})).status).toBe(404);
+  expect(fake.retryByToken).not.toHaveBeenCalled();
+  fake.retryByToken.mockResolvedValue(null);
+  expect((await call('/account/deletion-status/retry',{method:'POST',headers:{'X-Deletion-Token':'c'.repeat(43)}})).status).toBe(404);
  });
 });

@@ -23,15 +23,15 @@ let warnedNotEnforced = false;
  * Verifies a Cloudflare Turnstile token submitted with a form.
  * Expects `cf-turnstile-response` field in the request body.
  *
- * Skip verification in dev/test if TURNSTILE_SECRET_KEY is not set.
+ * Verification runs when TURNSTILE_ENFORCE=true. Missing configuration or an
+ * unavailable verifier cannot count as a successful challenge in that mode.
  */
 export async function verifyTurnstile(req, res, next) {
-  const secretKey = process.env.TURNSTILE_SECRET_KEY;
+  const secretKey = process.env.TURNSTILE_SECRET_KEY?.trim();
   const enforce = process.env.TURNSTILE_ENFORCE === 'true';
 
-  // Feature flag: only enforce when explicitly enabled. The frontend booking page
-  // does not yet ship a Turnstile widget, so enforcing by default would reject all
-  // public booking submissions. Flip TURNSTILE_ENFORCE=true once the widget is wired.
+  // Keep disabled environments explicit. Enable only after the matching
+  // VITE_TURNSTILE_SITE_KEY has been included in the booking-page build.
   if (!enforce) {
     if (secretKey && !warnedNotEnforced) {
       warnedNotEnforced = true;
@@ -40,10 +40,9 @@ export async function verifyTurnstile(req, res, next) {
     return next();
   }
 
-  // Dev mode: skip if no secret key configured
   if (!secretKey) {
-    logger.warn('Turnstile secret key not set, skipping CAPTCHA verification (dev mode)');
-    return next();
+    logger.error('Turnstile verification is enforced but its secret key is missing');
+    return res.status(503).json({ error: 'Security verification is temporarily unavailable. Please try again shortly.' });
   }
 
   const token = req.body?.['cf-turnstile-response'];
@@ -62,11 +61,13 @@ export async function verifyTurnstile(req, res, next) {
     const response = await fetch(TURNSTILE_VERIFY_URL, {
       method: 'POST',
       body: formData,
+      signal: AbortSignal.timeout(10000),
     });
 
+    if (!response.ok) throw new Error(`Turnstile verification returned HTTP ${response.status}`);
     const result = await response.json();
 
-    if (!result.success) {
+    if (result?.success !== true) {
       logger.warn({ codes: result['error-codes'], ip: req.ip }, 'Turnstile verification failed');
       return res.status(400).json({ error: 'CAPTCHA verification failed. Please try again.' });
     }
@@ -74,7 +75,6 @@ export async function verifyTurnstile(req, res, next) {
     next();
   } catch (err) {
     logger.error({ err }, 'Turnstile verification request failed');
-    // Fail open in case Cloudflare is down — log but don't block legitimate users
-    next();
+    return res.status(503).json({ error: 'Security verification is temporarily unavailable. Please try again shortly.' });
   }
 }

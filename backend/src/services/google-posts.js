@@ -1,3 +1,4 @@
+import { contentDeliveryUrl, contentProviderError } from '../lib/content-assets.js';
 import { createGoogleReviews } from './google-reviews.js';
 
 const captionFor = post => [post.caption, '', post.hashtags?.join(' ')].filter(Boolean).join('\n');
@@ -43,7 +44,7 @@ export function createGooglePosts({ db, fetchImpl = (...args) => fetch(...args),
       }
       return { posts, complete };
     },
-    async publish(owner, post, beforePublish) {
+    async publish(owner, post, beforePublish, beforePrepareMedia) {
       if (!enabled()) return { published: false, not_connected: true, reason: 'Google posting is not enabled yet. Your approval is safe.' };
       let context;
       try { context = await account.publishingContext(owner); }
@@ -55,16 +56,23 @@ export function createGooglePosts({ db, fetchImpl = (...args) => fetch(...args),
         if (result.error || !result.data?.marketing_approved_at) return { published: false, reason: 'Could not check your approved offer.' };
         offer = result.data;
       }
+      // Approval is checked before access is granted to the photo, then again
+      // at dispatch. Signing errors therefore never look like an uncertain send.
+      if (typeof beforePrepareMedia !== 'function' || typeof beforePublish !== 'function')
+        return { published: false, needs_approval: true, reason: 'Check and approve this post before it goes out.' };
+      await beforePrepareMedia();
+      const deliveryPost = post.image_url
+        ? { ...post, image_url: await contentDeliveryUrl(owner, post.image_url, { db, base: env.SUPABASE_URL, expiresIn: 86400, allowExternal: true }) } : post;
       await beforePublish();
       try {
         const response = await fetchImpl(`https://mybusiness.googleapis.com/v4/${context.location}/localPosts`, {
           method: 'POST', headers: { Authorization: `Bearer ${context.access}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify(googlePostBody(post, offer)), signal: AbortSignal.timeout(30000),
+          body: JSON.stringify(googlePostBody(deliveryPost, offer)), signal: AbortSignal.timeout(30000),
         });
         const body = await response.json();
         if (response.ok && body.name) return { published: true, externalId: body.name };
         if (!response.ok && body.error) return { published: false, not_connected: response.status === 401,
-          reason: body.error.message || 'Google could not publish this post.' };
+          reason: contentProviderError(body.error.message || 'Google could not publish this post.') };
         return { published: false, uncertain: true, reason: 'Florrie is checking the result with Google.' };
       } catch { return { published: false, uncertain: true, reason: 'Florrie is checking the result with Google.' }; }
     },

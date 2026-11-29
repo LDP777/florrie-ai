@@ -10,13 +10,20 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const state = { rows: [], purgedAtExists: true, readError: null, writeError: null, updates: [] };
+const state = { rows: [], purgedAtExists: true, readError: null, writeError: null, updates: [], beforeUpdate: null };
 
 function builder(table) {
   expect(table).toBe('consultation_responses');
   const f = { lt: null, neq: null, isNull: null, notNull: null, limit: null, in: null, columns: null };
   let op = 'select';
   let patch = null;
+  const matches = r => (
+    (f.lt === null || r.expires_at < f.lt)
+    && (f.neq === null || r.status !== f.neq)
+    && (!f.isNull || r[f.isNull] == null)
+    && (!f.notNull || r[f.notNull] != null)
+    && (!f.in || f.in.includes(r.id))
+  );
   const settle = () => {
     if (op === 'select') {
       if (f.columns === 'purged_at') {
@@ -25,16 +32,17 @@ function builder(table) {
           : { data: null, error: { code: '42703', message: 'column consultation_responses.purged_at does not exist' } };
       }
       if (state.readError) return { data: null, error: state.readError };
-      let rows = state.rows.filter(r => r.expires_at < f.lt && r.status !== f.neq);
-      if (f.isNull) rows = rows.filter(r => r[f.isNull] == null);
-      if (f.notNull) rows = rows.filter(r => r[f.notNull] != null);
+      const rows = state.rows.filter(matches);
       return { data: rows.slice(0, f.limit).map(r => ({ id: r.id })), error: null };
     }
     if (op === 'update') {
       if (state.writeError) return { data: null, error: state.writeError };
+      state.beforeUpdate?.();
+      state.beforeUpdate = null;
       state.updates.push({ ids: f.in, patch });
-      for (const r of state.rows) if (f.in.includes(r.id)) Object.assign(r, patch);
-      return { data: null, error: null };
+      const changed = state.rows.filter(matches);
+      for (const r of changed) Object.assign(r, patch);
+      return { data: f.columns === 'id' ? changed.map(r => ({ id: r.id })) : null, error: null };
     }
     throw new Error(`unexpected op ${op}`);
   };
@@ -72,6 +80,7 @@ beforeEach(() => {
   state.readError = null;
   state.writeError = null;
   state.updates = [];
+  state.beforeUpdate = null;
 });
 
 describe('consultation purge', () => {
@@ -105,6 +114,49 @@ describe('consultation purge', () => {
     const result = await purgeExpiredConsultationResponses({ now: NOW });
     expect(result.purged).toBe(0);
     expect(state.rows[0].answers).toEqual({});
+  });
+
+  it.each([true, false])('preserves a form completed after selection (purged_at exists: %s)', async (purgedAtExists) => {
+    state.purgedAtExists = purgedAtExists;
+    state.rows = [row('completed-during-purge'), row('still-expired')];
+    state.beforeUpdate = () => {
+      Object.assign(state.rows[0], {
+        status: 'completed',
+        answers: { allergies: 'fictional test answer' },
+        signature_data: 'fictional-signature',
+      });
+    };
+
+    const result = await purgeExpiredConsultationResponses({ now: NOW });
+
+    expect(result.purged).toBe(1);
+    expect(state.rows[0]).toMatchObject({
+      status: 'completed',
+      answers: { allergies: 'fictional test answer' },
+      signature_data: 'fictional-signature',
+      purged_at: null,
+    });
+    expect(state.rows[1].answers).toBeNull();
+  });
+
+  it('rechecks expiry and purge marker at write time and counts only changed rows', async () => {
+    state.rows = [row('renewed'), row('other-worker'), row('still-expired')];
+    state.beforeUpdate = () => {
+      state.rows[0].expires_at = future;
+      Object.assign(state.rows[1], {
+        answers: null,
+        signature_data: null,
+        status: 'expired',
+        purged_at: '2026-09-02T02:59:00.000Z',
+      });
+    };
+
+    const result = await purgeExpiredConsultationResponses({ now: NOW });
+
+    expect(result.purged).toBe(1);
+    expect(state.rows[0]).toMatchObject({ status: 'pending', answers: {}, purged_at: null });
+    expect(state.rows[1].purged_at).toBe('2026-09-02T02:59:00.000Z');
+    expect(state.rows[2]).toMatchObject({ status: 'expired', answers: null, purged_at: NOW.toISOString() });
   });
 
   it('works without purged_at when the migration has not been applied', async () => {

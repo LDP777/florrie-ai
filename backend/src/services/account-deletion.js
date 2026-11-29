@@ -10,8 +10,13 @@ const LEASE_MS = 15 * 60 * 1000;
 export function deletionView(row) {
   return { id: row.id, status: row.status, completed: row.status === 'completed',
     pending_step: row.pending_step, requested_at: row.requested_at,
+    ...(row.pending_step === 'provider_apple' && row.status !== 'completed' ? { provider_action: {
+      provider: 'apple', title: 'Remove Florrie from Sign in with Apple',
+      instructions: 'On your iPhone, open Settings, tap your name, then Sign in with Apple. Choose Florrie, tap Delete and confirm. Your Florrie data cleanup continues while we check this connection.',
+      url: 'https://support.apple.com/102571',
+    } } : {}),
     message: row.status === 'completed' ? 'Account deletion is complete.'
-      : row.status === 'needs_review' ? 'Your deletion request needs a provider cleanup review. Contact support with this reference.'
+      : row.status === 'needs_review' ? 'Florrie is checking the remaining provider cleanup. Your deletion request is saved; you do not need to request it again.'
       : 'Your deletion request is saved. Cleanup is not complete yet and will be retried.' };
 }
 
@@ -19,9 +24,10 @@ export function deletionReferenceHashes(profile) {
   return [...new Set(['stripe_customer_id','subscription_stripe_id','stripe_account_id'].map(key => profile[key]).filter(Boolean).map(hashToken))];
 }
 
-export function deletionSnapshot(profile, user) {
+export function deletionSnapshot(profile, user, connections) {
   const credentials = Object.fromEntries(Object.entries(profile).filter(([key]) => /^(stripe_|subscription_stripe_id$|google_calendar_|instagram_|whatsapp_|xero_|quickbooks_|bird_|sms_(?:inbound_number|channel_id)$)/.test(key)));
   return { ...credentials, beautician_id: profile.id, auth_id: user.id,
+    ...(connections ? { inventory_version: 2, connections } : {}),
     identity_providers: [...new Set([...(user.identities || []).map(identity => identity.provider), ...(user.app_metadata?.providers || [])])] };
 }
 
@@ -33,6 +39,8 @@ export function createDeletionStore(db) {
     get: id => checked(db.from('account_deletions').select('*').eq('id', id).single()),
     create: row => checked(db.from('account_deletions').insert(row).select().single()),
     profile: authId => checked(db.from('beauticians').select('*').eq('auth_id', authId).maybeSingle()),
+    inventory: id => checked(db.rpc('account_deletion_connection_inventory', { p_deletion_id: id })),
+    clearExpiredSecrets: () => checked(db.rpc('clear_expired_connection_secrets')),
     pending: () => checked(db.from('account_deletions').select('id').neq('status','completed').order('updated_at').limit(10)),
     async claim(id, token) {
       const now = new Date();
@@ -49,13 +57,13 @@ export function createDeletionStore(db) {
 }
 
 // Each operation must be safe to repeat if it succeeds but its checkpoint fails.
-export async function processDeletion(id, { store, operations, decode = decrypt }) {
+export async function processDeletion(id, { store, operations, decode = decrypt, encode = encrypt }) {
   const token = randomUUID();
   let row = await store.claim(id, token);
   if (!row) return deletionView(await store.get(id));
   let step = 'snapshot';
   try {
-    const snapshot = decode(row.snapshot_encrypted);
+    let snapshot = decode(row.snapshot_encrypted);
     // Supports an interrupted rollout that saved intent before hash tombstones.
     if (!row.billing_reference_hashes?.length) row = await store.save(id,token,{ billing_reference_hashes: deletionReferenceHashes(snapshot) });
     const run = async (name, operation, repeat = false) => {
@@ -65,18 +73,43 @@ export async function processDeletion(id, { store, operations, decode = decrypt 
       await operation(snapshot, row);
       row = await store.save(id,token,{ completed_steps: { ...row.completed_steps, [name]: true }, last_error: null });
     };
+    // The intent insert freezes owner access and sessions atomically. Banning
+    // sign-in also prevents new Auth sessions while a provider needs review.
+    await run('access', operations.access);
+    if (!row.completed_steps?.inventory_v2) {
+      step = 'inventory_v2';
+      const inventory = await store.inventory(row.id);
+      if (!inventory?.profile || inventory.profile.id !== snapshot.beautician_id || inventory.profile.auth_id !== snapshot.auth_id
+        || !inventory.connections || !['email','google_reviews','whatsapp'].every(name => Object.hasOwn(inventory.connections, name))) {
+        throw new CleanupReviewRequired('Connection recovery inventory is unavailable');
+      }
+      snapshot = { ...deletionSnapshot(inventory.profile, { id: snapshot.auth_id, app_metadata: { providers: snapshot.identity_providers } }, inventory.connections), status_token: snapshot.status_token };
+      row = await store.save(id, token, { snapshot_encrypted: encode(snapshot),
+        billing_reference_hashes: deletionReferenceHashes(snapshot), completed_steps: { ...row.completed_steps, inventory_v2: true } });
+    }
+    const providerFailures = [];
+    try { await run('billing', operations.billing); }
+    catch (error) { providerFailures.push({ step: 'billing', error }); }
     await run('business', operations.business);
-    await run('billing', operations.billing);
     // Auth can refuse deletion if an object appeared after the last inventory.
     // Re-scan until auth removal is confirmed rather than trusting an old pass.
     await run('storage', operations.storage, !row.completed_steps?.auth);
     for (const [provider, operation] of Object.entries(operations.providers)) {
-      await run(`provider_${provider}`, async (snapshot, job) => {
-        if (job.manual_confirmations?.[provider]?.reference) return;
-        await operation(snapshot, job);
-      });
+      try {
+        await run(`provider_${provider}`, async (snapshot, job) => {
+          if (job.manual_confirmations?.[provider]?.reference) return;
+          await operation(snapshot, job);
+        });
+      } catch (error) { providerFailures.push({ step: `provider_${provider}`, error }); }
     }
+    // A provider's manual review must not leave the deleted account able to
+    // sign in or delay removal of the independent Auth record.
     await run('auth', operations.auth);
+    if (providerFailures.length) {
+      const failure = providerFailures.find(f => !(f.error instanceof CleanupReviewRequired)) || providerFailures[0];
+      step = failure.step;
+      throw failure.error;
+    }
     row = await store.save(id,token,{ status: 'completed', pending_step: null, last_error: null,
       snapshot_encrypted: null, manual_confirmations: {}, completed_at: new Date().toISOString(), lease_token: null, lease_until: null });
   } catch (err) {
@@ -91,6 +124,11 @@ export function createAccountDeletionService({ store, operations, encode = encry
   return {
     status: async user => { const row = await store.find(user.id); return row ? deletionView(row) : null; },
     publicStatus: async token => { const row = await store.findByToken(token); return row ? deletionView(row) : null; },
+    async retryByToken(token) {
+      const row = await store.findByToken(token);
+      if (!row) return null;
+      return row.status === 'completed' ? deletionView(row) : processDeletion(row.id,{store,operations,decode,encode});
+    },
     async request(user) {
       let row = await store.find(user.id);
       if (!row) {
@@ -103,13 +141,14 @@ export function createAccountDeletionService({ store, operations, encode = encry
       }
       if (row.status === 'completed') return deletionView(row);
       const statusToken = decode(row.snapshot_encrypted).status_token;
-      return { ...await processDeletion(row.id,{ store,operations,decode }), status_token: statusToken };
+      return { ...await processDeletion(row.id,{ store,operations,decode,encode }), status_token: statusToken };
     },
     async retryPending() {
+      await store.clearExpiredSecrets();
       const rows = await store.pending();
       let completed = 0;
       for (const row of rows) {
-        const result = await processDeletion(row.id,{ store,operations,decode });
+        const result = await processDeletion(row.id,{ store,operations,decode,encode });
         if (result.completed) completed += 1;
       }
       return { attempted: rows.length, completed };

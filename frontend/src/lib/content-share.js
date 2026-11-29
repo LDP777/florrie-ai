@@ -1,10 +1,11 @@
+import { resolveContentImage } from './content-image.js';
 import { Capacitor } from '@capacitor/core';
 
 const LIMIT = 20 * 1024 * 1024;
 
 export async function contentImageBlob(source, { fetcher = fetch } = {}) {
   let url;
-  try { url = new URL(source); } catch { throw new Error('This image is not ready. Refresh the post and try again.'); }
+  try { url = new URL(await resolveContentImage(source)); } catch { throw new Error('This image is not ready. Refresh the post and try again.'); }
   if (url.protocol !== 'https:' || url.username || url.password) throw new Error('This image link cannot be shared. Refresh the post and try again.');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);

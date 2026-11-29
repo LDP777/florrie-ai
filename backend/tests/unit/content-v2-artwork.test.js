@@ -28,7 +28,7 @@ function storage() {
     }),
     getPublicUrl: vi.fn(key => ({ data: { publicUrl: `${base}/storage/v1/object/public/content-images/${key}` } })),
   };
-  return { files, bucket, db: { storage: { from: vi.fn(name => { expect(name).toBe('content-images'); return bucket; }) } } };
+  return { files, bucket, db: { storage: { from: vi.fn(name => { expect(['content-images','florrie-private']).toContain(name); return bucket; }) } } };
 }
 
 describe('server Content artwork', () => {
@@ -82,14 +82,23 @@ describe('server Content artwork', () => {
   });
   it('uses an immutable content hash URL, reuses existing identical bytes and changes the URL after facts change', async () => {
     const { db, bucket } = storage();
-    const options = { db, supabaseUrl: base };
+    const options = { db, supabaseUrl: base, env: { CONTENT_DRAFT_PRIVACY_ENABLED: 'true' } };
     const first = await renderContentV2Artwork(owner, layout('offer'), profile, options);
+    expect(first).toContain('/object/authenticated/florrie-private/');
+    expect(bucket.getPublicUrl).not.toHaveBeenCalled();
     expect(first).toMatch(/\/fictional-salon\/content-v2\/artwork-[a-f0-9]{64}\.jpg$/);
     expect(await renderContentV2Artwork(owner, layout('offer'), profile, options)).toBe(first);
     expect(bucket.download).toHaveBeenCalledTimes(1);
     const changed = await renderContentV2Artwork(owner, layout('offer', { lines: ['£45 instead of £55'] }), profile, options);
     expect(changed).not.toBe(first);
-    expect(bucket.upload.mock.calls[0][2]).toEqual({ contentType: 'image/jpeg', cacheControl: '31536000', upsert: false });
+    expect(bucket.upload.mock.calls[0][2]).toEqual({ contentType: 'image/jpeg', cacheControl: '3600', upsert: false });
+  });
+  it('keeps generated artwork readable by build 888 until the private rollout is enabled',async()=>{
+    const {db,bucket}=storage();
+    const url=await renderContentV2Artwork(owner,layout('offer'),profile,{db,supabaseUrl:base,env:{}});
+    expect(db.storage.from).toHaveBeenCalledWith('content-images');
+    expect(db.storage.from).not.toHaveBeenCalledWith('florrie-private');
+    expect(url).toContain('/storage/v1/object/public/content-images/');expect(bucket.getPublicUrl).toHaveBeenCalledTimes(1);
   });
   it('downloads a same-owner source using storage, never an arbitrary URL fetch', async () => {
     const { db, bucket, files } = storage();

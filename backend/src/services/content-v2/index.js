@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { supabase } from '../../config.js';
+import { contentAsset } from '../../lib/content-assets.js';
 import logger from '../../lib/logger.js';
 import { currentGapCalendar } from '../../lib/gap-availability.js';
 import { nowInSalonWall, loadBlocks, getFreeSlots } from '../../lib/free-slots.js';
@@ -442,12 +443,8 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
   }
   function ownedImage(owner,value) {
     if(value==null) return null;
-    try {
-      const url=new URL(value),base=new URL(process.env.SUPABASE_URL);
-      const path=decodeURIComponent(url.pathname);
-      if(url.origin!==base.origin || !path.startsWith(`/storage/v1/object/public/content-images/${owner}/`) || path.split('/').includes('..') || url.username || url.password) throw new Error();
-      return url.href;
-    } catch {throw contentError('Upload this photo to your salon first.',400);}
+    try { return contentAsset(owner,value).reference; }
+    catch { throw contentError('Upload this photo to your salon first.',400); }
   }
   async function savePhoto(owner,input) {
     const ctx=await context(owner),existing=input.id?ctx.photos.find(p=>p.id===input.id):null;

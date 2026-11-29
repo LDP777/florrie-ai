@@ -1,3 +1,4 @@
+import { protectContentDrafts } from '../services/content-draft-privacy.js';
 import { processReviewRequests, scheduleCompletedReviewVisits } from '../services/review-requests.js';
 import { processWhatsAppBusinessApp } from '../services/whatsapp-business-app.js';
 import { processConnectedEmails } from '../services/email-connections.js';
@@ -8,6 +9,7 @@ import { reconcileDueCourseHolds } from '../services/course-checkout.js';
 import { runValueCoaching } from '../services/value-coaching.js';
 import { runClientIntelligenceRefresh } from '../services/client-intelligence.js';
 import { retryAccountDeletions } from '../services/account-deletion.js';
+import { runDefaultEncryptionMigration } from '../services/default-encryption-migration.js';
 import { reviewInstagramDataRequests } from '../services/instagram-privacy-review.js';
 import { reviewWhatsAppDataRequests } from '../services/whatsapp-privacy-review.js';
 import { retryReschedulePayments } from '../services/reschedule-payments.js';
@@ -67,6 +69,7 @@ import { autoCompletePastAppointments } from '../services/auto-complete.js';
 import { runPredictiveNudges } from '../services/predictive-nudge.js';
 import { runDailyHeartbeats } from '../services/florrie-heartbeat.js';
 import { processEmailQueue, checkTrialExpiry } from '../services/email-sequences.js';
+import { processBillingNotices } from '../services/billing-notices.js';
 import { processRetryQueue as processWhatsAppRetryQueue } from '../services/whatsapp-retry.js';
 import { runComeback } from './comeback.js';
 import { purgeExpiredConsultationResponses } from './consultation-purge.js';
@@ -85,6 +88,8 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 export const JOBS = [
+  { name: 'content-draft-privacy', description: 'move unpublished Content images to verified private storage', intervalMs: HOUR, startupDelayMs: 3 * MINUTE, leaseMs: 10 * MINUTE, handler: protectContentDrafts },
+  { name: 'billing-notices', description: 'check upcoming Stripe charges and retry billing notices', intervalMs: HOUR, startupDelayMs: 2 * MINUTE, leaseMs: 15 * MINUTE, handler: processBillingNotices },
   { name: 'content-v2-opportunities', description: 'prepare the next week and new permitted opportunities after the owner has started Content', intervalMs: HOUR, leaseMs: 10 * MINUTE, startupDelayMs: 2 * MINUTE, handler: prepareContentOpportunities },
   { name: 'content-v2-preparations', description: 'resume requested posts from their last saved step', intervalMs: MINUTE, leaseMs: 10 * MINUTE, startupDelayMs: MINUTE, handler: processContentPreparations },
   { name: 'content-v2-facts', description: 'recheck prices, availability and permission before posts are due', intervalMs: 10 * MINUTE, leaseMs: 10 * MINUTE, startupDelayMs: MINUTE, handler: recheckDueContent },
@@ -95,6 +100,7 @@ export const JOBS = [
   { name: 'value-coaching', description: 'derive weekly insights from completed bookings', intervalMs: HOUR, startupDelayMs: 4 * MINUTE, handler: runValueCoaching },
   { name: 'client-intelligence-refresh', description: 'refresh visit patterns from completed appointments', intervalMs: HOUR, startupDelayMs: 4 * MINUTE, leaseMs: 30 * MINUTE, handler: runClientIntelligenceRefresh },
   { name: 'account-deletion-cleanup', description: 'resume incomplete account deletion requests', intervalMs: 5 * MINUTE, handler: retryAccountDeletions },
+  { name: 'default-encryption-migration', description: 'rewrap existing default credentials after the dedicated key is configured', intervalMs: 5 * MINUTE, startupDelayMs: MINUTE, leaseMs: 10 * MINUTE, handler: runDefaultEncryptionMigration },
   { name: 'whatsapp-privacy-review', description: 'flag WhatsApp privacy requests requiring operator review', intervalMs: HOUR, startupDelayMs: 6 * MINUTE, handler: reviewWhatsAppDataRequests },
   { name: 'instagram-privacy-review', description: 'flag Instagram data requests requiring operator cleanup', intervalMs: HOUR, startupDelayMs: 5 * MINUTE, handler: reviewInstagramDataRequests },
   {

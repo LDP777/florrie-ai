@@ -25,9 +25,8 @@ import { supabase } from '../config.js';
 import logger from '../lib/logger.js';
 import { internalStatusFor } from '../lib/subscription-status.js';
 import { isMissingColumnError } from '../lib/junk-classifier.js';
-import { sendEmail } from './notifications.js';
+import { prepareInvoicePaymentFailure, deliverBillingNotice } from './billing-notices.js';
 
-const APP_URL = process.env.APP_URL || 'https://app.florrie.ai';
 export const BILLING_PAGE_PATH = '/pricing';
 export const GRACE_DAYS = 7;
 
@@ -62,7 +61,7 @@ export async function findBeauticianForInvoice(invoice, { strict = false } = {})
   for (const [column, value] of lookups) {
     const { data, error } = await supabase
       .from('beauticians')
-      .select('id, email, first_name, business_name, subscription_status, subscription_plan')
+      .select('id, email, first_name, business_name, subscription_status, subscription_plan, subscription_stripe_id, stripe_customer_id')
       .eq(column, value)
       .maybeSingle();
     if (error) {
@@ -70,7 +69,14 @@ export async function findBeauticianForInvoice(invoice, { strict = false } = {})
       if (strict) throw error;
       continue;
     }
-    if (data) return data;
+    if (data) {
+      if ((customerId && data.stripe_customer_id !== customerId)
+        || (subscriptionId && data.subscription_stripe_id !== subscriptionId)) {
+        logger.info({ beauticianId: data.id, invoiceId: invoice?.id }, 'dunning: invoice is not for the current billing connection');
+        return null;
+      }
+      return data;
+    }
   }
   return null;
 }
@@ -100,10 +106,13 @@ async function writeStatus(beauticianId, stripeStatus, invoiceId, eventType) {
  * file exists to end.
  */
 async function writeMarker(beauticianId, value, eventType) {
-  const { error } = await supabase
+  let query = supabase
     .from('beauticians')
     .update({ payment_failed_at: value })
     .eq('id', beauticianId);
+  // Webhook and email retries must not restart the seven-day grace period.
+  if (value !== null) query = query.is('payment_failed_at', null);
+  const { error } = await query;
   if (!error) return { written: true };
   if (isMissingColumnError(error)) {
     logger.warn({ beauticianId, eventType }, 'dunning: beauticians.payment_failed_at is missing, skipping the marker (apply migration 20260902_backend027)');
@@ -117,60 +126,27 @@ async function writeMarker(beauticianId, value, eventType) {
   return { written: false, missing: false };
 }
 
-function paymentFailedEmail(beautician) {
-  const name = beautician.first_name ? `Hi ${beautician.first_name},` : 'Hi,';
-  const billingUrl = `${APP_URL}${BILLING_PAGE_PATH}`;
-  const text = [
-    name,
-    '',
-    'Your Florrie subscription payment did not go through. This is usually an expired card or a bank decline, and it is easily fixed.',
-    '',
-    `Nothing changes for the next ${GRACE_DAYS} days. Your diary, clients and messages all carry on as normal while the card is sorted out. Stripe will retry the payment automatically, and you can update your card here:`,
-    '',
-    billingUrl,
-    '',
-    'Your clients are not affected. Their bookings, reminders and the booking page keep working.',
-    '',
-    `If the payment has not gone through after ${GRACE_DAYS} days, Florrie will pause your account until it does. Reply to this email if anything looks wrong and we will sort it.`,
-    '',
-    'Florrie',
-  ].join('\n');
-  const html = text
-    .split('\n')
-    .map(line => (line === billingUrl ? `<p><a href="${billingUrl}">Update your card</a></p>` : line ? `<p>${line}</p>` : ''))
-    .join('');
-  return { subject: 'Your Florrie payment did not go through', text, html };
-}
-
 /**
  * invoice.payment_failed
  * Marks the salon past_due, stamps payment_failed_at (if the column exists),
  * emails the owner, and tells Sentry so the failure count is visible.
  */
-export async function handleInvoicePaymentFailed(invoice, { eventType = 'invoice.payment_failed', strict = false } = {}) {
+export async function handleInvoicePaymentFailed(invoice, { eventType = 'invoice.payment_failed', strict = false, occurredAt } = {}) {
   const beautician = await findBeauticianForInvoice(invoice, { strict });
   if (!beautician) {
     logger.warn({ invoiceId: invoice?.id, customer: idOf(invoice?.customer) }, 'dunning: payment failed for an invoice with no matching beautician');
     return { handled: false, reason: 'no_beautician' };
   }
 
+  // Check current Stripe state before queuing or changing access. A late
+  // failure for an already-paid invoice must not put the salon back in dunning.
+  const notice = await prepareInvoicePaymentFailure(beautician.id, invoice, { occurredAt });
+  if (!notice) return { handled: false, reason: 'invoice_changed' };
+
   const statusResult = await writeStatus(beautician.id, 'past_due', invoice?.id, eventType);
   if (strict && !statusResult.ok) throw new Error('Subscription status write failed');
-  const marker = await writeMarker(beautician.id, new Date().toISOString(), eventType);
+  const marker = await writeMarker(beautician.id, notice.effective_at, eventType);
   if (strict && !marker.written && !marker.missing) throw new Error('Subscription failure marker write failed');
-
-  let emailed = false;
-  if (beautician.email) {
-    try {
-      const mail = paymentFailedEmail(beautician);
-      await sendEmail({ to: beautician.email, ...mail });
-      emailed = true;
-    } catch (err) {
-      logger.error({ err, beauticianId: beautician.id }, 'dunning: payment failed email could not be sent');
-    }
-  } else {
-    logger.warn({ beauticianId: beautician.id }, 'dunning: beautician has no email, payment failed notice not sent');
-  }
 
   Sentry.captureMessage('Florrie subscription payment failed', {
     level: 'warning',
@@ -185,6 +161,8 @@ export async function handleInvoicePaymentFailed(invoice, { eventType = 'invoice
     },
   });
 
+  // Provider failures remain retryable in both the webhook and durable queue.
+  const emailed = !!(await deliverBillingNotice(notice)).sent;
   logger.warn({ beauticianId: beautician.id, invoiceId: invoice?.id, emailed, marker }, 'dunning: subscription payment failed');
   return { handled: true, beauticianId: beautician.id, status: statusResult.status, statusWritten: statusResult.ok, marker, emailed };
 }
@@ -220,7 +198,7 @@ export async function handleDunningEvent(event, options = {}) {
   const invoice = event?.data?.object;
   switch (event?.type) {
     case 'invoice.payment_failed':
-      return handleInvoicePaymentFailed(invoice, { ...options, eventType: event.type });
+      return handleInvoicePaymentFailed(invoice, { ...options, eventType: event.type, occurredAt: event.created });
     case 'invoice.paid':
     case 'invoice.payment_succeeded':
       return handleInvoicePaid(invoice, { ...options, eventType: event.type });

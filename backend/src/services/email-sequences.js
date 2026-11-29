@@ -175,7 +175,7 @@ export async function processEmailQueue() {
     try {
       const { data: beautician } = await supabase
         .from('beauticians')
-        .select('id, first_name, business_name, email, brand_color, booking_slug, subscription_plan, trial_ends_at')
+        .select('id, first_name, business_name, email, brand_color, booking_slug, subscription_plan, subscription_stripe_id, trial_ends_at')
         .eq('id', record.beautician_id)
         .single();
 
@@ -218,6 +218,17 @@ export async function processEmailQueue() {
 
       if (unsubscribed && isMarketing) {
         await supabase.from('email_sends').update({ status: 'skipped' }).eq('id', record.id);
+        continue;
+      }
+
+      // Optional trial sales emails must not contradict an active Stripe
+      // subscription or an extended trial. Charge notices use Stripe instead.
+      if(record.sequence==='trial_expiring' && (beautician.subscription_stripe_id
+        || beautician.subscription_plan!=='trial'
+        || !Number.isFinite(Date.parse(beautician.trial_ends_at))
+        || (record.email_key.startsWith('trial_expired') ? Date.parse(beautician.trial_ends_at)>Date.now()
+          : Date.parse(beautician.trial_ends_at)<=Date.now() || Date.parse(beautician.trial_ends_at)>Date.now()+4*86400000))) {
+        await supabase.from('email_sends').update({status:'skipped'}).eq('id',record.id);
         continue;
       }
 

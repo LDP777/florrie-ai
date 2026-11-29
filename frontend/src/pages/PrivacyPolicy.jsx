@@ -4,7 +4,7 @@ export default function PrivacyPolicy() {
     <div style={s.container}>
       <article style={s.article}>
         <h1 style={s.h1}>Privacy Policy</h1>
-        <p style={s.meta}>Last updated: 18 November 2026</p>
+        <p style={s.meta}>Last updated: 29 November 2026</p>
 
         <section style={s.section}>
           <h2 style={s.h2}>Who we are</h2>
@@ -55,8 +55,8 @@ export default function PrivacyPolicy() {
             <li><strong>Railway and Vercel:</strong> application hosting and delivery.</li>
             <li><strong>Anthropic:</strong> AI processing for the features described above.</li>
             <li><strong>Meta:</strong> Instagram and WhatsApp account connections, messaging and Instagram publishing.</li>
-            <li><strong>Bird and configured SMS providers:</strong> SMS delivery and receipt.</li>
-            <li><strong>Resend:</strong> transactional email delivery, and receiving and replying to email sent to a salon’s Florrie email address when enabled. <strong>Google and Microsoft:</strong> mailbox sign-in, email import and replies when the salon connects its Gmail or Outlook account.</li>
+            <li><strong>Bird and The SMS Works:</strong> SMS delivery where enabled. Receiving replies depends on the sending number or sender name.</li>
+            <li><strong>Resend:</strong> transactional email delivery, and receiving and replying to email sent to a salon’s Florrie email address when enabled. <strong>Google and Microsoft:</strong> mailbox sign-in, email import and replies when the salon connects its Gmail or Outlook account. Google also provides Business Profile and review data, and publishes approved review replies, when that connection is available and enabled.</li>
             <li><strong>Stripe:</strong> payments, subscriptions and connected payout accounts.</li>
             <li><strong>Apple and Google:</strong> device notifications, sign-in or calendar features where used; your device or browser provider may also process speech recognition.</li>
             <li><strong>Sentry:</strong> error and performance reports used to investigate problems.</li>
@@ -75,7 +75,7 @@ export default function PrivacyPolicy() {
         <section id="whatsapp" style={s.section}>
           <h2 style={s.h2}>WhatsApp, SMS and email</h2>
           <p style={s.p}>Connected messaging services exchange client messages, confirmations, reminders and replies on the salon’s behalf. Florrie stores conversation and delivery records for the salon’s inbox and, where used, supplies relevant context to its AI features.</p>
-          <p id="sms" style={s.p}>For SMS, clients can reply <strong>STOP</strong> to opt out or <strong>HELP</strong> for help. Message frequency depends on bookings and conversations. Mobile network charges may apply. Contact the salon if you want to change how it communicates with you.</p>
+          <p id="sms" style={s.p}>Messages sent from a number that accepts replies support <strong>STOP</strong> to opt out and <strong>HELP</strong> for help. Texts sent from the Florrie sender name cannot receive replies and say so in the message. Use the booking link or contact the salon to change your reminder preferences. Marketing is disabled on that one-way SMS route. Message frequency depends on bookings and conversations; mobile network charges may apply.</p>
         </section>
 
         <section id="connected-email" style={s.section}>

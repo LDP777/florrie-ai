@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase.js';
 import { API_BASE } from '../lib/config.js';
 import { contentRequest } from '../lib/content-workflow.js';
 import { renderContentArtwork } from '../lib/content-artwork.js';
-import { uploadFile, objectPath, publicUrl, PUBLIC_BUCKET } from '../lib/storage.js';
+import { uploadFile, objectPath, privateContentUrl, PRIVATE_BUCKET } from '../lib/storage.js';
 import { PostPreview } from './ContentStudioHome.jsx';
 import Button from './ui/Button.jsx';
 import Icon from './ui/Icon.jsx';
@@ -125,9 +125,9 @@ export default function ContentAssistant({ owner, onPost, onPrepared, onPosts, o
       // Storage uses the live SDK session rather than the captured API token.
       // Recheck it immediately before starting this next write.
       await session(sequence); assertCurrent(sequence);
-      const uploaded = await uploadFile({ bucket: PUBLIC_BUCKET, path: asset.path || (asset.path = objectPath(owner.id, `content-assistant/${id}`, asset.file.name)), file: asset.file, upsert: true });
+      const uploaded = await uploadFile({ bucket: PRIVATE_BUCKET, path: asset.path || (asset.path = objectPath(owner.id, `content-assistant/${id}`, asset.file.name)), file: asset.file, upsert: true });
       assertCurrent(sequence);
-      asset.url = publicUrl(uploaded.path, { bucket: PUBLIC_BUCKET });
+      asset.url = privateContentUrl(uploaded.path);
       if (!asset.url) throw new Error('Could not confirm the image upload. Your design is still here.');
     }
     const saved = await request(`/${id}`, { method: 'PATCH', body: { image_url: asset.url, artwork_only: true, expected_caption: post.caption } }, sequence);

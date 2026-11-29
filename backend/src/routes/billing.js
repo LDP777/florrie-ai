@@ -10,6 +10,8 @@ import { internalStatusFor, isCardlessDraft } from '../lib/subscription-status.j
 import { teamSeatQuantity } from '../lib/team-seats.js';
 import { handleDunningEvent } from '../services/dunning.js';
 import { claimBillingEvent, completeBillingEvent, releaseBillingEvent } from '../services/billing-webhook-events.js';
+import { notifySubscriptionBilling } from '../services/billing-notices.js';
+import { subscriptionPeriodEnd } from '../lib/stripe-billing-period.js';
 
 const router = Router();
 
@@ -505,6 +507,7 @@ router.post('/webhook', async (req, res) => {
 
 const BILLING_EVENT_TYPES = new Set([
   'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted',
+  'customer.subscription.trial_will_end',
   'invoice.payment_failed', 'invoice.paid', 'invoice.payment_succeeded',
 ]);
 
@@ -527,7 +530,11 @@ export async function handleBillingEvent(event, res) {
   }
 
   try {
+    let subscriptionNoticeRelevant = true;
     switch (event.type) {
+      case 'customer.subscription.trial_will_end':
+        await notifySubscriptionBilling(event);
+        break;
       case 'checkout.session.completed': {
         const session = event.data.object;
         const beauticianId = session.metadata?.beautician_id;
@@ -559,8 +566,38 @@ export async function handleBillingEvent(event, res) {
 
       case 'customer.subscription.created':
       case 'customer.subscription.updated': {
-        const sub = event.data.object;
+        let sub = event.data.object;
         const beauticianId = sub.metadata?.beautician_id;
+        let current;
+        if (beauticianId) {
+          const { data, error } = await supabase.from('beauticians')
+            .select('subscription_stripe_id,stripe_customer_id').eq('id', beauticianId).maybeSingle();
+          if (error) throw error;
+          current = data;
+          if (!current) { subscriptionNoticeRelevant = false; break; }
+          if (current.subscription_stripe_id && current.subscription_stripe_id !== sub.id) {
+            // Stripe does not guarantee webhook order. Only a verified newer
+            // subscription may replace a terminal one (including the Payment
+            // Element flow, which has no checkout.session.completed event).
+            const previous = await stripe.subscriptions.retrieve(current.subscription_stripe_id);
+            let replacement = null;
+            if (['canceled','incomplete_expired'].includes(previous.status)) {
+              const latest = await stripe.subscriptions.retrieve(sub.id);
+              const customerId = typeof latest.customer === 'string' ? latest.customer : latest.customer?.id;
+              if (latest.id === sub.id && latest.metadata?.beautician_id === beauticianId
+                && customerId === current.stripe_customer_id
+                && Number.isSafeInteger(latest.created) && Number.isSafeInteger(previous.created)
+                && latest.created > previous.created
+                && ['active','trialing','past_due','unpaid'].includes(latest.status) && !isCardlessDraft(latest)) replacement = latest;
+            }
+            if (!replacement) {
+              subscriptionNoticeRelevant = false;
+              logger.info({ beauticianId, subscriptionId: sub.id, onFile: current.subscription_stripe_id }, 'Subscription event is not for the current subscription, ignoring');
+              break;
+            }
+            sub = replacement;
+          }
+        }
         // Both webhook URLs delegate here, sharing the same claim and mapping.
         const { plan, problem, found } = readPlanFromMetadata(sub.metadata);
         if (problem) {
@@ -585,15 +622,19 @@ export async function handleBillingEvent(event, res) {
           const updates = {
             subscription_stripe_id: sub.id,
             subscription_status: status,
-            subscription_current_period_end: sub.current_period_end
-              ? new Date(sub.current_period_end * 1000).toISOString()
+            subscription_current_period_end: subscriptionPeriodEnd(sub)
+              ? new Date(subscriptionPeriodEnd(sub) * 1000).toISOString()
               : null,
           };
           if (plan) updates.subscription_plan = plan;
-          const { error: updErr } = await supabase
+          let update = supabase
             .from('beauticians')
             .update(updates)
             .eq('id', beauticianId);
+          update = current.subscription_stripe_id
+            ? update.eq('subscription_stripe_id', current.subscription_stripe_id)
+            : update.is('subscription_stripe_id', null);
+          const { data: updated, error: updErr } = await update.select('id');
           if (updErr) {
             logger.error({ err: updErr, beauticianId, subscriptionId: sub.id, stripeStatus: sub.status, updates }, 'Subscription status update failed');
             Sentry.captureException(updErr, {
@@ -601,6 +642,9 @@ export async function handleBillingEvent(event, res) {
               extra: { beauticianId, subscriptionId: sub.id, eventType: event.type },
             });
             throw updErr;
+          } else if (!updated?.length) {
+            subscriptionNoticeRelevant = false;
+            logger.info({ beauticianId, subscriptionId: sub.id }, 'Subscription changed while processing its event, ignoring');
           } else {
             logger.info({ beauticianId, plan, status }, 'Subscription updated');
           }
@@ -618,21 +662,29 @@ export async function handleBillingEvent(event, res) {
             .eq('id', beauticianId)
             .maybeSingle();
           if (readErr) throw readErr;
+          if (!current) { subscriptionNoticeRelevant = false; break; }
           if (current?.subscription_stripe_id && current.subscription_stripe_id !== sub.id) {
+            subscriptionNoticeRelevant = false;
             logger.info({ beauticianId, subscriptionId: sub.id, onFile: current.subscription_stripe_id }, 'Deleted subscription is not the one on file, ignoring');
             break;
           }
           // Plan left alone on purpose: see routes/stripe.js for why.
-          const { error: delErr } = await supabase
+          let cancellation = supabase
             .from('beauticians')
             .update({
               subscription_status: internalStatusFor('canceled'),
               subscription_stripe_id: null,
             })
             .eq('id', beauticianId);
+          cancellation = current.subscription_stripe_id
+            ? cancellation.eq('subscription_stripe_id', current.subscription_stripe_id)
+            : cancellation.is('subscription_stripe_id', null);
+          const { data: cancelled, error: delErr } = await cancellation.select('id');
           if (delErr) {
             logger.error({ err: delErr, beauticianId, subscriptionId: sub.id }, 'Subscription cancellation could not be written');
             throw delErr;
+          } else if (!cancelled?.length) {
+            subscriptionNoticeRelevant = false;
           } else {
             logger.info({ beauticianId }, 'Subscription cancelled');
           }
@@ -651,6 +703,10 @@ export async function handleBillingEvent(event, res) {
         }
         break;
       }
+    }
+    if(subscriptionNoticeRelevant && ['customer.subscription.updated','customer.subscription.deleted'].includes(event.type)
+      && (event.data.object.cancel_at_period_end || event.data.object.cancel_at || event.data.object.status==='canceled')) {
+      await notifySubscriptionBilling(event);
     }
     await completeBillingEvent(event, claim);
   } catch (error) {

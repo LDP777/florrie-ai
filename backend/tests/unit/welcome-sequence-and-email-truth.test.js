@@ -276,6 +276,7 @@ describe('the emails point at routes that exist', () => {
     // trial_expired is scheduled 72h out. Pretend those hours passed.
     const later = db.email_sends.find(e => e.email_key.startsWith('trial_expired'));
     later.send_at = new Date(Date.now() - 60_000).toISOString();
+    db.beauticians[0].trial_ends_at = later.send_at;
     await processEmailQueue();
 
     const body = await bodyOf(/trial has ended/i);
@@ -286,6 +287,22 @@ describe('the emails point at routes that exist', () => {
     }
     // The one thing that genuinely keeps working.
     expect(body.toLowerCase()).toContain('book');
+  });
+
+  it('does not send an old trial-ended sales email after subscribing',async()=>{
+    await triggerSequence('trial_expiring','b1');
+    const later=db.email_sends.find(e=>e.email_key.startsWith('trial_expired'));
+    later.send_at=new Date(Date.now()-60000).toISOString();
+    db.beauticians[0].subscription_stripe_id='sub_new';db.beauticians[0].subscription_plan='florrie';
+    sent.length=0;await processEmailQueue();expect(sent).toHaveLength(0);expect(later.status).toBe('skipped');
+  });
+
+  it('does not send an old trial-ended sales email after extending the trial',async()=>{
+    await triggerSequence('trial_expiring','b1');
+    const later=db.email_sends.find(e=>e.email_key.startsWith('trial_expired'));
+    later.send_at=new Date(Date.now()-60000).toISOString();
+    db.beauticians[0].trial_ends_at=new Date(Date.now()+7*86400000).toISOString();
+    sent.length=0;await processEmailQueue();expect(sent).toHaveLength(0);expect(later.status).toBe('skipped');
   });
 
   it('every link in every welcome email is a route the app has', async () => {

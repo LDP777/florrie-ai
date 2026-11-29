@@ -4,7 +4,7 @@ export default function TermsPage() {
       <div className="max-w-[720px] mx-auto">
         <a href="/" className="text-sm text-gray-400 hover:text-gray-600 mb-10 inline-block">&larr; Back to florrie.ai</a>
         <h1 className="text-4xl font-bold mb-2" style={{ fontFamily: "'Playfair Display', serif" }}>Terms of Service</h1>
-        <p className="text-sm text-gray-400 mb-12">Last updated: May 2026</p>
+        <p className="text-sm text-gray-400 mb-12">Last updated: 29 November 2026</p>
 
         <div className="prose prose-gray max-w-none space-y-8 text-gray-700 leading-relaxed">
 
@@ -30,8 +30,8 @@ export default function TermsPage() {
 
           <section>
             <h2 className="text-xl font-semibold text-gray-900 mb-3">5. Messaging channels</h2>
-            <p>If you connect a messaging channel (WhatsApp Business via Meta's WhatsApp Cloud API, SMS via Bird, or email via Resend) to your Florrie account, you authorise us to send and receive messages on your behalf through that channel. You remain the sender of record and are responsible for complying with the channel provider's terms, including Meta's WhatsApp Business Messaging Policy for WhatsApp.</p>
-            <p>SMS messages sent on your behalf are transactional in nature: appointment confirmations, day-before reminders, rescheduling notices, and replies to client messages. Clients typically receive two to four SMS per booking. Clients can opt out of SMS at any time by replying <strong>STOP</strong>; replying <strong>HELP</strong> returns contact information. Standard message and data rates from the recipient's mobile carrier may apply. You can disconnect any messaging channel from Settings at any time.</p>
+            <p>When you enable a messaging channel, you authorise Florrie to use it on your behalf according to your settings. Providers include Meta for Instagram and WhatsApp, Bird or The SMS Works for SMS, and Resend or your connected Google or Microsoft mailbox for email. Availability depends on the provider and connection. You remain the sender of record and are responsible for complying with the channel provider's terms, including Meta's WhatsApp Business Messaging Policy.</p>
+            <p>Transactional SMS includes appointment confirmations, reminders and rescheduling notices. Message frequency depends on the booking and your settings. On a number that accepts replies, clients can reply <strong>STOP</strong> to opt out or <strong>HELP</strong> for contact information. Texts from the Florrie sender name cannot receive replies; they direct clients to their booking link or salon. Marketing is disabled on that one-way route. Standard mobile network charges may apply. You can change messaging preferences in Settings.</p>
           </section>
 
           <section>
@@ -41,7 +41,7 @@ export default function TermsPage() {
 
           <section>
             <h2 className="text-xl font-semibold text-gray-900 mb-3">7. Fair use</h2>
-            <p>Your plan includes 120 AI messages per month. Additional messages are charged at 6p (SMS) or 5p (WhatsApp) each. We reserve the right to suspend accounts that misuse the service or use Florrie in ways that harm other users or third parties.</p>
+            <p>Your plan includes 120 SMS and WhatsApp messages per month combined. Additional messages are charged at 6p (SMS) or 5p (WhatsApp) each. This allowance does not limit AI use. We reserve the right to suspend accounts that misuse the service or use Florrie in ways that harm other users or third parties.</p>
           </section>
 
           <section>

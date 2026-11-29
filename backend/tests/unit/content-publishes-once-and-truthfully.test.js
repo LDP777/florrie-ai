@@ -83,6 +83,7 @@ resetSchema();
 const db = { review_post_permissions: [], treatments: [], beauticians: [], content_posts: [], reviews: [], promo_codes: [], appointments: [], ai_actions: [] };
 const queries = [];
 let idCounter = 0;
+let beforePostWrite = null;
 const nextId = (p) => `${p}_${++idCounter}`;
 
 const undefinedColumn = (t, c) => ({ code: '42703', message: `column ${t}.${c} does not exist` });
@@ -139,7 +140,10 @@ function makeBuilder(table) {
     }
     if (pending?.op === 'update') {
       const rows = matching();
-      for (const r of rows) Object.assign(r, pending.payload);
+      for (const r of rows) {
+        Object.assign(r, pending.payload);
+        if (table === 'content_posts' && beforePostWrite) beforePostWrite(r, pending.payload);
+      }
       return { data: rows.map(r => ({ ...r })), error: null, count: rows.length };
     }
     const rows = matching();
@@ -181,7 +185,8 @@ function makeBuilder(table) {
   return b;
 }
 
-vi.mock('../../src/config.js', () => ({ supabase: { from: (t) => makeBuilder(t) } }));
+const sign = vi.hoisted(() => vi.fn());
+vi.mock('../../src/config.js', () => ({ supabase: { from: (t) => makeBuilder(t), storage: { from: () => ({ createSignedUrl: sign }) } } }));
 
 const logs = { warn: [], error: [], info: [] };
 vi.mock('../../src/lib/logger.js', () => {
@@ -218,20 +223,23 @@ let graph = {};
 const ok = (body) => ({ ok: true, status: 200, json: async () => body });
 vi.stubGlobal('fetch', async (input, init) => {
   const url = typeof input === 'string' ? input : input.url;
-  graphCalls.push({ url, method: init?.method || 'GET' });
+  graphCalls.push({ url, method: init?.method || 'GET', body: init?.body });
   for (const pattern of Object.keys(graph).sort((a, b) => b.length - a.length)) {
     if (url.includes(pattern)) { const r = await graph[pattern](url, init); return { ok: r.ok !== false, status: r.status || 200, json: async () => r.json ? r.json() : r.body }; }
   }
   return { ok: false, status: 404, json: async () => ({ error: { message: `no stub for ${url}` } }) };
 });
 
-const { publishPost, planWeek, generateCaption } = await import('../../src/services/content-autopilot.js');
+const { publishPost, planWeek, generateCaption, createPostFromPhoto } = await import('../../src/services/content-autopilot.js');
+const { assertAiPermission } = await import('../../src/lib/ai-permission.js');
 const { publishContentV2Post } = await import('../../src/services/content-v2/publish.js');
 
-afterAll(() => { vi.useRealTimers(); });
+afterAll(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 const IG_ID = '17841426032033812';
 const PUBLIC_IMG = 'https://xyz.supabase.co/storage/v1/object/public/content-images/b-ellie/1.jpg';
+const PRIVATE_IMG = 'https://xyz.supabase.co/storage/v1/object/authenticated/florrie-private/b-ellie/gallery/photo.jpg';
+const SIGNED_IMG = PRIVATE_IMG.replace('/authenticated/', '/sign/') + '?token=fictional-temporary-token';
 
 function seedSalon(over = {}) {
   db.beauticians = [{
@@ -269,6 +277,9 @@ function stubHappyPublish(containerId = 'container-1', postId = 'ig-post-77') {
 }
 
 beforeEach(() => {
+  vi.stubEnv('SUPABASE_URL', 'https://xyz.supabase.co');
+  sign.mockReset().mockResolvedValue({ data: { signedUrl: SIGNED_IMG } });
+  assertAiPermission.mockReset().mockResolvedValue({ granted: true });
   resetSchema();
   for (const k of Object.keys(db)) db[k] = [];
   logs.warn.length = 0; logs.error.length = 0; logs.info.length = 0;
@@ -278,8 +289,115 @@ beforeEach(() => {
   graph = {};
   claudeReply = '[]';
   idCounter = 0;
+  beforePostWrite = null;
   vi.setSystemTime(NOW);
   publishContentV2Post.mockClear();
+});
+
+describe('private photos reach providers only for their owning salon and an allowed action', () => {
+  it('checks AI permission before signing, gives vision a fresh link and keeps only the durable reference in the saved draft', async () => {
+    seedSalon();
+    const order = [];
+    assertAiPermission.mockImplementation(async () => { order.push('permission'); return { granted: true }; });
+    sign.mockImplementation(async () => { order.push('sign'); return { data: { signedUrl: SIGNED_IMG } }; });
+    claudeReply = req => { order.push('model'); return req.model.includes('sonnet') ? 'A fresh set of lashes.' : '#lashes'; };
+    const draft = await createPostFromPhoto('b-ellie', PRIVATE_IMG, 'lash lift');
+    expect(order.indexOf('permission')).toBeLessThan(order.indexOf('sign'));
+    expect(order.indexOf('sign')).toBeLessThan(order.indexOf('model'));
+    expect(claudeCalls[0].messages[0].content.find(item => item.type === 'image').source.url).toBe(SIGNED_IMG);
+    expect(sign).toHaveBeenCalledWith('b-ellie/gallery/photo.jpg', 3600);
+    expect(draft.image_url).toBe(PRIVATE_IMG);
+    expect(JSON.stringify({ db, logs })).not.toContain('fictional-temporary-token');
+  });
+  it('canonicalizes an old signed input and obtains a new signature instead of saving the supplied token', async () => {
+    seedSalon();
+    claudeReply = 'A fresh set of lashes.';
+    const draft = await createPostFromPhoto('b-ellie', SIGNED_IMG.replace('fictional-temporary-token', 'expired-input'), 'lashes');
+    expect(draft.image_url).toBe(PRIVATE_IMG);
+    expect(claudeCalls[0].messages[0].content.find(item => item.type === 'image').source.url).toBe(SIGNED_IMG);
+    expect(JSON.stringify(db)).not.toMatch(/expired-input|fictional-temporary-token/);
+  });
+  it('does not create a signed URL or call AI after permission is withheld', async () => {
+    seedSalon();
+    assertAiPermission.mockRejectedValue(Object.assign(new Error('Allow AI first'), { code: 'AI_PERMISSION_REQUIRED' }));
+    await expect(generateCaption('b-ellie', PRIVATE_IMG, 'lashes')).rejects.toMatchObject({ code: 'AI_PERMISSION_REQUIRED' });
+    expect(sign).not.toHaveBeenCalled(); expect(claudeCalls).toHaveLength(0);
+  });
+  it('does not send an image or generate a draft when private signing fails', async () => {
+    seedSalon();
+    sign.mockResolvedValue({ error: { message: 'Storage unavailable' } });
+    await expect(createPostFromPhoto('b-ellie', PRIVATE_IMG, 'lashes')).rejects.toThrow('Could not prepare');
+    expect(claudeCalls).toHaveLength(0); expect(db.content_posts).toHaveLength(0);
+  });
+  it.each([
+    PRIVATE_IMG.replace('b-ellie/', 'another-salon/'),
+    PRIVATE_IMG.replace('/gallery/', '/receipts/'),
+    SIGNED_IMG.replace('b-ellie/', 'another-salon/'),
+    SIGNED_IMG.replace('/gallery/', '/receipts/'),
+    SIGNED_IMG.replace('xyz.supabase.co', 'foreign.example'),
+    PUBLIC_IMG.replace('b-ellie/', 'another-salon/'),
+  ])('rejects an unowned or non-Content input before vision or publishing: %s', async imageUrl => {
+    seedSalon(); seedPost({ image_url: imageUrl }); stubHappyPublish();
+    await expect(generateCaption('b-ellie', imageUrl, 'lashes')).rejects.toThrow('salon');
+    const result = await publishPost('b-ellie', 'post-1', { v2: true, claimTaken: true, beforePrepareMedia: vi.fn(), beforePublish: vi.fn() });
+    expect(result.published).toBe(false);
+    expect(sign).not.toHaveBeenCalled(); expect(claudeCalls).toHaveLength(0); expect(graphCalls).toHaveLength(0);
+    expect(JSON.stringify(logs)).not.toContain('fictional-temporary-token');
+  });
+  it('checks approval before signing for Instagram and publishes the same saved private draft', async () => {
+    seedSalon(); const post = seedPost({ image_url: PRIVATE_IMG }); stubHappyPublish();
+    const order = [];
+    sign.mockImplementation(async () => { order.push('sign'); return { data: { signedUrl: SIGNED_IMG } }; });
+    const result = await publishPost('b-ellie', 'post-1', { v2: true, claimTaken: true,
+      beforePrepareMedia: async () => order.push('approval'), beforePublish: async () => order.push('dispatch') });
+    expect(result.published).toBe(true); expect(order).toEqual(['approval', 'sign', 'dispatch']);
+    expect(JSON.parse(graphCalls.find(call => call.url.endsWith('/media')).body).image_url).toBe(SIGNED_IMG);
+    expect(post.image_url).toBe(PRIVATE_IMG); expect(JSON.stringify({ db, logs })).not.toContain('fictional-temporary-token');
+  });
+  it('stops before signing when the final preparation check revokes approval', async () => {
+    seedSalon(); seedPost({ image_url: PRIVATE_IMG }); stubHappyPublish();
+    const result = await publishPost('b-ellie', 'post-1', { v2: true, claimTaken: true,
+      beforePrepareMedia: async () => { throw Object.assign(new Error('Approval changed'), { needs_approval: true }); } });
+    expect(result.needs_approval).toBe(true); expect(sign).not.toHaveBeenCalled(); expect(graphCalls).toHaveLength(0);
+  });
+  it('does not create an Instagram container when signing fails and does not claim an uncertain dispatch', async () => {
+    seedSalon(); seedPost({ image_url: PRIVATE_IMG }); stubHappyPublish();
+    sign.mockResolvedValue({ error: { message: 'Unavailable' } });
+    const result = await publishPost('b-ellie', 'post-1', { v2: true, claimTaken: true, beforePrepareMedia: vi.fn(), beforePublish: vi.fn() });
+    expect(result).toMatchObject({ published: false, uncertain: false }); expect(graphCalls).toHaveLength(0);
+  });
+  it('publishes the private image returned by its claim if retirement happened after the initial read', async () => {
+    seedSalon(); seedPost({ image_url: PRIVATE_IMG.replace('/authenticated/florrie-private/', '/public/content-images/') }); stubHappyPublish();
+    beforePostWrite = (row, patch) => { if (patch.publish_claimed_at) row.image_url = PRIVATE_IMG; };
+    const result = await publishPost('b-ellie', 'post-1');
+    expect(result.published).toBe(true);
+    expect(JSON.parse(graphCalls.find(call => call.url.endsWith('/media')).body).image_url).toBe(SIGNED_IMG);
+    expect(db.content_posts[0].image_url).toBe(PRIVATE_IMG);
+  });
+  it('fails closed before sharing private media if the atomic publishing claim cannot be stored', async () => {
+    seedSalon(); seedPost({ image_url: PRIVATE_IMG }); stubHappyPublish();
+    COLUMNS.content_posts = COLUMNS.content_posts.filter(column => column !== 'publish_claimed_at');
+    const result = await publishPost('b-ellie', 'post-1');
+    expect(result).toMatchObject({ published: false, reason: 'Could not reserve this post for publishing. Try again.' });
+    expect(sign).not.toHaveBeenCalled(); expect(graphCalls).toHaveLength(0);
+  });
+  it('redacts a media URL echoed by Instagram before saving or logging the refusal', async () => {
+    seedSalon(); const post = seedPost({ image_url: PRIVATE_IMG });
+    const refusal = () => ({ ok: false, status: 400, body: { error: { message: `Could not fetch ${SIGNED_IMG}` } } });
+    graph[`${IG_ID}/media`] = refusal; graph['me/media'] = refusal;
+    const result = await publishPost('b-ellie', 'post-1');
+    expect(result.published).toBe(false); expect(post.status).toBe('failed');
+    expect(JSON.stringify({ db, logs, result })).not.toContain('fictional-temporary-token');
+  });
+  it('does not disclose a signed media URL echoed by a failed vision call', async () => {
+    seedSalon();
+    claudeReply = req => {
+      if (req.messages[0].content?.some?.(item => item.type === 'image')) throw new Error(`Photo failed: ${SIGNED_IMG}`);
+      return 'A fresh set of lashes.';
+    };
+    expect((await generateCaption('b-ellie', PRIVATE_IMG, 'lashes')).caption).toBe('A fresh set of lashes.');
+    expect(JSON.stringify(logs)).not.toContain('fictional-temporary-token');
+  });
 });
 
 /* =========================================================================== */

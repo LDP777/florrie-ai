@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { supabase } from '../../config.js';
+import { contentAsset, privateContentReference, CONTENT_PRIVATE_BUCKET } from '../../lib/content-assets.js';
 
 const WIDTH = 1080, HEIGHT = 1350, MARGIN = 72, TEXT_WIDTH = WIDTH - MARGIN * 2;
 const CREAM = '#FBF6F1', INK = '#241B17', MAROON = '#92405E', ROSE = '#C76B8A', GOLD = '#C9A96E';
@@ -19,17 +20,8 @@ const svg = (width, height, body) => Buffer.from(`<svg xmlns="http://www.w3.org/
 // Storage paths are checked before downloading. Photo input never causes an
 // HTTP fetch to a caller-supplied host, including a redirect or signed URL.
 export function contentImagePath(owner, value, supabaseUrl = process.env.SUPABASE_URL) {
-  try {
-    if (typeof owner !== 'string' || !/^[a-z0-9_-]+$/i.test(owner)) throw new Error();
-    const base = new URL(supabaseUrl), url = new URL(value);
-    if (url.origin !== base.origin || url.username || url.password || url.hash || /%2f|%5c/i.test(url.pathname)) throw new Error();
-    const path = decodeURIComponent(url.pathname);
-    const prefix = `/storage/v1/object/public/content-images/${owner}/`;
-    if (!path.startsWith(prefix) || path.split('/').some(part => part === '.' || part === '..') || /[\\\x00]/.test(path)) throw new Error();
-    const key = path.slice('/storage/v1/object/public/content-images/'.length);
-    if (!key.slice(owner.length + 1) || key.endsWith('/')) throw new Error();
-    return key;
-  } catch { throw fail('Choose a photo saved in this salon’s Content library.'); }
+  try { return contentAsset(owner, value, supabaseUrl).key; }
+  catch { throw fail('Choose a photo saved in this salon’s Content library.'); }
 }
 
 async function photoBuffer(value, loadImage, sharpImpl) {
@@ -114,19 +106,23 @@ export async function renderContentV2Image(post, profile = {}, { loadImage, shar
     .jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toBuffer();
 }
 
-export async function renderContentV2Artwork(owner, post, profile, { db = supabase, supabaseUrl = process.env.SUPABASE_URL, sharpImpl = sharp } = {}) {
+export async function renderContentV2Artwork(owner, post, profile, { db = supabase, supabaseUrl = process.env.SUPABASE_URL, sharpImpl = sharp, env = process.env } = {}) {
   if (typeof owner !== 'string' || !/^[a-z0-9_-]+$/i.test(owner)) throw fail('Choose a saved salon before making this artwork.');
-  const bucket = db.storage.from('content-images');
+  // Enable with legacy draft retirement only after native clients can sign
+  // these references. New web uploads are already private independently.
+  const privateDestination = env.CONTENT_DRAFT_PRIVACY_ENABLED === 'true';
+  const bucket = db.storage.from(privateDestination ? CONTENT_PRIVATE_BUCKET : 'content-images');
   const loadImage = async url => {
-    const key = contentImagePath(owner, url, supabaseUrl);
-    const result = await bucket.download(key);
+    contentImagePath(owner, url, supabaseUrl);
+    const ref = contentAsset(owner, url, supabaseUrl);
+    const result = await db.storage.from(ref.bucket).download(ref.key);
     if (result.error || !result.data) throw fail('The saved photo could not be downloaded. Try again.');
     if (result.data.size > MAX_BYTES) throw fail('This photo is too large. Try a smaller photo.');
     return Buffer.from(await result.data.arrayBuffer());
   };
   const buffer = await renderContentV2Image(post, profile, { loadImage, sharpImpl });
   const key = `${owner}/content-v2/artwork-${digest(buffer)}.jpg`;
-  const saved = await bucket.upload(key, buffer, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false });
+  const saved = await bucket.upload(key, buffer, { contentType: 'image/jpeg', cacheControl: '3600', upsert: false });
   if (saved.error) {
     if (String(saved.error.statusCode || saved.error.status) !== '409' && saved.error.error !== 'Duplicate' && saved.error.code !== 'Duplicate')
       throw fail('The image could not be saved. Try again.');
@@ -134,8 +130,10 @@ export async function renderContentV2Artwork(owner, post, profile, { db = supaba
     if (existing.error || !existing.data || digest(Buffer.from(await existing.data.arrayBuffer())) !== digest(buffer))
       throw fail('The saved image could not be verified. Try again.');
   }
+  if (privateDestination) return privateContentReference(owner, key, supabaseUrl);
   const result = bucket.getPublicUrl(key);
-  if (result.error || !result.data?.publicUrl || contentImagePath(owner, result.data.publicUrl, supabaseUrl) !== key)
-    throw fail('The saved image link could not be read. Try again.');
-  return result.data.publicUrl;
+  if (result.error || !result.data?.publicUrl) throw fail('The saved image link could not be read. Try again.');
+  const reference = contentAsset(owner, result.data.publicUrl, supabaseUrl);
+  if (reference.bucket !== 'content-images' || reference.key !== key) throw fail('The saved image link could not be read. Try again.');
+  return reference.reference;
 }

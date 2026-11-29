@@ -49,6 +49,19 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('a failed permission read cannot authorize an autonomous send', () => {
+  it.each(['pending', 'needs_review', 'completed'])('blocks transactional reminders and proactive sends after a %s deletion request', async status => {
+    state.results.account_deletions = { data: { id: 'deletion-request', status }, error: null };
+    for (const messageType of ['appointment_reminder', 'patch_test', 'booking_confirmation', 'rebook_nudge']) {
+      expect(await evaluateOutbound({ ...input, messageType })).toMatchObject({ decision: 'block', reason: 'account_deleted' });
+    }
+    const lookup = state.calls.find(call => call.table === 'account_deletions');
+    expect(lookup.filters).toContainEqual(['beautician_id', 'b1']);
+  });
+  it.each([{ data: null, error: { message: 'offline' } }, new Error('offline'), {}])('holds reminders when deletion status cannot be checked: %j', async failure => {
+    state.results.account_deletions = failure;
+    expect(await evaluateOutbound({ ...input, messageType: 'appointment_reminder' }))
+      .toMatchObject({ decision: 'block', reason: 'account_status_unavailable' });
+  });
   it.each([
     { count: null, error: { message: 'database unavailable' } },
     { count: null, error: null },
