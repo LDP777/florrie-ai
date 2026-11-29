@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-11-29',
     changes: [
       {
+        id: 'personal-salon-onboarding',
+        title: 'An easier start with Florrie',
+        description: 'See your booking page take shape as you add your salon details. Instagram and WhatsApp have their familiar logos, and optional settings stay out of the way until you need them.',
+        to: '/setup', linkLabel: 'Review your setup',
+        commits: ['b57c048'],
+      },
+      {
         id: 'finish-message-setup-yourself',
         title: 'Simpler message connections',
         description: 'Find Instagram and WhatsApp together during setup. Choose your WhatsApp number in the same screen, retry unfinished Instagram setup, and check that an enquiry reaches Inbox.',
