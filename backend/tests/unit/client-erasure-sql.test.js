@@ -5,7 +5,7 @@ const owner='11111111-1111-4111-8111-111111111111', other='22222222-2222-4222-82
 const client='33333333-3333-4333-8333-333333333333', neighbor='44444444-4444-4444-8444-444444444444';
 const appt='55555555-5555-4555-8555-555555555555', lease='66666666-6666-4666-8666-666666666666';
 let db;
-const migration=readFileSync(new URL('../../../supabase/migrations/20261129230205_client_erasure_derived_cleanup.sql',import.meta.url),'utf8');
+const migration=readFileSync(new URL('../../../supabase/migrations/20261129232649_client_erasure_derived_cleanup.sql',import.meta.url),'utf8');
 beforeAll(async()=>{
  db=new PGlite();
  await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
