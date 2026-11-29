@@ -536,10 +536,10 @@ export async function handleBillingEvent(event, res) {
       const session = event.data.object;
       const id = typeof session.subscription === 'string' ? session.subscription : session.subscription?.id;
       if (!id || !session.metadata?.beautician_id) throw new Error('Subscription checkout is incomplete');
-      checkoutSubscription = await stripe.subscriptions.retrieve(id);
-      if (checkoutSubscription.id !== id || checkoutSubscription.metadata?.beautician_id !== session.metadata.beautician_id) {
-        throw new Error('Checkout subscription ownership could not be verified');
-      }
+      // Read the local comparison state before requesting Stripe's current
+      // subscription. Otherwise a newer webhook could finish during that
+      // request and become the baseline for an older provider snapshot.
+      checkoutSubscription = { id, metadata: { beautician_id: session.metadata.beautician_id } };
     }
     switch (checkoutSubscription ? 'customer.subscription.created' : event.type) {
       case 'customer.subscription.trial_will_end':
@@ -552,14 +552,14 @@ export async function handleBillingEvent(event, res) {
         let current;
         if (beauticianId) {
           const { data, error } = await supabase.from('beauticians')
-            .select('subscription_stripe_id,stripe_customer_id,subscription_status').eq('id', beauticianId).maybeSingle();
+            .select('subscription_stripe_id,stripe_customer_id,subscription_status,updated_at').eq('id', beauticianId).maybeSingle();
           if (error) throw error;
           current = data;
           if (!current) { subscriptionNoticeRelevant = false; break; }
           // Stripe can deliver an old active/past_due snapshot after recovery
           // or cancellation. Reconcile the provider's current object, not the
           // historical webhook payload. Checkout uses the same boundary.
-          const latest = checkoutSubscription || await stripe.subscriptions.retrieve(sub.id);
+          const latest = await stripe.subscriptions.retrieve(sub.id);
           const customerId = typeof latest.customer === 'string' ? latest.customer : latest.customer?.id;
           if (latest.id !== sub.id || latest.metadata?.beautician_id !== beauticianId
             || !current.stripe_customer_id || customerId !== current.stripe_customer_id) {
@@ -631,6 +631,11 @@ export async function handleBillingEvent(event, res) {
           update = current.subscription_status == null
             ? update.is('subscription_status', null)
             : update.eq('subscription_status', current.subscription_status);
+          // The existing updated_at trigger also catches a newer billing
+          // event that leaves the status unchanged (for example a new failure).
+          if (Object.hasOwn(current, 'updated_at')) {
+            update = current.updated_at == null ? update.is('updated_at', null) : update.eq('updated_at', current.updated_at);
+          }
           const { data: updated, error: updErr } = await update.select('id');
           if (updErr) {
             logger.error({ err: updErr, beauticianId, subscriptionId: sub.id, stripeStatus: sub.status, updates }, 'Subscription status update failed');

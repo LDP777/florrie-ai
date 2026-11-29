@@ -52,6 +52,9 @@ function makeBuilder(table) {
   const settle = () => {
     if(table==='beauticians' && ownerDatabaseFailure===(pending?'write':'read')) return {data:null,error:{code:'08006',message:'Temporary database failure'}};
     if (pending) {
+      if(table==='beauticians' && ownerDatabaseFailure==='marker' && 'payment_failed_at' in pending) {
+        return {data:null,error:{code:'23514',message:'Failure marker write rejected'}};
+      }
       // PostgREST: an unknown column anywhere in the payload rejects the
       // WHOLE update, resolved as { data: null, error }.
       if (table === 'beauticians' && !schema.paymentFailedAtExists && 'payment_failed_at' in pending) {
@@ -297,6 +300,50 @@ describe('invoice.payment_failed, column present', () => {
     stored().subscription_status='past_due';await sendEvent(paid());
     expect(stored().subscription_status).toBe('past_due');expect(emails).toHaveLength(0);
   });
+  it.each(['cancellation','replacement'])('does not overwrite a %s completed while checking a failed invoice',async change=>{
+    const retrieve=fakeStripe.invoices.retrieve;
+    fakeStripe.invoices.retrieve=async id=>{
+      const snapshot=await retrieve(id);
+      if(change==='cancellation')Object.assign(stored(),{subscription_stripe_id:null,subscription_status:'cancelled'});
+      else Object.assign(stored(),{subscription_stripe_id:'sub_new',subscription_status:'active'});
+      fakeStripe.invoices.retrieve=retrieve;
+      return snapshot;
+    };
+    try {
+      const ev={...paymentFailed(),id:`evt_failure_${change}`};
+      expect((await sendEvent(ev)).status).toBe(503);
+      expect(stored().subscription_status).toBe(change==='cancellation'?'cancelled':'active');
+      expect(stored().payment_failed_at).toBeNull();expect(emails).toHaveLength(0);
+      expect(db.stripe_events.find(x=>x.id===ev.id).processed_at).toBeNull();
+      expect((await sendEvent(ev)).status).toBe(200);
+      expect(stored().subscription_status).toBe(change==='cancellation'?'cancelled':'active');
+    } finally { fakeStripe.invoices.retrieve=retrieve; }
+  });
+  it('preserves recovery completed during a failed-invoice lookup even when the status returns to active',async()=>{
+    stored().updated_at='2026-11-29T10:00:00.000Z';
+    const retrieve=fakeStripe.invoices.retrieve;
+    fakeStripe.invoices.retrieve=async id=>{
+      const snapshot=await retrieve(id);
+      Object.assign(stored(),{subscription_status:'active',payment_failed_at:null,updated_at:'2026-11-29T10:00:01.000Z'});
+      liveInvoices.set(id,invoice({status:'paid',paid:true,amount_remaining:0}));
+      fakeStripe.invoices.retrieve=retrieve;
+      return snapshot;
+    };
+    try {
+      const ev={...paymentFailed(),id:'evt_failure_during_recovery'};
+      expect((await sendEvent(ev)).status).toBe(503);
+      expect(stored()).toMatchObject({subscription_status:'active',payment_failed_at:null});
+      expect(emails).toHaveLength(0);expect(db.stripe_events.find(x=>x.id===ev.id).processed_at).toBeNull();
+      expect((await sendEvent(ev)).status).toBe(200);
+      expect(stored()).toMatchObject({subscription_status:'active',payment_failed_at:null});
+    } finally { fakeStripe.invoices.retrieve=retrieve; }
+  });
+  it('keeps the status and grace marker unchanged if the marker write is rejected',async()=>{
+    ownerDatabaseFailure='marker';
+    expect((await sendEvent(paymentFailed())).status).toBe(503);
+    expect(stored()).toMatchObject({subscription_status:'active',payment_failed_at:null});
+    expect(emails).toHaveLength(0);expect(db.stripe_events[0].processed_at).toBeNull();
+  });
 });
 
 describe('invoice.payment_failed, column missing', () => {
@@ -403,9 +450,25 @@ describe('invoice.paid, column present', () => {
       else stored().subscription_stripe_id='sub_new';
       return structuredClone(liveSubscriptions.get('sub_ellie'));
     });
-    await sendEvent(paid());
+    expect((await sendEvent(paid())).status).toBe(503);
     expect(stored().subscription_status).toBe(change==='cancel'?'cancelled':'past_due');
     expect(stored().payment_failed_at).not.toBeNull();
+  });
+  it('does not clear a newer failure that leaves the same past_due status',async()=>{
+    stored().updated_at='2026-11-29T10:00:00.000Z';
+    const newestFailure='2026-11-29T10:00:01.000Z';
+    fakeStripe.subscriptions.retrieve.mockImplementationOnce(async()=>{
+      const snapshot=structuredClone(liveSubscriptions.get('sub_ellie'));
+      Object.assign(stored(),{updated_at:newestFailure,payment_failed_at:newestFailure});
+      Object.assign(liveSubscriptions.get('sub_ellie'),{status:'past_due',latest_invoice:'in_new'});
+      return snapshot;
+    });
+    const ev={...paid(),id:'evt_recovery_before_new_failure'};
+    expect((await sendEvent(ev)).status).toBe(503);
+    expect(stored()).toMatchObject({subscription_status:'past_due',payment_failed_at:newestFailure});
+    expect(db.stripe_events.find(x=>x.id===ev.id).processed_at).toBeNull();
+    expect((await sendEvent(ev)).status).toBe(200);
+    expect(stored()).toMatchObject({subscription_status:'past_due',payment_failed_at:newestFailure});
   });
 });
 

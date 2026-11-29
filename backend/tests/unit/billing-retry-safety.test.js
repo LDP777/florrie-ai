@@ -34,7 +34,7 @@ vi.mock('../../src/config.js', () => ({ supabase: { rpc: async name => { if (nam
   };
   const q = { upsert(v) { op='upsert'; value=v; return q; }, insert(v) { op='insert'; value=v; return q; }, update(v) { op='update'; value=v; return q; },
     select() { return q; }, eq(k,v) { filters.push([k,v]); return q; }, is(k,v) { filters.push([k,v]); return q; },
-    async maybeSingle() { const result = finish(); return { ...result, data: result.data?.[0] || null }; },
+    async maybeSingle() { const result = finish(); return { ...result, data: structuredClone(result.data?.[0] || null) }; },
     then(resolve,reject) { return Promise.resolve().then(finish).then(resolve,reject); },
   }; return q;
 } } }));
@@ -163,6 +163,38 @@ describe('billing event ownership and recovery', () => {
     state.stripe.subscriptions.retrieve.mockResolvedValue({id:'sub_existing',status:'canceled',customer:'cus_owner',metadata:{beautician_id:'owner',plan:'florrie'}});
     expect((await deliver(event('checkout.session.completed',{mode:'subscription',subscription:'sub_existing',metadata:{beautician_id:'owner',plan:'florrie'}}))).status).toBe(200);
     expect(state.owner.subscription_stripe_id).toBeNull();expect(state.owner.subscription_status).toBe('cancelled');expect(state.writes).toEqual([]);
+  });
+  it('does not overwrite a failure completed while checkout retrieves its subscription',async()=>{
+    const payload=event('checkout.session.completed',{mode:'subscription',subscription:'sub_existing',metadata:{beautician_id:'owner',plan:'florrie'}});
+    state.stripe.subscriptions.retrieve.mockImplementationOnce(async()=>{
+      const snapshot={id:'sub_existing',status:'active',customer:'cus_owner',metadata:{beautician_id:'owner',plan:'florrie'}};
+      state.owner.subscription_status='past_due';
+      state.stripe.subscriptions.retrieve.mockResolvedValue({...snapshot,status:'past_due'});
+      return snapshot;
+    });
+    expect((await deliver(payload)).status).toBe(503);
+    expect(state.owner.subscription_status).toBe('past_due');expect(state.writes).toEqual([]);
+    expect(state.events[0].processed_at).toBeNull();
+    expect((await deliver(payload)).status).toBe(200);
+    expect(state.owner.subscription_status).toBe('past_due');
+  });
+  it('retries a provider read failure during checkout without granting access',async()=>{
+    state.owner.subscription_status='past_due';
+    const payload=event('checkout.session.completed',{mode:'subscription',subscription:'sub_existing',metadata:{beautician_id:'owner',plan:'florrie'}});
+    state.stripe.subscriptions.retrieve.mockRejectedValueOnce(new Error('Stripe unavailable'));
+    expect((await deliver(payload)).status).toBe(503);
+    expect(state.owner.subscription_status).toBe('past_due');expect(state.writes).toEqual([]);
+    expect(state.events[0].processed_at).toBeNull();
+    expect((await deliver(payload)).status).toBe(200);
+    expect(state.owner.subscription_status).toBe('active');
+  });
+  it('retries when a newer event changes the row but leaves the same status',async()=>{
+    state.owner.updated_at='2026-11-29T10:00:00.000Z';
+    state.owner.subscription_plan='florrie_team';
+    state.beforeWrite=()=>{state.owner.updated_at='2026-11-29T10:00:01.000Z';};
+    expect((await deliver(event())).status).toBe(503);
+    expect(state.owner.subscription_plan).toBe('florrie_team');expect(state.writes).toEqual([]);
+    expect(state.events[0].processed_at).toBeNull();
   });
   it('does not replace an active subscription with a different checkout',async()=>{
     state.stripe.subscriptions.retrieve.mockImplementation(async id=>({id,status:'active',created:id==='sub_new'?200:100,customer:'cus_owner',metadata:{beautician_id:'owner',plan:'florrie'}}));

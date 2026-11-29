@@ -17,9 +17,8 @@
  *
  * payment_failed_at is a NEW column (migration 20260902_backend027). The
  * migrations are applied by hand, so the code must work whether or not the
- * column exists yet: the status update and the marker update are two separate
- * writes for failures; recovery writes both atomically with a status-only
- * fallback when the marker column is absent.
+ * column exists yet: status and the marker are written atomically, with a
+ * status-only fallback when the marker column is absent.
  */
 import * as Sentry from '@sentry/node';
 import Stripe from 'stripe';
@@ -63,11 +62,10 @@ export async function findBeauticianForInvoice(invoice, { strict = false } = {})
   if (customerId) lookups.push(['stripe_customer_id', customerId]);
 
   for (const [column, value] of lookups) {
-    const { data, error } = await supabase
-      .from('beauticians')
-      .select('id, email, first_name, business_name, subscription_status, subscription_plan, subscription_stripe_id, stripe_customer_id')
-      .eq(column, value)
-      .maybeSingle();
+    const columns = 'id, email, first_name, business_name, subscription_status, subscription_plan, subscription_stripe_id, stripe_customer_id, updated_at';
+    const lookup = fields => supabase.from('beauticians').select(fields).eq(column, value).maybeSingle();
+    let { data, error } = await lookup(`${columns}, payment_failed_at`);
+    if (isMissingColumnError(error)) ({ data, error } = await lookup(columns));
     if (error) {
       logger.error({ err: error, column, value, invoiceId: invoice?.id }, 'dunning: beautician lookup failed');
       if (strict) throw error;
@@ -85,49 +83,39 @@ export async function findBeauticianForInvoice(invoice, { strict = false } = {})
   return null;
 }
 
-async function writeStatus(beauticianId, stripeStatus, invoiceId, eventType) {
-  const status = internalStatusFor(stripeStatus);
-  const { error } = await supabase
-    .from('beauticians')
-    .update({ subscription_status: status })
-    .eq('id', beauticianId);
-  if (error) {
-    logger.error({ err: error, beauticianId, status, invoiceId, eventType }, 'dunning: subscription_status update failed');
-    Sentry.captureException(error, {
-      tags: { area: 'billing', check: 'subscription_status_write' },
-      extra: { beauticianId, status, invoiceId, eventType },
-    });
-    return { ok: false, status };
+function unchangedBillingState(query, beautician) {
+  query = query.eq('id', beautician.id);
+  for (const field of ['subscription_stripe_id', 'stripe_customer_id', 'subscription_status', 'updated_at']) {
+    // updated_at is part of the original production schema. The presence
+    // check also supports older database adapters that omit selected fields.
+    if (field === 'updated_at' && !Object.hasOwn(beautician, field)) continue;
+    query = beautician[field] == null ? query.is(field, null) : query.eq(field, beautician[field]);
   }
-  return { ok: true, status };
+  return query;
 }
 
-/**
- * The marker write is separate from the status write on purpose. PostgREST
- * rejects a whole UPDATE when one column in it is unknown, so bundling
- * payment_failed_at into the status update would mean an unapplied migration
- * silently blocks the status change, which is the exact class of failure this
- * file exists to end.
- */
-async function writeMarker(beauticianId, value, eventType) {
-  let query = supabase
-    .from('beauticians')
-    .update({ payment_failed_at: value })
-    .eq('id', beauticianId);
-  // Webhook and email retries must not restart the seven-day grace period.
-  if (value !== null) query = query.is('payment_failed_at', null);
-  const { error } = await query;
-  if (!error) return { written: true };
-  if (isMissingColumnError(error)) {
-    logger.warn({ beauticianId, eventType }, 'dunning: beauticians.payment_failed_at is missing, skipping the marker (apply migration 20260902_backend027)');
-    return { written: false, missing: true };
+async function writeDunningState(beautician, stripeStatus, failedAt, invoiceId, eventType) {
+  const status = internalStatusFor(stripeStatus);
+  const save = patch => unchangedBillingState(supabase.from('beauticians').update(patch), beautician).select('id');
+  let result = await save({ subscription_status: status, payment_failed_at: failedAt });
+  let marker = { written: true };
+  if (isMissingColumnError(result.error)) {
+    // An unknown column rejects the whole update, so no status was changed.
+    result = await save({ subscription_status: status });
+    marker = { written: false, missing: true };
+    logger.warn({ beauticianId: beautician.id, eventType }, 'dunning: beauticians.payment_failed_at is missing, skipping the marker (apply migration 20260902_backend027)');
   }
-  logger.error({ err: error, beauticianId, eventType }, 'dunning: payment_failed_at update failed');
-  Sentry.captureException(error, {
-    tags: { area: 'billing', check: 'payment_failed_at_write' },
-    extra: { beauticianId, eventType },
-  });
-  return { written: false, missing: false };
+  if (result.error) {
+    logger.error({ err: result.error, beauticianId: beautician.id, status, invoiceId, eventType }, 'dunning: subscription state update failed');
+    Sentry.captureException(result.error, {
+      tags: { area: 'billing', check: 'subscription_status_write' },
+      extra: { beauticianId: beautician.id, status, invoiceId, eventType },
+    });
+    throw new Error('Subscription billing state could not be saved');
+  }
+  // Do not acknowledge a lost race: retry from a fresh owner/provider read.
+  if (!result.data?.length) throw new Error('Subscription changed while processing its invoice');
+  return { status, statusWritten: true, marker };
 }
 
 /**
@@ -147,10 +135,10 @@ export async function handleInvoicePaymentFailed(invoice, { eventType = 'invoice
   const notice = await prepareInvoicePaymentFailure(beautician.id, invoice, { occurredAt });
   if (!notice) return { handled: false, reason: 'invoice_changed' };
 
-  const statusResult = await writeStatus(beautician.id, 'past_due', invoice?.id, eventType);
-  if (strict && !statusResult.ok) throw new Error('Subscription status write failed');
-  const marker = await writeMarker(beautician.id, notice.effective_at, eventType);
-  if (strict && !marker.written && !marker.missing) throw new Error('Subscription failure marker write failed');
+  // Keep the first grace start. Status and marker share the same comparison
+  // against the owner read before Stripe, so cancellation/recovery wins whole.
+  const { status, statusWritten, marker } = await writeDunningState(beautician, 'past_due',
+    beautician.payment_failed_at || notice.effective_at, invoice?.id, eventType);
 
   Sentry.captureMessage('Florrie subscription payment failed', {
     level: 'warning',
@@ -160,7 +148,7 @@ export async function handleInvoicePaymentFailed(invoice, { eventType = 'invoice
       invoiceId: invoice?.id || null,
       attemptCount: invoice?.attempt_count ?? null,
       amountDue: invoice?.amount_due ?? null,
-      statusWritten: statusResult.ok,
+      statusWritten,
       markerWritten: marker.written,
     },
   });
@@ -168,7 +156,7 @@ export async function handleInvoicePaymentFailed(invoice, { eventType = 'invoice
   // Provider failures remain retryable in both the webhook and durable queue.
   const emailed = !!(await deliverBillingNotice(notice)).sent;
   logger.warn({ beauticianId: beautician.id, invoiceId: invoice?.id, emailed, marker }, 'dunning: subscription payment failed');
-  return { handled: true, beauticianId: beautician.id, status: statusResult.status, statusWritten: statusResult.ok, marker, emailed };
+  return { handled: true, beauticianId: beautician.id, status, statusWritten, marker, emailed };
 }
 
 /**
@@ -204,19 +192,7 @@ export async function handleInvoicePaid(invoice, { eventType = 'invoice.paid', s
 
   // Clear status and grace together, only while the same billing connection
   // and local state are still on file. An in-flight cancellation wins.
-  const recover = patch => supabase.from('beauticians').update(patch)
-    .eq('id', beautician.id).eq('subscription_stripe_id', beautician.subscription_stripe_id)
-    .eq('stripe_customer_id', beautician.stripe_customer_id)
-    .eq('subscription_status', beautician.subscription_status).select('id');
-  let result = await recover({ subscription_status: 'active', payment_failed_at: null });
-  let marker = { written: true };
-  if (isMissingColumnError(result.error)) {
-    result = await recover({ subscription_status: 'active' });
-    marker = { written: false, missing: true };
-    logger.warn({ beauticianId: beautician.id, eventType }, 'dunning: beauticians.payment_failed_at is missing, skipping the marker (apply migration 20260902_backend027)');
-  }
-  if (result.error) throw new Error('Subscription recovery could not be saved');
-  if (!result.data?.length) return { handled: false, reason: 'billing_state_changed' };
+  const { marker } = await writeDunningState(beautician, 'active', null, invoice.id, eventType);
 
   logger.info({ beauticianId: beautician.id, invoiceId: invoice?.id, marker }, 'dunning: subscription invoice paid');
   return { handled: true, beauticianId: beautician.id, status: 'active', statusWritten: true, marker };
