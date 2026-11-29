@@ -533,7 +533,7 @@ export default function VoiceCommander() {
     const requestOwner = beautician?.id;
     const requestGeneration = generationRef.current;
     if (aiPermission && !(await aiPermission.requirePermission())) return;
-    if (ownerRef.current !== requestOwner || generationRef.current !== requestGeneration) return;
+    if (window.location.pathname !== '/voice' || ownerRef.current !== requestOwner || generationRef.current !== requestGeneration) return;
     if (privacyRef.current) return;
     if (recognitionRef.current || processingRef.current || executions > 0 || !isVoiceEnabled() || !beautician?.id) return;
     if (!SpeechRecognition || !speechSupported) {
@@ -642,7 +642,7 @@ export default function VoiceCommander() {
   async function processMessage(text, isVoice = false, taskId = null) {
     const requestOwner = beautician?.id;
     const requestGeneration = generationRef.current;
-    const isCurrent = () => ownerRef.current === requestOwner && generationRef.current === requestGeneration;
+    const isCurrent = () => window.location.pathname === '/voice' && ownerRef.current === requestOwner && generationRef.current === requestGeneration;
     if (!requestOwner || !isCurrent()) return;
     if (aiPermission && !(await aiPermission.requirePermission())) return;
     if (!isCurrent() || privacyRef.current) return;
