@@ -12,6 +12,10 @@ export default function GoogleReviews({ ownerId, salonName }) {
   const [status, setStatus] = useState(null), [data, setData] = useState(null), [locations, setLocations] = useState([]);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [editor, setEditor] = useState(null);
   const [loading, setLoading] = useState(false), [fresh, setFresh] = useState(false), [choosingBusiness, setChoosingBusiness] = useState(false);
+  const [returnNotice, setReturnNotice] = useState(() => {
+    const result = new URLSearchParams(window.location.search).get('google');
+    return result === 'cancelled' ? 'Google sign-in cancelled.' : result === 'retry' ? 'Google sign-in wasn’t completed. You can try again.' : '';
+  });
   const owner = useRef(ownerId), scope = useRef(0), generation = useRef(0), locked = useRef(null), dataLocation = useRef(null);
   owner.current = ownerId;
   const currentScope = () => ({ ownerId: owner.current, scope: scope.current });
@@ -96,6 +100,7 @@ export default function GoogleReviews({ ownerId, salonName }) {
   }
 
   async function connect(run) {
+    setReturnNotice('');
     const native = Capacitor.isNativePlatform();
     const { url } = await request(`/connect${native ? '?platform=native' : ''}`, {}, run);
     const parsed = new URL(url);
@@ -116,14 +121,22 @@ export default function GoogleReviews({ ownerId, salonName }) {
   const disabled = hidden || busy || loading;
   const reconnect = status?.reconnect_required === true;
   return <section className="fl-reputation-panel" aria-labelledby="google-reviews-title">
-    <div className="fl-reputation-heading"><div><span className="fl-workspace-eyebrow">Your public reputation</span><h2 id="google-reviews-title">Google reviews</h2><p>{status?.location?.title || 'Read the feedback. Choose your words. Approve each reply.'}</p></div><Icon name="star" size={25} /></div>
+    <div className="fl-reputation-heading"><div><span className="fl-workspace-eyebrow">Your public reputation</span><h2 id="google-reviews-title">Google reviews</h2>{status?.location?.title && <p>{status.location.title}</p>}</div><Icon name="star" size={25} /></div>
+    {returnNotice && <p role="status">{returnNotice}</p>}
     {error && <div className="fl-reputation-error" role="alert"><PrivateText>{error}</PrivateText><Button variant="quiet" onClick={() => choosingBusiness && status?.connected ? act(chooseBusiness) : load()} disabled={disabled}>Retry</Button></div>}
     {loading && <p role="status">{status ? 'Refreshing your Google connection…' : 'Checking Google connection…'}</p>}
-    {status?.available === false && <p className="fl-studio-note">Google imports and replies are awaiting connection setup. Your review request link below still works.</p>}
+    {status?.available === false && <div className="fl-google-connect-info">
+      <strong>Google connection coming soon</strong>
+      <p>Florrie is finishing Google setup. You can still collect reviews with your link below.</p>
+      <a className="fl-studio-link" href="#google-review-heading">Set up my review link</a>
+    </div>}
     {status?.available && !status.connected && <>
-      <p>{reconnect ? 'Reconnect Google to read this salon’s reviews.' : `Connect the Google account that manages ${salonName || 'your salon'}, then choose its Business Profile.`}</p>
-      <Button disabled={disabled} onClick={() => act(connect)}>{reconnect ? 'Reconnect Google' : 'Connect Google Business Profile'}</Button>
-      <p className="fl-studio-note">Use an account with owner or manager access to your salon’s existing profile.</p>
+      <p>{reconnect ? 'Reconnect Google to read this salon’s reviews.' : `Bring ${salonName || 'your salon'}’s Google reviews into Florrie.`}</p>
+      {!reconnect && <ol className="fl-google-connect-steps" aria-label="Connect your Google reviews">
+        <li>Sign in to Google</li><li>Choose your business</li><li>Read reviews & approve replies</li>
+      </ol>}
+      <Button disabled={disabled} onClick={() => act(connect)}>{reconnect ? 'Reconnect Google' : 'Connect Google'}</Button>
+      <details className="fl-google-access-help"><summary>How access works</summary><p>Use the Google account that already manages your salon. Google asks you to allow Business Profile access. You don’t need to invite anyone from Florrie or share a password. You can disconnect here whenever you choose.</p></details>
     </>}
     {status?.connected && <div className="fl-studio-actions">
       <Button variant="quiet" disabled={disabled} onClick={() => load()}>Refresh from Google</Button>
@@ -140,7 +153,7 @@ export default function GoogleReviews({ ownerId, salonName }) {
         setData(null); dataLocation.current = null; setEditor(null); setChoosingBusiness(false);
         await load(run, true);
       })}><strong>{l.title}{l.name === status.location?.name ? ' (current profile)' : ''}</strong><small>{l.address || 'No address supplied by Google'}</small></button>)}
-      {!locations.length && !error && !disabled && <p>No Business Profiles found in this Google account. Try the account you use to manage your salon on Google.</p>}
+      {!locations.length && !error && !disabled && <p>No Business Profiles found in this Google account. Choose another account you already use to manage your salon, or create your profile on Google.</p>}
       <div className="fl-studio-actions">
         <Button variant="secondary" disabled={disabled} onClick={() => act(connect)}>Use another Google account</Button>
         {status.location && <Button variant="quiet" disabled={disabled} onClick={() => { setChoosingBusiness(false); setError(''); }}>Keep current business</Button>}

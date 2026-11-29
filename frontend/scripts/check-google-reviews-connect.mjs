@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { build } from 'esbuild';
 import { launch } from './lib/browser.mjs';
+import { webkit } from '@playwright/test';
 
 const root = new URL('../', import.meta.url).pathname;
 const bundle = await build({
@@ -58,7 +59,7 @@ const bundle = await build({
 });
 const server=http.createServer((req,res)=>{const js=req.url==='/fixture.js';res.setHeader('content-type',js?'text/javascript':'text/html');res.end(js?bundle.outputFiles[0].text:'<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script src="/fixture.js"></script>');});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-const browser=await launch();
+const browser=process.env.FLORRIE_TEST_BROWSER==='webkit'?await webkit.launch():await launch();
 try {
   const page=await browser.newPage({viewport:{width:390,height:844}}),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -68,8 +69,11 @@ try {
   const connected=()=>{fixture.status={available:true,connected:true,location:fixture.locations[0]};};
   const ready=()=>page.getByRole('button',{name:'Change business',exact:true}).waitFor();
 
-  await start();await page.getByText('Connect the Google account that manages Salon A, then choose its Business Profile.',{exact:true}).waitFor();
-  await page.getByRole('button',{name:'Connect Google Business Profile',exact:true}).click();
+  await start();await page.getByText('Bring Salon A’s Google reviews into Florrie.',{exact:true}).waitFor();
+  await page.getByText('How access works',{exact:true}).click();
+  await page.getByText('You don’t need to invite anyone from Florrie or share a password.',{exact:false}).waitFor();
+  assert.equal(await page.getByRole('list',{name:'Connect your Google reviews'}).locator('li').count(),3);
+  await page.getByRole('button',{name:'Connect Google',exact:true}).click();
   await page.waitForFunction(()=>fixture.opened.length===1);
   assert.equal(await page.evaluate(()=>fixture.requests.find(r=>r.path==='/connect').search),'?platform=native');
   await page.evaluate(()=>{fixture.status={available:true,connected:true};for(const callback of fixture.listeners)callback();});
@@ -110,9 +114,15 @@ try {
   await page.getByText('My edited wording',{exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>fixture.requests.filter(r=>r.path.endsWith('/reply')).map(r=>r.body.text)),['My edited wording','My edited wording']);
   await page.getByRole('button',{name:'Disconnect reviews',exact:true}).click();
-  await page.getByRole('button',{name:'Connect Google Business Profile',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Connect Google',exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/disconnect').length),1);
   assert.equal(await page.getByText('Review for North Studio',{exact:true}).count(),0);
+
+  await start(()=>{fixture.status={available:false,connected:false};});
+  await page.getByText('Google connection coming soon',{exact:true}).waitFor();
+  await page.getByRole('link',{name:'Set up my review link'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Connect Google',exact:true}).count(),0);
+  assert.equal(await page.evaluate(()=>fixture.requests.some(r=>r.path==='/connect')),false,'platform approval does not start a broken customer connection');
 
   await start(()=>{fixture.status={available:true,connected:true};fixture.locations=[];});
   await page.getByText('No Business Profiles found in this Google account.',{exact:false}).waitFor();
@@ -122,7 +132,7 @@ try {
 
   await start(()=>{fixture.status={available:true,connected:false,reconnect_required:true,check_error:'Reconnect Google to continue.'};});
   await page.getByRole('button',{name:'Reconnect Google',exact:true}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Connect Google Business Profile',exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Connect Google',exact:true}).count(),0);
   await page.getByRole('button',{name:'Reconnect Google',exact:true}).click();await page.waitForFunction(()=>fixture.opened.length===1);
   await start(()=>{fixture.status={available:true,connected:true,location:fixture.locations[0],check_error:'Google connections need attention from Florrie. Try again later.'};});
   await page.getByRole('alert').filter({hasText:'need attention from Florrie'}).waitFor();
@@ -138,21 +148,21 @@ try {
   await page.evaluate(()=>fixture.holdDraft=true);await page.getByRole('button',{name:'Draft a reply',exact:true}).click();
   await page.waitForFunction(()=>!!fixture.finishDraft);
   await page.evaluate(()=>{fixture.owner='salon-b';fixture.status={available:true,connected:false};fixture.mount();});
-  await page.getByText('Connect the Google account that manages Salon B, then choose its Business Profile.',{exact:true}).waitFor();
+  await page.getByText('Bring Salon B’s Google reviews into Florrie.',{exact:true}).waitFor();
   await page.evaluate(()=>fixture.finishDraft());
   assert.equal(await page.getByRole('textbox',{name:'Google review reply',exact:true}).count(),0,'late reply draft stays out of the next salon');
-  assert.ok(await page.getByRole('button',{name:'Connect Google Business Profile',exact:true}).isEnabled());
+  assert.ok(await page.getByRole('button',{name:'Connect Google',exact:true}).isEnabled());
 
   await start(connected);await page.getByText('Review for North Studio',{exact:true}).waitFor();
   await page.evaluate(()=>fixture.holdSession=true);await page.getByRole('button',{name:'Draft a reply',exact:true}).click();
   await page.waitForFunction(()=>!!fixture.finishSession);
   await page.evaluate(()=>{fixture.holdSession=false;fixture.owner='salon-b';fixture.status={available:true,connected:false};fixture.mount();});
-  await page.getByText('Connect the Google account that manages Salon B, then choose its Business Profile.',{exact:true}).waitFor();
+  await page.getByText('Bring Salon B’s Google reviews into Florrie.',{exact:true}).waitFor();
   await page.evaluate(()=>fixture.finishSession());
   assert.equal(await page.evaluate(()=>fixture.requests.some(r=>r.path.endsWith('/draft'))),false,'late authentication cannot dispatch an old-salon action');
 
-  await page.clock.install();await start();await page.getByRole('button',{name:'Connect Google Business Profile',exact:true}).waitFor();
-  await page.evaluate(()=>fixture.holdSession=true);await page.getByRole('button',{name:'Connect Google Business Profile',exact:true}).click();
+  await page.clock.install();await start();await page.getByRole('button',{name:'Connect Google',exact:true}).waitFor();
+  await page.evaluate(()=>fixture.holdSession=true);await page.getByRole('button',{name:'Connect Google',exact:true}).click();
   await page.clock.runFor(15001);await page.getByRole('alert').filter({hasText:'Sign-in took too long'}).waitFor();
   await page.evaluate(()=>fixture.finishSession());await page.clock.runFor(1);
   assert.equal(await page.evaluate(()=>fixture.requests.some(r=>r.path==='/connect')),false,'timed-out auth cannot open OAuth later');

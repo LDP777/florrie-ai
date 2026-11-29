@@ -7,6 +7,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { createGoogleReviews, reviewFingerprint } from '../services/google-reviews.js';
 import { buildVoiceGuide } from '../services/voice-profile.js';
 import { readReviewRequestSettings, saveReviewRequestSettings } from '../services/review-request-settings.js';
+import { peekOAuthStateClaims } from '../lib/oauth-state.js';
 
 const router=Router();
 router.use((req,res,next)=>{res.set('Cache-Control','no-store');next();});
@@ -20,11 +21,24 @@ router.get('/status',requireAuth,handle(req=>service.status(req.beautician.id)))
 router.get('/connect',requireAuth,handle(async req=>({url:await service.connect(req.beautician.id,req.query.platform==='native')})));
 router.get('/callback',async(req,res)=>{
   res.set('Cache-Control','no-store');
+  res.set('Referrer-Policy','no-referrer');
+  // These unverified claims select only the return screen. The service still
+  // verifies the signed, single-use state before exchanging or saving access.
+  const presentation=peekOAuthStateClaims(req.query.state);
+  const nativeReturn=presentation.purpose==='google-reviews' && presentation.native===true;
+  const finish=(outcome,native=nativeReturn)=>{
+    if(!native) return res.redirect(`${process.env.FRONTEND_URL}/reviews?google=${outcome}`);
+    const title=outcome==='connected'?'Google connected':outcome==='cancelled'?'Connection cancelled':'Google connection not completed';
+    const message=outcome==='connected'
+      ?'Close this browser to return to Florrie and choose your business.'
+      :'Close this browser to return to Florrie. You can try again from Google reviews.';
+    return res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body><h1>${title}</h1><p>${message}</p></body></html>`);
+  };
+  if(req.query.error) return finish(req.query.error==='access_denied'?'cancelled':'retry');
   try {
     const result=await service.callback(req.query.code,req.query.state);
-    if(result.native) return res.type('html').send('<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Google connected</title><body><h1>Google connected</h1><p>Close this browser to return to Florrie and choose your business.</p></body></html>');
-    res.redirect(`${process.env.FRONTEND_URL}/reviews?google=connected`);
-  } catch {res.redirect(`${process.env.FRONTEND_URL}/reviews?google=retry`);}
+    return finish('connected',result.native);
+  } catch {return finish('retry');}
 });
 router.get('/locations',requireAuth,handle(async req=>({locations:await service.locations(req.beautician.id)})));
 router.post('/location',requireAuth,handle(async req=>({location:await service.selectLocation(req.beautician.id,req.body.name)})));

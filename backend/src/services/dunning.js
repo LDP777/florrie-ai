@@ -18,17 +18,21 @@
  * payment_failed_at is a NEW column (migration 20260902_backend027). The
  * migrations are applied by hand, so the code must work whether or not the
  * column exists yet: the status update and the marker update are two separate
- * writes, and a missing column only costs the marker, never the status.
+ * writes for failures; recovery writes both atomically with a status-only
+ * fallback when the marker column is absent.
  */
 import * as Sentry from '@sentry/node';
+import Stripe from 'stripe';
 import { supabase } from '../config.js';
 import logger from '../lib/logger.js';
-import { internalStatusFor } from '../lib/subscription-status.js';
+import { internalStatusFor, isCardlessDraft } from '../lib/subscription-status.js';
 import { isMissingColumnError } from '../lib/junk-classifier.js';
 import { prepareInvoicePaymentFailure, deliverBillingNotice } from './billing-notices.js';
 
 export const BILLING_PAGE_PATH = '/pricing';
 export const GRACE_DAYS = 7;
+const stripe = process.env.STRIPE_SECRET_KEY
+  ? new Stripe(process.env.STRIPE_SECRET_KEY, { timeout: 15000, maxNetworkRetries: 1 }) : null;
 
 function idOf(ref) {
   if (!ref) return null;
@@ -169,8 +173,8 @@ export async function handleInvoicePaymentFailed(invoice, { eventType = 'invoice
 
 /**
  * invoice.paid / invoice.payment_succeeded
- * The card went through (first payment or a retry): back to 'active', and the
- * failure marker is cleared so the grace period clock stops.
+ * Confirm the latest invoice is paid and the subscription is still active
+ * before clearing the failure marker and restoring access.
  */
 export async function handleInvoicePaid(invoice, { eventType = 'invoice.paid', strict = false } = {}) {
   const beautician = await findBeauticianForInvoice(invoice, { strict });
@@ -179,13 +183,43 @@ export async function handleInvoicePaid(invoice, { eventType = 'invoice.paid', s
     return { handled: false, reason: 'no_beautician' };
   }
 
-  const statusResult = await writeStatus(beautician.id, 'active', invoice?.id, eventType);
-  if (strict && !statusResult.ok) throw new Error('Subscription status write failed');
-  const marker = await writeMarker(beautician.id, null, eventType);
-  if (strict && !marker.written && !marker.missing) throw new Error('Subscription failure marker write failed');
+  // Webhooks can arrive out of order. A paid invoice from a previous cycle
+  // must not clear a newer failure or reopen a cancelled subscription.
+  if (!stripe || !invoice?.id || !beautician.subscription_stripe_id) throw new Error('Could not verify subscription recovery');
+  const [currentInvoice, subscription] = await Promise.all([
+    stripe.invoices.retrieve(invoice.id),
+    stripe.subscriptions.retrieve(beautician.subscription_stripe_id),
+  ]);
+  const invoiceSubscription = idOf(currentInvoice?.subscription) || idOf(currentInvoice?.parent?.subscription_details?.subscription);
+  if (currentInvoice?.id !== invoice.id || invoiceSubscription !== beautician.subscription_stripe_id
+    || idOf(currentInvoice?.customer) !== beautician.stripe_customer_id
+    || subscription?.id !== beautician.subscription_stripe_id || idOf(subscription?.customer) !== beautician.stripe_customer_id) {
+    throw new Error('Subscription recovery ownership could not be verified');
+  }
+  if (!['active', 'trialing'].includes(subscription.status) || isCardlessDraft(subscription)
+    || idOf(subscription.latest_invoice) !== currentInvoice.id
+    || currentInvoice.status !== 'paid' || currentInvoice.paid !== true || currentInvoice.amount_remaining !== 0) {
+    return { handled: false, reason: 'subscription_not_recovered' };
+  }
+
+  // Clear status and grace together, only while the same billing connection
+  // and local state are still on file. An in-flight cancellation wins.
+  const recover = patch => supabase.from('beauticians').update(patch)
+    .eq('id', beautician.id).eq('subscription_stripe_id', beautician.subscription_stripe_id)
+    .eq('stripe_customer_id', beautician.stripe_customer_id)
+    .eq('subscription_status', beautician.subscription_status).select('id');
+  let result = await recover({ subscription_status: 'active', payment_failed_at: null });
+  let marker = { written: true };
+  if (isMissingColumnError(result.error)) {
+    result = await recover({ subscription_status: 'active' });
+    marker = { written: false, missing: true };
+    logger.warn({ beauticianId: beautician.id, eventType }, 'dunning: beauticians.payment_failed_at is missing, skipping the marker (apply migration 20260902_backend027)');
+  }
+  if (result.error) throw new Error('Subscription recovery could not be saved');
+  if (!result.data?.length) return { handled: false, reason: 'billing_state_changed' };
 
   logger.info({ beauticianId: beautician.id, invoiceId: invoice?.id, marker }, 'dunning: subscription invoice paid');
-  return { handled: true, beauticianId: beautician.id, status: statusResult.status, statusWritten: statusResult.ok, marker };
+  return { handled: true, beauticianId: beautician.id, status: 'active', statusWritten: true, marker };
 }
 
 export const DUNNING_EVENT_TYPES = ['invoice.payment_failed', 'invoice.paid', 'invoice.payment_succeeded'];

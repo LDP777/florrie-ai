@@ -1865,7 +1865,7 @@ router.post('/webhook', async (req, res) => {
       case 'invoice.payment_failed':
       case 'invoice.paid':
       case 'invoice.payment_succeeded': {
-        await handleDunningEvent(event);
+        await handleDunningEvent(event, { strict: true });
         break;
       }
 

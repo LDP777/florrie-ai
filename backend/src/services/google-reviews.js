@@ -30,7 +30,11 @@ export function createGoogleReviews({ db, fetchImpl=fetch, env=process.env }) {
     if(!response.ok) {
       if(url==='https://oauth2.googleapis.com/token' && ['invalid_client','unauthorized_client'].includes(body?.error)) throw problem('Google connections need attention from Florrie. Try again later.');
       if(response.status===401 || (url==='https://oauth2.googleapis.com/token' && body?.error==='invalid_grant')) throw reconnectProblem();
-      throw problem(response.status===403 ? 'Google has not allowed access to these reviews. Check API access and your Business Profile permissions.' : 'Google could not complete this request. Try again.');
+      const reasons=Array.isArray(body?.error?.details)?body.error.details.map(detail=>detail?.reason):[];
+      if(response.status===403 && reasons.some(reason=>['SERVICE_DISABLED','CONSUMER_INVALID','API_KEY_SERVICE_BLOCKED'].includes(reason))) {
+        throw problem('Florrie’s Google connection needs attention. Please try again later.');
+      }
+      throw problem(response.status===403 ? 'Google could not open this Business Profile. Check that you chose an account that manages it, or contact Florrie for help.' : 'Google could not complete this request. Try again.');
     }
     return body;
   }
@@ -92,7 +96,7 @@ export function createGoogleReviews({ db, fetchImpl=fetch, env=process.env }) {
     ready,
     publishingContext: context,
     async status(owner) {
-      if(!ready()) return {available:false,connected:false,reason:'Google review connections are awaiting setup. You can still use your Google review request link.'};
+      if(!ready()) return {available:false,connected:false,reason:'Florrie is finishing Google setup. You can still collect reviews with your review link.'};
       const saved=await row(owner);
       const status={available:true,connected:!!saved?.tokens,location:saved?.location_name?{name:saved.location_name,title:'Your Google Business Profile'}:null};
       if(saved?.tokens) {

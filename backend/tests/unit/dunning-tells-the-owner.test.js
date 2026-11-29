@@ -30,7 +30,7 @@ const fakeStripe = {
   },
   paymentIntents: { retrieve: async () => ({ status: 'succeeded' }) },
   customers: { create: async () => ({ id: 'cus_1' }) },
-  subscriptions: { create: async () => ({ id: 'sub_1' }) },
+  subscriptions: { create: async () => ({ id: 'sub_1' }), retrieve: vi.fn(async id => structuredClone(liveSubscriptions.get(id))) },
   invoices: { retrieve: async id => structuredClone(liveInvoices.get(id)) },
 };
 vi.mock('stripe', () => ({
@@ -41,7 +41,8 @@ vi.mock('stripe', () => ({
 const db = { beauticians: [], stripe_events: [], billing_notices: [] };
 const schema = { paymentFailedAtExists: true };
 const liveInvoices = new Map();
-let noticeSeq=0, missingReceipt=false;
+const liveSubscriptions = new Map();
+let noticeSeq=0, missingReceipt=false, ownerDatabaseFailure=null;
 
 function makeBuilder(table) {
   const preds = [];
@@ -49,6 +50,7 @@ function makeBuilder(table) {
   let inserted = null;
   const rows = () => (db[table] || []).filter(r => preds.every(p => p(r)));
   const settle = () => {
+    if(table==='beauticians' && ownerDatabaseFailure===(pending?'write':'read')) return {data:null,error:{code:'08006',message:'Temporary database failure'}};
     if (pending) {
       // PostgREST: an unknown column anywhere in the payload rejects the
       // WHOLE update, resolved as { data: null, error }.
@@ -80,8 +82,8 @@ function makeBuilder(table) {
     insert(p) { inserted = { ...p }; return b; },
     eq(c, v) { preds.push(r => (c === 'data->billing_claim->>token' ? r.data?.billing_claim?.token : r[c]) === v); return b; },
     is(c, v) { return b.eq(c, v); },
-    maybeSingle() { const s = settle(); return Promise.resolve({ data: s.data?.[0] || null, error: s.error }); },
-    single() { const s = settle(); return Promise.resolve({ data: s.data?.[0] || null, error: s.error }); },
+    maybeSingle() { const s = settle(); return Promise.resolve({ data: structuredClone(s.data?.[0] || null), error: s.error }); },
+    single() { const s = settle(); return Promise.resolve({ data: structuredClone(s.data?.[0] || null), error: s.error }); },
     then(res) { return Promise.resolve(settle()).then(res); },
   };
   return b;
@@ -162,7 +164,7 @@ const invoice = (overrides = {}) => ({
   ...overrides,
 });
 const paymentFailed = (inv = invoice()) => ({ type: 'invoice.payment_failed', data: { object: inv } });
-const paid = (inv = invoice()) => ({ type: 'invoice.paid', data: { object: inv } });
+const paid = (inv = invoice({status:'paid',paid:true,amount_remaining:0})) => ({ type: 'invoice.paid', data: { object: inv } });
 
 const stored = () => db.beauticians.find(b => b.id === 'biz-1');
 
@@ -179,7 +181,10 @@ beforeEach(() => {
     payment_failed_at: null,
   }];
   db.stripe_events = [];
-  db.billing_notices=[];liveInvoices.clear();noticeSeq=0;missingReceipt=false;
+  db.billing_notices=[];liveInvoices.clear();noticeSeq=0;missingReceipt=false;ownerDatabaseFailure=null;
+  liveSubscriptions.clear();
+  liveSubscriptions.set('sub_ellie',{id:'sub_ellie',customer:'cus_ellie',status:'active',latest_invoice:'in_1'});
+  fakeStripe.subscriptions.retrieve.mockReset().mockImplementation(async id=>structuredClone(liveSubscriptions.get(id)));
   schema.paymentFailedAtExists = true;
   sentryMessages.length = 0;
   sentryExceptions.length = 0;
@@ -279,6 +284,13 @@ describe('invoice.payment_failed, column present', () => {
     expect(stored().subscription_status).toBe('active');expect(stored().payment_failed_at).toBeNull();
     expect(emails).toHaveLength(0);expect(db.billing_notices).toHaveLength(0);
   });
+  it.each(['/api/stripe/webhook','/api/billing/webhook'])('retries a failed status write at %s before sending the notice',async path=>{
+    ownerDatabaseFailure='write';const ev={...paymentFailed(),id:'evt_failed_write'};
+    expect((await sendEvent(ev,path)).status).toBe(503);
+    expect(db.stripe_events.find(x=>x.id===ev.id).processed_at).toBeNull();expect(emails).toHaveLength(0);
+    ownerDatabaseFailure=null;expect((await sendEvent(ev,path)).status).toBe(200);
+    expect(stored().subscription_status).toBe('past_due');expect(emails).toHaveLength(1);
+  });
   it('ignores failures and recoveries belonging to an old subscription',async()=>{
     stored().subscription_stripe_id='sub_new';
     await sendEvent(paymentFailed());expect(stored().subscription_status).toBe('active');
@@ -325,7 +337,7 @@ describe('invoice.paid, column present', () => {
   });
 
   it('invoice.payment_succeeded does the same', async () => {
-    await sendEvent({ type: 'invoice.payment_succeeded', data: { object: invoice() } });
+    await sendEvent({ type: 'invoice.payment_succeeded', data: { object: invoice({status:'paid',paid:true,amount_remaining:0}) } });
     expect(stored().subscription_status).toBe('active');
     expect(stored().payment_failed_at).toBeNull();
   });
@@ -333,6 +345,67 @@ describe('invoice.paid, column present', () => {
   it('sends no email: good news needs no dunning notice', async () => {
     await sendEvent(paid());
     expect(emails).toHaveLength(0);
+  });
+
+  it.each(['/api/stripe/webhook','/api/billing/webhook'])('keeps a newer failed renewal when an earlier paid invoice arrives at %s',async path=>{
+    liveSubscriptions.set('sub_ellie',{id:'sub_ellie',customer:'cus_ellie',status:'past_due',latest_invoice:'in_new'});
+    const started=stored().payment_failed_at;
+    expect((await sendEvent(paid(),path)).status).toBe(200);
+    expect(stored().subscription_status).toBe('past_due');expect(stored().payment_failed_at).toBe(started);
+  });
+  it('ignores an older invoice even while the current subscription is active',async()=>{
+    liveSubscriptions.get('sub_ellie').latest_invoice={id:'in_new'};
+    await sendEvent(paid());expect(stored().subscription_status).toBe('past_due');
+    expect(stored().payment_failed_at).toBe('2026-08-30T09:00:00.000Z');
+  });
+  it.each(['canceled','unpaid','paused','incomplete_expired'])('does not reopen a %s subscription',async status=>{
+    liveSubscriptions.get('sub_ellie').status=status;
+    stored().subscription_status='cancelled';await sendEvent(paid());
+    expect(stored().subscription_status).toBe('cancelled');expect(stored().payment_failed_at).not.toBeNull();
+  });
+  it('requires the invoice to be paid at Stripe, not just in the event',async()=>{
+    liveInvoices.set('in_1',invoice());
+    await sendEvent(paid());expect(stored().subscription_status).toBe('past_due');
+    expect(stored().payment_failed_at).not.toBeNull();
+  });
+  it('recovers only after the latest renewal is actually paid',async()=>{
+    liveSubscriptions.get('sub_ellie').status='past_due';
+    await sendEvent(paymentFailed());
+    liveInvoices.set('in_1',invoice({status:'paid',paid:true,amount_remaining:0}));
+    liveSubscriptions.get('sub_ellie').status='active';
+    expect((await sendEvent(paid())).status).toBe(200);
+    expect(stored()).toMatchObject({subscription_status:'active',payment_failed_at:null});
+  });
+  it('retries a provider outage without granting access or clearing the failure',async()=>{
+    fakeStripe.subscriptions.retrieve.mockRejectedValueOnce(new Error('Stripe unavailable'));
+    const ev={...paid(),id:'evt_paid_retry'};
+    expect((await sendEvent(ev)).status).toBe(503);
+    expect(stored().subscription_status).toBe('past_due');expect(stored().payment_failed_at).not.toBeNull();
+    expect(db.stripe_events.find(x=>x.id===ev.id).processed_at).toBeNull();
+    expect((await sendEvent(ev)).status).toBe(200);
+    expect(stored().payment_failed_at).toBeNull();
+  });
+  it('does not recover a different customer returned by Stripe',async()=>{
+    liveSubscriptions.get('sub_ellie').customer='cus_other';
+    expect((await sendEvent(paid())).status).toBe(503);
+    expect(stored().subscription_status).toBe('past_due');expect(stored().payment_failed_at).not.toBeNull();
+  });
+  it.each(['/api/stripe/webhook','/api/billing/webhook'])('keeps a failed owner lookup retryable at %s',async path=>{
+    ownerDatabaseFailure='read';const ev={...paid(),id:'evt_owner_read'};
+    expect((await sendEvent(ev,path)).status).toBe(503);
+    expect(db.stripe_events.find(x=>x.id===ev.id).processed_at).toBeNull();expect(stored().subscription_status).toBe('past_due');
+    ownerDatabaseFailure=null;expect((await sendEvent(ev,path)).status).toBe(200);
+    expect(stored().subscription_status).toBe('active');expect(stored().payment_failed_at).toBeNull();
+  });
+  it.each(['cancel','replace'])('does not overwrite a local %s while Stripe is being checked',async change=>{
+    fakeStripe.subscriptions.retrieve.mockImplementationOnce(async()=>{
+      if(change==='cancel')stored().subscription_status='cancelled';
+      else stored().subscription_stripe_id='sub_new';
+      return structuredClone(liveSubscriptions.get('sub_ellie'));
+    });
+    await sendEvent(paid());
+    expect(stored().subscription_status).toBe(change==='cancel'?'cancelled':'past_due');
+    expect(stored().payment_failed_at).not.toBeNull();
   });
 });
 

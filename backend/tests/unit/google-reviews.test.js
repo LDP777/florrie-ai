@@ -60,6 +60,10 @@ describe('each salon can recover its own Google connection',()=>{
   expect(status).toMatchObject({connected:true,check_error:'Google connections need attention from Florrie. Try again later.'});
   expect(status.reconnect_required).toBeUndefined();
  });
+ it.each(['SERVICE_DISABLED','CONSUMER_INVALID','API_KEY_SERVICE_BLOCKED'])('keeps platform %s failures out of the artist setup instructions',async reason=>{
+  seed();network.mockResolvedValue(ok({error:{details:[{reason}]}},403));
+  expect(await service.status(owner)).toMatchObject({connected:true,check_error:'Florrie’s Google connection needs attention. Please try again later.'});
+ });
  it('only saves a selected business for the owner who authorised its account',async()=>{
   seed();seed(other);const untouched={...rows[1]};
   network.mockResolvedValueOnce(ok({accounts:[{name:'accounts/12'}]})).mockResolvedValueOnce(ok({locations:[{name:'locations/56',title:'Chosen salon'}]}));
