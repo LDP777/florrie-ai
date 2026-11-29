@@ -744,6 +744,19 @@ describe('the owner records a patch test she did in the chair', () => {
     beautician: { id: BIZ, patch_test_expiry_months: 6 }, body,
   });
 
+  it.each(['reaction', 'fail'])('keeps an owner-recorded %s visible for review across booking and owner checks', async result => {
+    seedTheBookingSheMoved();
+    expect((await record({ client_id: SOPHIE, test_date: day(-1), result })).status).toBe(201);
+    const evidence = await patchTestEvidence(fakeSupabase, BIZ, SOPHIE, { asOf: at(21) });
+    expect(evidence).toMatchObject({ ok: false, kind: 'adverse' });
+    expect(patchTestStance(evidence)).toMatchObject({ status: 'reaction', askOwner: true, tellClient: false });
+    expect((await manage()).body.patchTest).toMatchObject({ certainty: 'adverse', ask: 'owner' });
+    const alerts = await run(appointmentsRouter, 'get', '/patch-test-alerts', {
+      beautician: { id: BIZ, patch_test_expiry_months: 6 },
+    });
+    expect(alerts.body.alerts).toEqual([expect.objectContaining({ client_id: SOPHIE, reason: 'reaction_on_record' })]);
+  });
+
   it('writes a row against columns that exist, which nothing has managed before', async () => {
     const res = await record({ client_id: SOPHIE, test_date: day(-19) });
     expect(res.status).toBe(201);
@@ -1087,6 +1100,32 @@ describe('an established regular whose history predates Florrie', () => {
  * one of them, and for her the sentence is true and she can act on it.
  * ------------------------------------------------------------------------- */
 describe('SAFETY: a true first timer is still told, exactly as before', () => {
+  it('keeps a pending requirement attached to the treatment unbooked until a slot is confirmed', async () => {
+    seedTheBookingSheMoved();
+    db.patch_tests.push({ id: 'required-test', beautician_id: BIZ, client_id: SOPHIE,
+      status: 'pending', result: 'pending', appointment_id: 'appt-moved', confirmed_at: null, test_date: null });
+    const evidence = await patchTestEvidence(fakeSupabase, BIZ, SOPHIE, { asOf: at(21) });
+    expect(evidence).toMatchObject({ ok: false, pending: false });
+    expect(patchTestStance(evidence)).toMatchObject({ status: 'first_timer', tellClient: true });
+    expect((await manage()).body).toMatchObject({ needsPatchTest: true,
+      patchTest: { certainty: 'never_visited', ask: 'client' } });
+    const alerts = await run(appointmentsRouter, 'get', '/patch-test-alerts', {
+      beautician: { id: BIZ, patch_test_expiry_months: 6 },
+    });
+    expect(alerts.body.alerts[0].reason).toBe('never_been_in');
+  });
+
+  it.each(['cancelled', 'no_show', 'missing', 'foreign'])('does not suppress the booking action for a %s patch-test visit', async status => {
+    seedTheBookingSheMoved();
+    db.patch_tests.push({ id: 'required-test', beautician_id: BIZ, client_id: SOPHIE,
+      status: 'pending', result: 'pending', appointment_id: 'patch-visit', confirmed_at: at(-1), test_date: null });
+    if (status !== 'missing') db.appointments.push({ id: 'patch-visit', beautician_id: status === 'foreign' ? 'other-salon' : BIZ,
+      client_id: SOPHIE, status: status === 'foreign' ? 'confirmed' : status, starts_at: at(3) });
+    const evidence = await patchTestEvidence(fakeSupabase, BIZ, SOPHIE, { asOf: at(21) });
+    expect(evidence).toMatchObject({ ok: false, pending: false });
+    expect((await manage()).body.needsPatchTest).toBe(true);
+  });
+
   it('total_visits 0, last_visit_at NULL, no rows: she is told plainly and given the button', async () => {
     const row = db.clients.find(c => c.id === SOPHIE);
     row.total_visits = 0;
