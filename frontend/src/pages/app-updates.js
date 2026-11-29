@@ -5,6 +5,27 @@ export const APP_UPDATES = [
     date: '2026-11-29',
     changes: [
       {
+        id: 'private-content-photos',
+        title: 'Private photos while you prepare',
+        description: 'Photos you upload to Content stay private while you draft. Florrie prepares a temporary photo link when you use them in an approved post.',
+        to: '/content', linkLabel: 'Open Content',
+        commits: ['62810c7'],
+      },
+      {
+        id: 'subscription-charge-notices',
+        title: 'Know before your plan renews',
+        description: 'Get an email before a planned subscription charge and confirmation when you cancel. Each email has a link to manage your plan.',
+        to: '/settings?section=account', linkLabel: 'Open account settings',
+        commits: ['62810c7'],
+      },
+      {
+        id: 'account-deletion-progress',
+        title: 'Follow your account deletion',
+        description: 'Deleting your account closes access straight away. A progress page shows whether cleanup is finished or still needs attention.',
+        to: '/settings?section=account', linkLabel: 'Open account settings',
+        commits: ['62810c7'],
+      },
+      {
         id: 'your-ai-permission',
         title: 'Choose when Florrie can use AI',
         description: 'A simple choice lets you allow AI replies, suggestions and content. Change it in Settings whenever you like. Your diary, reminders and manual messages stay available.',
