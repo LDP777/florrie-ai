@@ -68,7 +68,7 @@ const bundle = await build({
     b.onLoad({ filter: /.*/, namespace: 'page' }, args => ({ contents: `import React from 'react';export default ()=>React.createElement('h1',null,${JSON.stringify(args.path)});`, loader: 'js', resolveDir: root }));
     b.onResolve({ filter: /FlorrieEffects\.jsx$/ }, args => ({ path: args.path, namespace: 'component' }));
     b.onResolve({ filter: /^\.\/(components|contexts)\// }, args => ['/Button.jsx', '/ClientPrivacyContext.jsx', '/SalonAccessClosed.jsx'].some(path => args.path.endsWith(path)) ? undefined : ({ path: args.path, namespace: 'component' }));
-    b.onLoad({ filter: /.*/, namespace: 'component' }, () => ({ contents: 'export const FlorrieOrb=()=>null;export const iconName=x=>x;export const CoachProvider=({children})=>children;export default ({children})=>children||null;', loader: 'js' }));
+    b.onLoad({ filter: /.*/, namespace: 'component' }, () => ({ contents: 'export const FlorrieOrb=()=>null;export const iconName=x=>x;export const CoachProvider=({children})=>children;export const AiPermissionProvider=({children})=>children;export default ({children})=>children||null;', loader: 'js' }));
   } }],
 });
 const assets = Object.fromEntries(bundle.outputFiles.map(file => ['/' + file.path.split('/').pop(), file.text]));

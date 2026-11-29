@@ -1,5 +1,6 @@
 import './styles/ai-permission.css';
 import { AiPermissionProvider } from './contexts/AiPermissionContext.jsx';
+import AiDataPermission from './components/AiDataPermission.jsx';
 import './styles/client-privacy.css';
 import { ClientPrivacyProvider, ClientPrivacyToggle, ClientPrivacyStatus } from './contexts/ClientPrivacyContext.jsx';
 import { FlorrieOrb } from './components/ui/FlorrieEffects.jsx';
@@ -188,6 +189,7 @@ const DOOR = {
 };
 
 function TrialExpiredScreen({ onSignOut, variant = 'trial' }) {
+  const navigate = useNavigate();
   const iosNative = isIOSNative();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState(null);
@@ -256,6 +258,7 @@ function TrialExpiredScreen({ onSignOut, variant = 'trial' }) {
             </a>
           </>
         )}
+        <Button variant="quiet" fullWidth onClick={() => navigate('/settings?section=ai')}>AI permission</Button>
         <button className="fl-tap"
           onClick={onSignOut}
           style={{ background: 'none', border: 'none', color: 'var(--text-muted, #6B5D54)', fontSize: 13, cursor: 'pointer', padding: 8 }}
@@ -522,6 +525,13 @@ function OwnerApp() {
   // Account recovery must remain available after a plan ends. This does not
   // grant access to the diary or any other subscription-controlled route.
   if (door && location.pathname !== '/update-password') {
+    if (location.pathname === '/settings' && new URLSearchParams(location.search).get('section') === 'ai') {
+      return <ErrorBoundary><main style={{ maxWidth: 440, margin: '0 auto', padding: 'max(24px, env(safe-area-inset-top)) 18px 24px' }}>
+        <Button variant="quiet" onClick={() => navigate('/')}>Back to account</Button>
+        <AiPermissionProvider key={`${beautician.auth_id}:${beautician.id}`} owner={beautician}><AiDataPermission /></AiPermissionProvider>
+        <Button variant="quiet" onClick={async () => { await supabase.auth.signOut(); setSession(null); }}>Sign out</Button>
+      </main></ErrorBoundary>;
+    }
     return (
       <TrialExpiredScreen
         variant={door}

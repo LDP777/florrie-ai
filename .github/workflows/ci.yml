@@ -87,6 +87,8 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
         working-directory: frontend
       - run: node frontend/scripts/check-ai-permission.mjs
+      - run: node scripts/check-password-recovery.mjs
+        working-directory: frontend
       - run: npm run check:content:v2 --workspace frontend
         env:
           VISUAL_OUTPUT_DIR: ${{ github.workspace }}/frontend/test-results/content-v2
@@ -101,8 +103,6 @@ jobs:
       - run: npm run check:privacy:browser --workspace frontend
       - run: npm run check:channels --workspace frontend
       - run: npm run check:recovery:browser --workspace frontend
-      - run: node scripts/check-password-recovery.mjs
-        working-directory: frontend
       - run: node scripts/check-signup-confirmation.mjs
         working-directory: frontend
       - run: node scripts/check-booking-identity.mjs

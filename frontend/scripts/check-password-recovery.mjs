@@ -26,10 +26,10 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><BrowserRou
 const result=await build({stdin:{contents:entry,resolveDir:root,loader:'jsx'},bundle:true,write:false,format:'iife',jsx:'automatic',define:{'process.env.NODE_ENV':'"test"'}});
 const actualAppEntry=`import React from 'react';import {createRoot} from 'react-dom/client';import {BrowserRouter} from 'react-router-dom';import App from './src/App.jsx';
 ${entry.slice(entry.indexOf('window.fixture='),entry.indexOf('function Harness'))}
-window.fetch=async()=>({ok:true,json:async()=>({inbox:0,approvals:0})});
+fixture.initialParams=new URLSearchParams(location.search);fixture.aiGranted=true;fixture.aiWrites=[];window.fetch=async(url,options={})=>{if(String(url).includes('/api/auth/ai-permission')){if(options.method==='PUT'){const choice=JSON.parse(options.body);fixture.aiWrites.push(choice);fixture.aiGranted=choice.granted;}return {ok:true,status:200,json:async()=>({permission:{granted:fixture.aiGranted,decided:true,version:'anthropic-2026-11-29',provider:'Anthropic'}})};}return {ok:true,json:async()=>({inbox:0,approvals:0})};};
 createRoot(document.getElementById('root')).render(<React.StrictMode><BrowserRouter><App/></BrowserRouter></React.StrictMode>);`;
 const stubs={
- supabase:`export const supabase={auth:Object.fromEntries(['getSession','onAuthStateChange','updateUser','signOut'].map(name=>[name,(...args)=>window.fixtureAuth[name](...args)]))};export const useBeautician=()=>{const params=new URLSearchParams(location.search);const plans={trial:{subscription_status:'trialing',trial_ends_at:'2020-01-01T00:00:00Z'},cancelled:{subscription_status:'cancelled',subscription_plan:'florrie'},past_due:{subscription_status:'past_due',subscription_plan:'florrie',payment_failed_at:'2020-01-01T00:00:00Z'}};return {beautician:{owner_access_approved:true,id:'fictional-owner',onboarding_completed_at:params.has('newowner')?null:'2026-09-01',subscription_status:'active',...plans[params.get('billing')],...(params.has('deleting')?{account_deletion:{status:'pending'}}:{})}}};`,
+ supabase:`export const supabase={auth:Object.fromEntries(['getSession','onAuthStateChange','updateUser','signOut'].map(name=>[name,(...args)=>window.fixtureAuth[name](...args)]))};export const useBeautician=()=>{const params=window.fixture.initialParams;const plans={trial:{subscription_status:'trialing',trial_ends_at:'2020-01-01T00:00:00Z'},cancelled:{subscription_status:'cancelled',subscription_plan:'florrie'},past_due:{subscription_status:'past_due',subscription_plan:'florrie',payment_failed_at:'2020-01-01T00:00:00Z'}};return {beautician:{owner_access_approved:true,id:'fictional-owner',auth_id:'fictional-owner',onboarding_completed_at:params.has('newowner')?null:'2026-09-01',subscription_status:'active',...plans[params.get('billing')],...(params.has('deleting')?{account_deletion:{status:'pending'}}:{})}}};`,
  config:'export const API_BASE="";',platform:'export const isIOSNative=()=>true;export const isNativeApp=()=>false;',native:'export const hapticTap=()=>{};',voicePref:'export const isVoiceEnabled=()=>true;',theme:'export const useTheme=()=>({});',
 };
 const realApp=await build({stdin:{contents:actualAppEntry,resolveDir:root,loader:'jsx'},bundle:true,write:false,outfile:'app.js',format:'iife',jsx:'automatic',define:{'process.env.NODE_ENV':'"test"','import.meta.env':'{}'},plugins:[{name:'actual-app-recovery',setup(b){
@@ -38,7 +38,7 @@ const realApp=await build({stdin:{contents:actualAppEntry,resolveDir:root,loader
  b.onResolve({filter:/^\.\/pages\/.*\.jsx$/},args=>args.path.endsWith('/UpdatePassword.jsx')?undefined:({path:args.path.split('/').pop().replace('.jsx',''),namespace:'page'}));
  b.onLoad({filter:/.*/,namespace:'page'},args=>({contents:`import React from 'react';export default ()=>React.createElement('h1',null,${JSON.stringify(args.path)});`,loader:'js',resolveDir:root}));
  b.onResolve({filter:/FlorrieEffects\.jsx$/},args=>({path:args.path,namespace:'component'}));
- b.onResolve({filter:/^\.\/(components|contexts)\//},args=>['/Button.jsx','/ClientPrivacyContext.jsx'].some(path=>args.path.endsWith(path))?undefined:({path:args.path,namespace:'component'}));
+ b.onResolve({filter:/^\.\/(components|contexts)\//},args=>['/Button.jsx','/ClientPrivacyContext.jsx','/AiPermissionContext.jsx','/AiDataPermission.jsx'].some(path=>args.path.endsWith(path))?undefined:({path:args.path,namespace:'component'}));
  b.onLoad({filter:/.*/,namespace:'component'},args=>({contents:args.path.endsWith('/AccountDeletionProgress.jsx')?"import React from 'react';export default ()=>React.createElement('h1',null,'Account deletion');":'export const FlorrieOrb=()=>null;export const iconName=x=>x;export const CoachProvider=({children})=>children;export default ({children})=>children||null;',loader:'js',resolveDir:root}));
 }}]});
 // Keep the real owner context and its CSS in the fixture when App imports them.
@@ -50,6 +50,7 @@ const server=http.createServer((req,res)=>{
  res.setHeader('content-type','text/html');res.end(`${real?'<link rel="stylesheet" href="/app.css">':''}<div id="root"></div><script src="${real?'/app.js':'/fixture.js'}"></script>`);
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+if(process.argv.includes('--serve')) {console.log('http://127.0.0.1:'+server.address().port);await new Promise(()=>{});}
 let browser;
 try {
  browser=await launch();const page=await browser.newPage({viewport:{width:390,height:844}}),errors=[];
@@ -151,6 +152,15 @@ try {
   await page.getByRole('heading',{name:heading,exact:true}).waitFor();
   assert.equal(await page.getByRole('heading',{name:'Hub',exact:true}).count(),0,billing+' must retain the ordinary app restriction');
   assert.equal(await page.evaluate(()=>fixture.updates.length),0);
+  await page.goto(origin+'/settings'+query+'&section=ai');
+  await page.getByRole('button',{name:'Turn off AI sharing',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Turn off AI sharing',exact:true}).click();
+  await page.getByText('AI sharing is off.',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>fixture.aiWrites.length),1,billing+' can withdraw AI permission without paying');
+  assert.equal(await page.evaluate(()=>fixture.aiGranted),false);
+  assert.equal(await page.getByRole('button',{name:'Today',exact:true}).count(),0,'permission access must not expose the ordinary app');
+  await page.getByRole('button',{name:'Back to account',exact:true}).click();
+  await page.getByRole('heading',{name:heading,exact:true}).waitFor();
   await page.goto(origin+'/update-password'+query);
   await page.getByRole('heading',{name:'Choose a new password',exact:true}).waitFor({timeout:2000});
   assert.equal(await page.getByRole('heading',{name:heading,exact:true}).count(),0,billing+' must not block account recovery');
