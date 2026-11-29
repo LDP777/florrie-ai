@@ -1,3 +1,4 @@
+import AiDataPermission from '../components/AiDataPermission.jsx';
 import ReplySettingsSummary from '../components/ReplySettingsSummary.jsx';
 import { PrivateText, PrivateSection } from '../contexts/ClientPrivacyContext.jsx';
 import { useState, useEffect, useRef } from 'react';
@@ -1338,6 +1339,7 @@ export default function Settings({ onLogout }) {
       {/* === AI SETTINGS === */}
       {section === 'ai' && (
         <div>
+          <AiDataPermission />
           <ReplySettingsSummary owner={{ ...beautician, autonomy: pendingAutonomy ?? beautician.autonomy }} />
 
           {/* Florrie's autopilot: one control for what proactive messages Florrie

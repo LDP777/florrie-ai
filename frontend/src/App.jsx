@@ -1,3 +1,5 @@
+import './styles/ai-permission.css';
+import { AiPermissionProvider } from './contexts/AiPermissionContext.jsx';
 import './styles/client-privacy.css';
 import { ClientPrivacyProvider, ClientPrivacyToggle, ClientPrivacyStatus } from './contexts/ClientPrivacyContext.jsx';
 import { FlorrieOrb } from './components/ui/FlorrieEffects.jsx';
@@ -531,6 +533,7 @@ function OwnerApp() {
   return (
     <ErrorBoundary>
       <ClientPrivacyProvider>
+      <AiPermissionProvider key={`${beautician?.auth_id}:${beautician?.id}`} owner={beautician}>
       <CoachProvider>
       <div style={{ ...styles.appShell, '--client-privacy-toolbar-height': showNav ? '60px' : '0px' }} className={`app-shell${['/money', '/content', '/updates'].includes(location.pathname) ? ' has-workspace-header' : ''}`}>
         {pastDue && !pastDueLocked && !isIOSNative() && (
@@ -689,6 +692,7 @@ function OwnerApp() {
       <CoachNudge />
       </div>
       </CoachProvider>
+      </AiPermissionProvider>
       </ClientPrivacyProvider>
     </ErrorBoundary>
   );

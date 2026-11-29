@@ -1,3 +1,4 @@
+import { requireAiPermission, sendAiPermissionError } from '../lib/ai-permission.js';
 import { inboxHandoff } from '../lib/inbox-handoff.js';
 import { Router } from 'express';
 import { authorshipAvailable } from '../lib/authorship.js';
@@ -807,7 +808,7 @@ async function recordVoiceMetric({ beauticianId, clientId, draft, sent }) {
  * 3 tap-to-send candidate replies for the latest inbound message. Fails soft
  * (returns an empty list) so the Inbox never breaks if generation hiccups.
  */
-router.get('/suggestions/:client_id', requireAuth, async (req, res) => {
+router.get('/suggestions/:client_id', requireAuth, requireAiPermission, async (req, res) => {
   const clientId = req.params.client_id;
   if (!clientId) return res.status(400).json({ error: 'client_id required' });
   try {
@@ -834,6 +835,7 @@ router.get('/suggestions/:client_id', requireAuth, async (req, res) => {
     const suggestions = await generateReplySuggestions(req.beautician, client, lastInbound.content);
     res.json({ suggestions });
   } catch (err) {
+    if (sendAiPermissionError(res, err)) return;
     logger.warn({ err, clientId }, 'inbox.suggestions failed');
     res.json({ suggestions: [] });
   }

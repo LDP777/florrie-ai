@@ -1,3 +1,4 @@
+import { requireAiPermission, sendAiPermissionError } from '../lib/ai-permission.js';
 import { Router } from 'express';
 import { readAllMoney } from '../lib/read-all-money.js';
 import { loadMoneyRecords } from '../lib/money-records.js';
@@ -10,7 +11,7 @@ import { nowInSalonWall } from '../lib/free-slots.js';
 import { requireAuth } from '../middleware/auth.js';
 import { requireOwned } from '../lib/ownership.js';
 import { recordOfflineReceipt, setCompletionReceiptPaid } from '../lib/offline-receipts.js';
-import Anthropic from '@anthropic-ai/sdk';
+import Anthropic from "../lib/ai-client.js";
 import logger from '../lib/logger.js';
 import { expenseSchema } from '../lib/schemas.js';
 // Kept on its own line, above the multi-line ledger import. It was once landed
@@ -258,7 +259,7 @@ router.post('/expenses', requireAuth, async (req, res) => {
  *   confidence: 0.95 (0.0-1.0, assessed by Claude)
  * }
  */
-router.post('/expenses/scan', requireAuth, async (req, res) => {
+router.post('/expenses/scan', requireAuth, requireAiPermission, async (req, res) => {
   const { image_url, image_base64 } = req.body;
 
   if (!image_url && !image_base64) {
@@ -323,7 +324,7 @@ Return ONLY valid JSON (no markdown, no code blocks):
           }
         ]
       }]
-    });
+    }, { beauticianId: req.beautician.id });
 
     const text = response.content[0].text.trim();
     const jsonStr = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
@@ -366,6 +367,7 @@ Return ONLY valid JSON (no markdown, no code blocks):
     });
 
   } catch (err) {
+    if (sendAiPermissionError(res, err)) return;
     logger.error({ err }, 'Receipt scan error');
     res.status(500).json({ error: 'Failed to scan receipt' });
   }

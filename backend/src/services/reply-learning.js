@@ -1,4 +1,4 @@
-import Anthropic from '@anthropic-ai/sdk';
+import Anthropic from "../lib/ai-client.js";
 import { z } from 'zod';
 import { supabase } from '../config.js';
 import { KNOWLEDGE_CATEGORIES } from '../lib/knowledge.js';
@@ -20,7 +20,7 @@ export const eligibleReply = row => row?.direction === 'outbound' && ['human', '
 
 // Extraction does not have access to a send tool or any other salon's data.
 // The client's name is used locally to reject a candidate, never in a global note.
-export async function extractReplyLesson({ reply, question = '', clientNames = [], askModel = request => model.messages.create(request) }) {
+export async function extractReplyLesson({ beauticianId, reply, question = '', clientNames = [], askModel = request => model.messages.create(request, { beauticianId: beauticianId }) }) {
   if (typeof reply !== 'string' || reply.length < 20 || reply.length > 5000) return null;
   // A reply to a story can depend on terms we cannot see. It is not reusable
   // guidance until the owner supplies a complete, explicit salon rule.
@@ -80,7 +80,7 @@ export async function learnReply(beauticianId, messageId) {
       supabase.from('clients').select('first_name,last_name').eq('beautician_id', beauticianId).eq('id', source.client_id).maybeSingle(),
     ]);
     if (threadError || clientError || !client) throw new Error('Could not check private context');
-    const lesson = await extractReplyLesson({ reply: source.content, question: preceding?.[0]?.content || '', clientNames: [client.first_name, client.last_name] });
+    const lesson = await extractReplyLesson({ beauticianId, reply: source.content, question: preceding?.[0]?.content || '', clientNames: [client.first_name, client.last_name] });
     const { data, error: saveError } = await supabase.from('knowledge_suggestions')
       .update({ ...(lesson || {}), status: lesson ? 'pending' : 'not_reusable', updated_at: new Date().toISOString() })
       .eq('beautician_id', beauticianId).eq('id', suggestion.id).eq('status', 'processing').eq('updated_at', suggestion.updated_at).select('*');

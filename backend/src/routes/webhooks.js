@@ -16,7 +16,7 @@ import * as Sentry from '@sentry/node';
 import { unsignedWebhookPolicy, reportUnsecuredOnce } from '../lib/unsigned-webhook-policy.js';
 import { getAppSecret, getWhatsAppVerifyToken } from '../lib/env.js';
 import { autoUnarchiveClient } from '../lib/client-archive.js';
-import Anthropic from '@anthropic-ai/sdk';
+import Anthropic from "../lib/ai-client.js";
 import { authorship } from '../lib/authorship.js';
 import { hasColumn } from '../lib/schema-probe.js';
 import { isSharedSmsNumber, sendWhatsAppText, sendSMS, learnPhoneParentWaba, retryReminderSms } from '../services/notifications.js';
@@ -1097,7 +1097,7 @@ async function transcribeWhatsAppAudio(mediaId, mimeType, beautician) {
         },
       ],
     }],
-  });
+  }, { beauticianId: beautician.id });
 
   const transcript = response.content[0]?.text?.trim();
   if (transcript) {

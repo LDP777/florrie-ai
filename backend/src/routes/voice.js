@@ -1,3 +1,4 @@
+import { requireAiPermission, sendAiPermissionError } from '../lib/ai-permission.js';
 /**
  * Voice Commander Route — thin layer over the voice orchestrator.
  *
@@ -18,7 +19,7 @@ import { supabase } from '../config.js';
 
 const router = Router();
 
-router.post('/command', requireAuth, async (req, res) => {
+router.post('/command', requireAuth, requireAiPermission, async (req, res) => {
   const { audio_base64, text, mime_type, task_id } = req.body || {};
 
   if (task_id != null) {
@@ -27,6 +28,7 @@ router.post('/command', requireAuth, async (req, res) => {
     try {
       return res.json(await processCommanderTask({ taskId: task_id, beautician: req.beautician, supabase }));
     } catch (err) {
+    if (sendAiPermissionError(res, err)) return;
       logger.warn({ taskId: task_id, message: err.message }, 'Commander task read failed');
       return res.status(503).json({ error: 'I could not check all the records for this task. Nothing was changed. Please try again.' });
     }
@@ -51,6 +53,7 @@ router.post('/command', requireAuth, async (req, res) => {
 
     return res.json(result);
   } catch (err) {
+    if (sendAiPermissionError(res, err)) return;
     logger.error({ err }, 'Voice command route failed');
 
     // Map typed errors to friendly responses
@@ -84,6 +87,7 @@ router.post('/execute', requireAuth, async (req, res) => {
     const result = await executeTool(tool, input || {}, req.beautician, supabase);
     res.json({ result: result.result, data: result.data || null });
   } catch (err) {
+    if (sendAiPermissionError(res, err)) return;
     logger.error({ err, tool }, 'voice execute failed');
     res.status(500).json({ error: 'Could not do that. Try again.' });
   }

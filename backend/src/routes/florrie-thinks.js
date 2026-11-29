@@ -1,3 +1,4 @@
+import { sendAiPermissionError } from '../lib/ai-permission.js';
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { getFlorrieThoughts, readThoughtCandidates } from '../services/florrie-thinking.js';
@@ -14,7 +15,7 @@ router.get('/',requireAuth,async(req,res)=>{
 router.post('/prepare', requireAuth, async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try { res.json(await actions.prepare(req.beautician, req.body?.id)); }
-  catch (err) { res.status(err.status || 503).json({ error: err.status ? err.message : 'Could not check everything needed for this suggestion. Please try again.' }); }
+  catch (err) { if (sendAiPermissionError(res, err)) return; res.status(err.status || 503).json({ error: err.status ? err.message : 'Could not check everything needed for this suggestion. Please try again.' }); }
 });
 router.post('/confirm', requireAuth, async (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -22,6 +23,6 @@ router.post('/confirm', requireAuth, async (req, res) => {
     const result = await actions.execute(req.beautician, req.body?.confirmation_token);
     getFlorrieThoughts.invalidate(req.beautician.id);
     res.json(result);
-  } catch (err) { res.status(err.status || 503).json({ error: err.status ? err.message : 'Could not confirm this diary change. Refresh before trying again.' }); }
+  } catch (err) { if (sendAiPermissionError(res, err)) return; res.status(err.status || 503).json({ error: err.status ? err.message : 'Could not confirm this diary change. Refresh before trying again.' }); }
 });
 export default router;

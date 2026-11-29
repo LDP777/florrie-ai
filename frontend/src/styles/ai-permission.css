@@ -1,0 +1,18 @@
+.ai-permission-layer { position: fixed; inset: 0; z-index: 12000; display: grid; place-items: center; padding: max(20px, env(safe-area-inset-top)) 18px max(20px, env(safe-area-inset-bottom)); }
+.ai-permission-scrim { position: absolute; inset: 0; background: rgba(30, 22, 25, .38); backdrop-filter: blur(5px); }
+.ai-permission-panel { position: relative; width: min(100%, 430px); max-height: 100%; overflow-y: auto; border-radius: 28px; background: var(--bg-card, #fffaf6); box-shadow: 0 20px 70px rgba(35, 20, 28, .16); }
+.ai-permission-card { padding: 26px; text-align: left; background: var(--bg-card); border: 1px solid var(--border); border-radius: 24px; margin-bottom: 20px; }
+.ai-permission-panel .ai-permission-card { margin: 0; border: 0; }
+.ai-permission-card h2 { font-family: var(--font-display); color: var(--text-primary); font-size: 28px; font-weight: 500; margin: 17px 0 10px; line-height: 1.12; }
+.ai-permission-card p { color: var(--text-secondary); font-size: 14px; line-height: 1.6; margin: 0 0 14px; }
+.ai-permission-card strong { color: var(--text-primary); font-weight: 600; }
+.ai-permission-card summary { color: var(--accent); font-size: 14px; font-weight: 600; cursor: pointer; min-height: 44px; padding: 12px 0; }
+.ai-permission-details { padding: 8px 0; }
+.ai-permission-details p { font-size: 13px; }
+.ai-permission-details a { color: var(--accent); text-decoration: underline; }
+.ai-permission-card .ai-permission-note { font-size: 12px; margin: 8px 0 18px; }
+.ai-permission-actions { display: grid; gap: 8px; }
+.ai-permission-card .ai-permission-error { color: var(--danger-text); }
+.ai-permission-status { display: block; color: var(--text-secondary); font-size: 12px; margin-top: 14px; }
+.ai-permission-later { display: block; width: calc(100% - 52px); min-height: 44px; margin: 0 26px 20px; color: var(--text-secondary); background: transparent; border: 0; font: inherit; font-size: 13px; }
+@media (max-width: 360px) { .ai-permission-card { padding: 22px; } .ai-permission-layer { padding-inline: 12px; } }

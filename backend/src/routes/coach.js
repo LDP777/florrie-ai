@@ -1,3 +1,4 @@
+import { requireAiPermission, sendAiPermissionError } from '../lib/ai-permission.js';
 /**
  * Biz Coach — Contextual AI insights that surface at the right moment.
  *
@@ -22,7 +23,7 @@
  */
 
 import { Router } from 'express';
-import Anthropic from '@anthropic-ai/sdk';
+import Anthropic from "../lib/ai-client.js";
 import { supabase } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 import logger from '../lib/logger.js';
@@ -112,7 +113,7 @@ Return ONLY valid JSON in this exact shape:
   "icon": "trending_up" | "warning" | "lightbulb" | "money_off" | "groups"
 }`;
 
-router.post('/nudge', requireAuth, async (req, res) => {
+router.post('/nudge', requireAuth, requireAiPermission, async (req, res) => {
   const { trigger, context = {} } = req.body;
   const beauticianId = req.beautician.id;
 
@@ -295,7 +296,7 @@ Generate a ${revChange < -10 ? '"warning"' : revChange > 10 ? '"opportunity"' : 
       max_tokens: 180,
       system: SYSTEM_PROMPT,
       messages: [{ role: 'user', content: prompt }],
-    });
+    }, { beauticianId: beauticianId });
 
     const raw = response.content[0]?.text?.trim() || '';
     // Extract JSON even if Claude adds surrounding text
@@ -311,6 +312,7 @@ Generate a ${revChange < -10 ? '"warning"' : revChange > 10 ? '"opportunity"' : 
 
     return res.json(nudge);
   } catch (err) {
+    if (sendAiPermissionError(res, err)) return;
     logger.error({ err }, 'Coach nudge failed');
     return res.status(500).json({ error: 'Something went wrong' });
   }

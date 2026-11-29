@@ -1,3 +1,4 @@
+import { vi } from 'vitest';
 /**
  * Test environment.
  *
@@ -25,3 +26,11 @@ process.env.WHATSAPP_WABA_ID ||= 'test-waba';
 // Keep the suite output readable: pino would otherwise print a line per
 // logger call from the modules under test.
 process.env.LOG_LEVEL ||= 'silent';
+
+// Unrelated feature fixtures represent an owner who has allowed AI. The dedicated
+// permission/SQL suites unmock this module and exercise the real denying boundary.
+vi.mock('../src/lib/ai-permission.js', async importOriginal => {
+  const actual = await importOriginal();
+  return { ...actual, assertAiPermission: vi.fn(async () => ({ granted: true })),
+    requireAiPermission: (_req, _res, next) => next() };
+});

@@ -19,7 +19,7 @@
  *   → Claude calls: block_date_range + send_bulk_message + get_lapsed_clients
  */
 
-import Anthropic from '@anthropic-ai/sdk';
+import Anthropic from "../lib/ai-client.js";
 import { TOOL_DEFINITIONS, executeTool, findClient } from './voice-tools.js';
 
 // Tools with consequences never fire on speech alone (Levi, 2026-07-04):
@@ -71,9 +71,10 @@ export async function processVoiceCommand({ audioBase64, text, mimeType, beautic
             { type: 'text', text: 'Transcribe this audio exactly. Return only the transcription, no other text.' },
           ],
         }],
-      });
+      }, { beauticianId: beautician.id });
       transcript = transcriptResp.content[0]?.text?.trim() || '';
     } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
       logger.error({ err }, 'Audio transcription failed');
       throw new Error('Could not transcribe the audio. Try again or type the command.');
     }
@@ -102,8 +103,9 @@ export async function processVoiceCommand({ audioBase64, text, mimeType, beautic
         system: systemPrompt,
         tools: TOOL_DEFINITIONS,
         messages,
-      });
+      }, { beauticianId: beautician.id });
     } catch (apiErr) {
+    if (apiErr?.code?.startsWith('AI_PERMISSION_')) throw apiErr;
       // Anthropic SDK errors (billing, rate limits, invalid key, etc.)
       const status = apiErr?.status || 500;
       logger.error({ err: apiErr, status }, 'Anthropic API call failed');

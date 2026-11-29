@@ -1,0 +1,13 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createAiPermissionClient, AI_PERMISSION_VERSION } from './ai-permission.js';
+const session = id => ({data:{session:{user:{id},access_token:'token-'+id}}});
+const permission = granted => ({granted,decided:true,version:AI_PERMISSION_VERSION});
+const reply = (body,status=200) => ({ok:status===200,status,json:async()=>body});
+function fixture(overrides={}) {const calls=[];return{calls,client:createAiPermissionClient({auth:{getSession:async()=>session('owner'),refreshSession:async()=>session('owner')},authId:'owner',isCurrent:()=>true,url:'https://api.florrie.test/api/auth/ai-permission',request:async(u,o)=>{calls.push(o);return reply({permission:permission(o.method==='PUT'?JSON.parse(o.body).granted:false)});},...overrides})};}
+test('loads without granting, then saves explicit Allow and withdrawal',async()=>{const f=fixture();assert.equal((await f.client()).granted,false);assert.equal(f.calls[0].body,undefined);assert.equal((await f.client('PUT',true,'prompt')).granted,true);assert.equal((await f.client('PUT',false,'settings')).granted,false);assert.deepEqual(JSON.parse(f.calls[1].body),{granted:true,version:AI_PERMISSION_VERSION,source:'prompt'});});
+test('rejects a different signed-in account before sending',async()=>{const f=fixture({auth:{getSession:async()=>session('other')}});await assert.rejects(f.client('PUT',true),/signed-in salon/);assert.equal(f.calls.length,0);});
+test('does not show a failed save or malformed response as success',async()=>{for(const result of [reply({error:'Save unavailable'},503),reply({permission:{}}),reply({permission:{granted:true,version:'future'}})]){const f=fixture({request:async()=>result});await assert.rejects(f.client('PUT',true));}});
+test('refreshes an expired session once with the same owner',async()=>{let count=0,refresh=0;const f=fixture({auth:{getSession:async()=>session('owner'),refreshSession:async()=>{refresh++;return session('owner');}},request:async()=>++count===1?reply({},401):reply({permission:permission(true)})});assert.equal((await f.client()).granted,true);assert.equal(refresh,1);assert.equal(count,2);});
+test('cannot send a late decision after session lookup times out',async()=>{let finish;const f=fixture({timeoutMs:10,auth:{getSession:()=>new Promise(r=>finish=r)}});await assert.rejects(f.client('PUT',true),/connection/);finish(session('owner'));await new Promise(r=>setTimeout(r,5));assert.equal(f.calls.length,0);});
+test('rejects a late result after account change',async()=>{let current=true;const f=fixture({isCurrent:()=>current,request:async()=>{current=false;return reply({permission:permission(true)});}});await assert.rejects(f.client('PUT',true),/sign-in changed/);});

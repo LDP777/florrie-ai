@@ -1,3 +1,4 @@
+import { useAiPermission } from '../contexts/AiPermissionContext.jsx';
 import { useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { isVoiceEnabled } from '../lib/voicePref.js';
@@ -126,6 +127,7 @@ function getToken() {
 }
 
 export default function FloatingMic() {
+  const aiPermission = useAiPermission();
   const { hidden } = useClientPrivacy();
   const privacyRef = useRef(hidden);
   privacyRef.current = hidden;
@@ -448,6 +450,7 @@ export default function FloatingMic() {
   // ---- Press handlers ----
   function beginPress(e) {
     e.preventDefault();
+    if (aiPermission && !aiPermission.permission?.granted) { aiPermission.review(); return; }
     if (processing) return;
     // A tap while already recording is a stop, handled in endPress. Don't arm
     // a fresh long-press in that case.
@@ -463,6 +466,7 @@ export default function FloatingMic() {
   }
 
   function endPress() {
+    if (aiPermission && !aiPermission.permission?.granted) { aiPermission.review(); return; }
     if (longPressTimerRef.current) {
       clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;

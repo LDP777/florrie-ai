@@ -1,3 +1,4 @@
+import { requireAiPermission, sendAiPermissionError } from '../lib/ai-permission.js';
 import { Router } from 'express';
 import replyLearningRouter from './reply-learning.js';
 import { supabase } from '../config.js';
@@ -79,7 +80,7 @@ router.get('/', requireAuth, async (req, res) => {
 
 // The same reply pipeline as a client question, without sending a message or
 // creating a booking. The authenticated owner is the only tenant selector.
-router.post('/preview', requireAuth, async (req, res) => {
+router.post('/preview', requireAuth, requireAiPermission, async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const question = req.body?.question;
   if (typeof question !== 'string' || !question.trim() || question.length > 1000) {
@@ -97,6 +98,7 @@ router.post('/preview', requireAuth, async (req, res) => {
       sources: (result.sources || []).map(({ id, title, category }) => ({ id, title, category })),
     });
   } catch (err) {
+    if (sendAiPermissionError(res, err)) return;
     logger.warn({ err, beauticianId: req.beautician.id }, 'Knowledge reply preview failed');
     return res.status(503).json({
       error: 'Could not preview that reply. Your saved answers are unchanged. Try again.',

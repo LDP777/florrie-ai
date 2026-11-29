@@ -1,7 +1,8 @@
+import { assertAiPermission } from '../lib/ai-permission.js';
 import { PATCH_TEST_LEAD_HOURS } from '../lib/patch-test-policy.js';
 import { correctionVoiceHints } from '../lib/voice-corrections.js';
 import { renderOwnerVoicePreferences, ownerReplyStyle } from '../lib/owner-voice.js';
-import Anthropic from '@anthropic-ai/sdk';
+import Anthropic from "../lib/ai-client.js";
 import { z } from 'zod';
 import { supabase } from '../config.js';
 import logger from '../lib/logger.js';
@@ -249,6 +250,8 @@ export async function processInboundMessage(messageId, beautician, client, messa
       );
     }
 
+    await assertAiPermission(beautician.id);
+
     // 0c. IS THIS CLIENT, OR THIS SALON, OVER BUDGET FOR THE HOUR.
     //
     // Checked here, after STOP and the doorstep alert (both of which must
@@ -345,7 +348,7 @@ export async function processInboundMessage(messageId, beautician, client, messa
         ? { intent: INTENTS.GENERAL_QUESTION, confidence: 1, extracted: {} }
         : (context.bookingContinuation || bookingChoice)
           ? { intent: INTENTS.BOOKING_REQUEST, confidence: 1, extracted: {} }
-        : await classifyIntent(messageContent, context);
+        : await classifyIntent(messageContent, context, beautician.id);
     const appointmentPlan = planAppointmentChange({ message: messageContent, classification, context, beautician });
 
     const participation = (changeIntent || questionScenario || context.bookingContinuation || bookingChoice || doorstep
@@ -759,7 +762,8 @@ export async function processInboundMessage(messageId, beautician, client, messa
     }
 
   } catch (err) {
-    logger.error({ err }, 'AI Front Desk error');
+    if (err.code === 'AI_PERMISSION_REQUIRED') logger.info({ beauticianId: beautician.id }, 'AI reply held for permission');
+    else logger.error({ err }, 'AI Front Desk error');
 
     // On any error, escalate
     await supabase.from('messages').update({
@@ -934,6 +938,7 @@ async function logResendAction({
     });
     if (error) throw error;
   } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
     logger.error({ err, beauticianId, messageId, appointmentId }, 'Could not log the confirmation resend to ai_actions');
   }
 }
@@ -1191,6 +1196,7 @@ async function gatherContext(beautician, client, messageContent = '', channel = 
         const today = new Date().toISOString().slice(0, 10);
         return (data || []).filter(c => !c.date || String(c.date).slice(0, 10) >= today);
       } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
         logger.warn({ err, beauticianId: beautician.id }, 'Course list lookup threw, drafting without courses');
         return [];
       }
@@ -1402,9 +1408,10 @@ async function prepareClientAnswer({ message, scenario, context, beautician }) {
     return await answerClientQuestion({
       message, scenario, context, beautician,
       voiceInstructions: buildVoiceInstructions(beautician, message),
-      askModel: request => anthropic.messages.create(request),
+      askModel: request => anthropic.messages.create(request, { beauticianId: beautician.id }),
     });
   } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
     logger.warn({ err, beauticianId: beautician.id }, 'Client question could not be verified');
     return { reply: questionMissingReply(scenario?.kind), canAnswer: false, reason: 'training:answer_unavailable', sources: [] };
   }
@@ -1421,7 +1428,7 @@ export async function previewClientQuestion({ beautician, question }) {
 // STEP 2: CLASSIFY INTENT
 
 // Exported for isolated synthetic rehearsals; classification has no send or write.
-export async function classifyIntent(message, context) {
+export async function classifyIntent(message, context, beauticianId) {
   const treatmentNames = context.treatments.map(t => t.name).join(', ');
   const transcript = buildTranscript(context, message);
 
@@ -1458,7 +1465,7 @@ Questions come before booking. "Is it too early for lami again in 2 weeks?" and 
 Respond with: {"intent": "...", "confidence": 0.XX, "participation": {"decision": "service|social|uncertain", "evidence": "exact latest-message excerpt"}, "extracted": {"treatment": "...", "date": "...", "time": "..."}}
 Only include extracted fields if they're mentioned in the message. Confidence is 0.0 to 1.0.`,
     messages: [{ role: 'user', content: message }]
-  });
+  }, { beauticianId: beauticianId });
 
   try {
     const text = response.content[0].text.trim();
@@ -1492,6 +1499,7 @@ Only include extracted fields if they're mentioned in the message. Confidence is
     }
     return validated.data;
   } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
     logger.error({ err }, 'Classification parse error');
     return { intent: INTENTS.UNKNOWN, confidence: 0.0, extracted: {} };
   }
@@ -1943,7 +1951,7 @@ Respond with the WhatsApp message only. No quotes, no JSON, no explanation.`;
       max_tokens: 300,
       system: systemPrompt(extra),
       messages: [{ role: 'user', content: message }],
-    });
+    }, { beauticianId: beautician.id });
     return cleanReply(r.content[0].text.trim());
   };
 
@@ -2068,7 +2076,7 @@ Respond with ONLY a number between 0.0 and 1.0 (e.g., 0.78). No explanation.`,
         role: 'user',
         content: `Generated response to evaluate: "${generatedResponse}"`
       }]
-    });
+    }, { beauticianId: beautician.id });
 
     const scoreStr = response.content[0].text.trim();
     const score = parseFloat(scoreStr);
@@ -2081,6 +2089,7 @@ Respond with ONLY a number between 0.0 and 1.0 (e.g., 0.78). No explanation.`,
     logger.warn({ scoreStr }, 'Invalid tone score from Claude, defaulting to 0.85');
     return 0.85;
   } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
     logger.error({ err }, 'Tone scoring failed, defaulting to 0.85');
     return 0.85;
   }
@@ -2143,7 +2152,7 @@ Write only the message to send.`;
       max_tokens: 300,
       system: systemPrompt(extra),
       messages: [{ role: 'user', content: message }],
-    });
+    }, { beauticianId: beautician.id });
     return cleanReply(r.content[0].text.trim());
   };
 
@@ -2309,12 +2318,14 @@ async function changedReplyTurn({ beautician, client, messageId, channel, turn }
     }
     if (newRows.some(row => row.direction === 'inbound' && Date.parse(row.created_at) >= turn.since)) return 'newer_client_message';
     return null;
-  } catch {
+  } catch (permissionError) {
+    if (permissionError?.code?.startsWith('AI_PERMISSION_')) throw permissionError;
     return 'thread_refresh_unavailable';
   }
 }
 
 async function sendResponse(beautician, client, responseText, classification, messageId, channel = null, turn = null, bookingStep = null) {
+  if (classification?.intent !== 'marketing_opt_out') await assertAiPermission(beautician.id);
   // The channel the message ARRIVED on, passed down from processInboundMessage.
   // See the note on replyChannel there for why reading preferred_channel here
   // was sending Instagram replies out as texts on 31 August 2026. The fallback
@@ -2337,6 +2348,7 @@ async function sendResponse(beautician, client, responseText, classification, me
       });
       if (result) sent = true;
     } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
       logger.error({ err }, 'Instagram DM send error in Front Desk');
     }
   } else if (inboundChannel === 'whatsapp' && beautician.whatsapp_phone_id && client?.whatsapp_id) {
@@ -2344,6 +2356,7 @@ async function sendResponse(beautician, client, responseText, classification, me
       const result = await sendWhatsAppText({ to: client.whatsapp_id, body: responseText, beauticianId: beautician.id });
       if (result) sent = true;
     } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
       logger.error({ err }, 'WhatsApp send error in Front Desk');
     }
   } else if (client?.phone) {
@@ -2351,6 +2364,7 @@ async function sendResponse(beautician, client, responseText, classification, me
       const result = await sendSMS({ to: client.phone, body: responseText, beauticianId: beautician.id, messageType: 'ai_reply' });
       if (result) sent = true;
     } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
       logger.error({ err }, 'SMS send error in Front Desk');
     }
   }
@@ -2520,12 +2534,13 @@ ${context.offers?.length ? `Offers: ${context.offers.join('; ')}. Mention only i
 
 Respond with ONLY a JSON array of exactly 3 objects: [{"label":"...","text":"..."}].`,
     messages: [{ role: 'user', content: lastInboundMessage }],
-  });
+  }, { beauticianId: beautician.id });
 
   let raw = (response.content?.[0]?.text || '').trim();
   raw = raw.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
   let parsed;
-  try { parsed = JSON.parse(raw); } catch { return []; }
+  try { parsed = JSON.parse(raw); } catch (permissionError) {
+    if (permissionError?.code?.startsWith('AI_PERMISSION_')) throw permissionError; return []; }
   if (!Array.isArray(parsed)) return [];
 
   // These are one tap from being sent, so they get the same guard. A chip that

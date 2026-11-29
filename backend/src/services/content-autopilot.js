@@ -1,5 +1,5 @@
 import { CONTENT_GOALS, contentPlanOptions } from '../lib/content-plan.js';
-import Anthropic from '@anthropic-ai/sdk';
+import Anthropic from "../lib/ai-client.js";
 import { cleanReply } from '../lib/text.js';
 import { buildVoiceGuide } from './voice-profile.js';
 import { ensureNoSlop } from '../lib/anti-slop.js';
@@ -34,8 +34,9 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
  */
 async function captionCall(request, { beauticianId, hasImage, fallbackText } = {}) {
   try {
-    return await anthropic.messages.create(request);
+    return await anthropic.messages.create(request, { beauticianId: beauticianId });
   } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
     if (!hasImage) throw err;
     logger.warn({ err, beauticianId }, 'Caption with the photo failed; writing one without it');
     const textOnly = {
@@ -45,7 +46,7 @@ async function captionCall(request, { beauticianId, hasImage, fallbackText } = {
         content: Array.isArray(m.content) ? [{ type: 'text', text: fallbackText }] : m.content,
       })),
     };
-    return anthropic.messages.create(textOnly);
+    return anthropic.messages.create(textOnly, { beauticianId: beauticianId });
   }
 }
 
@@ -139,10 +140,10 @@ Return ONLY the caption text. No quotes, no explanation, no hashtag suggestions 
     }],
   }, { beauticianId, hasImage: canSeePhoto, fallbackText: `Write an Instagram caption about ${treatmentType || 'the salon'} using the supplied context. The photo could not be read: do not describe visible results, claim to have seen a photo, name clients, or invent offers or availability.${additionalContext ? ` Context: ${additionalContext}` : ''}` });
 
-  const caption = await ensureNoSlop(response.content[0].text, { neverSay: beautician.voice_profile?.never_say });
+  const caption = await ensureNoSlop(response.content[0].text, { beauticianId, neverSay: beautician.voice_profile?.never_say });
 
   // Generate hashtags separately
-  const hashtags = await generateHashtags(treatmentType, businessName);
+  const hashtags = await generateHashtags(beauticianId, treatmentType, businessName);
 
   return { caption, hashtags };
 }
@@ -150,7 +151,7 @@ Return ONLY the caption text. No quotes, no explanation, no hashtag suggestions 
 /**
  * Generate relevant hashtags for a post.
  */
-async function generateHashtags(treatmentType, businessName) {
+async function generateHashtags(beauticianId, treatmentType, businessName) {
   const response = await anthropic.messages.create({
     model: 'claude-haiku-4-5-20251001',
     max_tokens: 150,
@@ -163,7 +164,7 @@ Return hashtags only, space-separated, no explanation.`,
       role: 'user',
       content: `Treatment: ${treatmentType || 'beauty treatment'}. Business: ${businessName}`
     }]
-  });
+  }, { beauticianId: beauticianId });
 
   const raw = response.content[0].text.trim();
   return raw.split(/\s+/).filter(h => h.startsWith('#'));
@@ -213,9 +214,9 @@ ${bookingLink ? `Include booking link: ${bookingLink}` : 'Tell them to DM to boo
         role: 'user',
         content: `Availability opened up on ${dayLabel} around ${gapTime}.${treatmentSuggestions?.length ? ` Good for: ${treatmentSuggestions.join(', ')}.` : ''}`
       }]
-    });
+    }, { beauticianId: beauticianId });
 
-    caption = await ensureNoSlop(response.content[0].text, { neverSay: beautician.voice_profile?.never_say });
+    caption = await ensureNoSlop(response.content[0].text, { beauticianId, neverSay: beautician.voice_profile?.never_say });
   }
 
   if (beforeSave) await beforeSave();
@@ -261,6 +262,7 @@ ${bookingLink ? `Include booking link: ${bookingLink}` : 'Tell them to DM to boo
     });
     if (actionError) logger.warn({ err: actionError, postId: post.id }, 'Draft saved, but its activity could not be recorded');
   } catch (error) {
+    if (error?.code?.startsWith('AI_PERMISSION_')) throw error;
     // The draft exists. A logging failure must not tell approval to create it again.
     logger.warn({ err: error, postId: post.id }, 'Draft saved, but its activity could not be recorded');
   }
@@ -334,7 +336,8 @@ export function imageUrlProblem(imageUrl) {
   let u;
   try {
     u = new URL(raw);
-  } catch {
+  } catch (permissionError) {
+    if (permissionError?.code?.startsWith('AI_PERMISSION_')) throw permissionError;
     return 'The photo link on this post is not a valid web address.';
   }
 
@@ -396,6 +399,7 @@ export async function waitForContainer(containerId, token, { attempts = 12, dela
         continue;
       }
     } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
       last = 'Could not reach Instagram while checking the photo upload';
       await pause(delayMs);
       continue;
@@ -629,7 +633,8 @@ export async function publishPost(beauticianId, postId, options = {}) {
           const limit = await limitResponse.json();
           const usage = limit.data?.[0];
           if (limitResponse.ok && usage?.quota_usage >= usage?.config?.quota_total) reason += ' Your Instagram publishing limit has been reached. Try again when the limit resets.';
-        } catch { /* The original refusal remains the reason if the limit read fails. */ }
+        } catch (permissionError) {
+    if (permissionError?.code?.startsWith('AI_PERMISSION_')) throw permissionError; /* The original refusal remains the reason if the limit read fails. */ }
       }
       throw Object.assign(new Error(reason), { not_connected: published.error?.code === 190 });
     }
@@ -673,6 +678,7 @@ export async function publishPost(beauticianId, postId, options = {}) {
     return { published: true, instagramId: published.id };
 
   } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
     logger.error({ err, postId, beauticianId }, 'Instagram publish error');
     if (options.v2) return { published: false, reason: err.message, disabled: err.disabled === true, needs_approval: err.needs_approval === true, not_connected: err.not_connected === true, uncertain: publishSent && !explicitRefusal };
     // Nothing reached the profile, so let her try again once she has fixed
@@ -868,7 +874,7 @@ ${topCaptions.length ? `\nRecent published captions for writing style only (perf
       role: 'user',
       content: `Plan this week.\nRecent work: ${topTreatments.join(', ') || 'general beauty treatments'}.\nClient feedback is not supplied for automatic plans. Use the separate Reviews workflow for a permission-backed review post.\nReal promos running: ${promos.length ? promos.map(describePromo).join(', ') : 'none'}.`
     }]
-  });
+  }, { beauticianId: beauticianId });
 
   let plan;
   try {
@@ -876,6 +882,7 @@ ${topCaptions.length ? `\nRecent published captions for writing style only (perf
     plan = JSON.parse(text);
     if (!Array.isArray(plan) || (plan.length < 1 || plan.length > options.post_count || (options.post_count === 3 && plan.length !== 3)) || plan.some(item => !item || item.post_type === 'testimonial' || !['mon','tue','wed','thu','fri','sat','sun'].includes(item.day) || typeof item.caption !== 'string' || !item.caption.trim() || item.caption.length > 2200)) throw new Error('invalid plan');
   } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
     logger.error({ err }, 'planWeek: unparseable plan');
     throw new Error('Could not draft the week, try again');
   }
@@ -912,7 +919,7 @@ ${topCaptions.length ? `\nRecent published captions for writing style only (perf
       .from('content_posts')
       .insert({
         beautician_id: beauticianId,
-        caption: await ensureNoSlop(item.caption, { neverSay: beautician.voice_profile?.never_say }),
+        caption: await ensureNoSlop(item.caption, { beauticianId, neverSay: beautician.voice_profile?.never_say }),
         hashtags: Array.isArray(item.hashtags) ? item.hashtags.slice(0, 8) : [],
         platform: 'instagram',
         post_type: validTypes.includes(item.post_type) ? item.post_type : 'general',

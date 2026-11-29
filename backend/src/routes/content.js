@@ -1,3 +1,4 @@
+import { requireAiPermission, sendAiPermissionError } from '../lib/ai-permission.js';
 import { contentPlanOptions } from '../lib/content-plan.js';
 import { Router } from 'express';
 import { supabase } from '../config.js';
@@ -97,9 +98,10 @@ router.get('/', requireAuth, async (req, res) => {
  * data. Drafts carry a suggested day (scheduled_for) but stay 'draft'
  * until each one is approved.
  */
-router.post('/plan-week', requireAuth, async (req, res) => {
+router.post('/plan-week', requireAuth, requireAiPermission, async (req, res) => {
   let options;
-  try { options = contentPlanOptions(req.body); } catch (err) { return res.status(400).json({ error: err.message }); }
+  try { options = contentPlanOptions(req.body); } catch (err) {
+    if (sendAiPermissionError(res, err)) return; return res.status(400).json({ error: err.message }); }
   try {
     // Don't pile plans on plans: if she still has 10+ untouched drafts,
     // nudge her to clear those first.
@@ -116,12 +118,13 @@ router.post('/plan-week', requireAuth, async (req, res) => {
     const posts = await planWeek(req.beautician.id, options);
     res.status(201).json({ posts });
   } catch (err) {
+    if (sendAiPermissionError(res, err)) return;
     logger.error({ err }, 'plan-week failed');
     res.status(500).json({ error: err.message || 'Could not draft the week' });
   }
 });
 
-router.post('/generate', requireAuth, async (req, res) => {
+router.post('/generate', requireAuth, requireAiPermission, async (req, res) => {
   const { image_url, treatment_type, context } = req.body;
 
   if (!image_url) {
@@ -134,6 +137,7 @@ router.post('/generate', requireAuth, async (req, res) => {
     );
     res.status(201).json({ post });
   } catch (err) {
+    if (sendAiPermissionError(res, err)) return;
     logger.error({ err }, 'Content generation failed');
     res.status(500).json({ error: 'Something went wrong' });
   }
@@ -144,7 +148,7 @@ router.post('/generate', requireAuth, async (req, res) => {
  * Generate content suggestions based on recent appointments and treatments.
  * Returns a list of caption/post ideas ready to be created.
  */
-router.get('/suggestions', requireAuth, async (req, res) => {
+router.get('/suggestions', requireAuth, requireAiPermission, async (req, res) => {
   try {
     // Get recent appointments (last 7 days)
     const sevenDaysAgo = new Date();
@@ -211,6 +215,7 @@ router.get('/suggestions', requireAuth, async (req, res) => {
           ready_to_post: false,
         });
       } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
         logger.warn({ appointmentId: appt.id, err }, 'Failed to generate suggestion');
       }
     }
@@ -221,6 +226,7 @@ router.get('/suggestions', requireAuth, async (req, res) => {
       message: suggestions.length === 0 ? 'Failed to generate suggestions. Try again later.' : undefined,
     });
   } catch (err) {
+    if (sendAiPermissionError(res, err)) return;
     logger.error({ err }, 'Content suggestions failed');
     res.status(500).json({ error: 'Something went wrong' });
   }
@@ -231,7 +237,7 @@ router.get('/suggestions', requireAuth, async (req, res) => {
  * Caption generation from a brief and an optional saved photo.
  * Body: { post_type, treatment_type?, context?, image_url? }
  */
-router.post('/caption', requireAuth, async (req, res) => {
+router.post('/caption', requireAuth, requireAiPermission, async (req, res) => {
   const { post_type, treatment_type, context, image_url } = req.body;
 
   if (!post_type) {
@@ -258,6 +264,7 @@ router.post('/caption', requireAuth, async (req, res) => {
 
     res.json({ caption, hashtags });
   } catch (err) {
+    if (sendAiPermissionError(res, err)) return;
     logger.error({ err }, 'Caption generation failed');
     res.status(500).json({ error: 'Something went wrong' });
   }

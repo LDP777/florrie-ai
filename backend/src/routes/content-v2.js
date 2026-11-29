@@ -1,3 +1,4 @@
+import { requireAiPermission, sendAiPermissionError } from '../lib/ai-permission.js';
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { contentV2 } from '../services/content-v2/index.js';
@@ -16,23 +17,23 @@ export function createContentV2Router(service=contentV2) {
       if(req.params.id && !isUuid(req.params.id)) throw contentError('Choose a saved item.',400);
       const result=await fn(req,req.beautician.id);
       res.json(result);
-    } catch(error) {
+    } catch(error) { if (sendAiPermissionError(res, error)) return;
       if(!error.status || error.status>=500) logger.warn({err:error,owner:req.beautician?.id},'Content request failed');
       res.status(error.status || 503).json({error:error.status?error.message:'Could not finish that request. Try again.',
         ...(error.code?{code:error.code}:{}),...(error.post?{post:error.post}:{}),...(error.preparation?{preparation:error.preparation}:{})});
     }
   };
   router.get('/home',handle((req,owner)=>service.home(owner)));
-  router.post('/preparations',handle((req,owner)=>service.prepare(owner,req.body.request_id,req.body.request)));
+  router.post('/preparations',requireAiPermission,handle((req,owner)=>service.prepare(owner,req.body.request_id,req.body.request)));
   router.get('/preparations/:id',handle((req,owner)=>service.preparation(owner,req.params.id)));
-  router.post('/ask',handle((req,owner)=>service.ask(owner,req.body.request_id,req.body.text)));
+  router.post('/ask',requireAiPermission,handle((req,owner)=>service.ask(owner,req.body.request_id,req.body.text)));
   router.get('/posts',handle((req,owner)=>{
     if(req.query.status && !['draft','approved','scheduled','failed','posted'].includes(req.query.status)) throw contentError('Choose a supported post state.',400);
     return service.listPosts(owner,req.query.status);
   }));
   router.get('/posts/:id',handle(async(req,owner)=>({post:publicPost(await service.getPost(owner,req.params.id),await service.connections(owner))})));
   router.patch('/posts/:id',handle((req,owner)=>service.edit(owner,req.params.id,req.body)));
-  router.post('/posts/:id/revise',handle((req,owner)=>service.revise(owner,req.params.id,req.body.instruction)));
+  router.post('/posts/:id/revise',requireAiPermission,handle((req,owner)=>service.revise(owner,req.params.id,req.body.instruction)));
   router.post('/posts/:id/undo',handle((req,owner)=>service.undo(owner,req.params.id)));
   router.post('/posts/:id/approve',handle((req,owner)=>service.approve(owner,req.params.id,req.body.expected_hash)));
   router.post('/posts/:id/timing',handle((req,owner)=>service.timing(owner,req.params.id,req.body.at)));

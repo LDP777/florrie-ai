@@ -86,6 +86,7 @@ jobs:
       # rather than in `npm run build` (Xcode Cloud has no chromium).
       - run: npx playwright install --with-deps chromium webkit
         working-directory: frontend
+      - run: node frontend/scripts/check-ai-permission.mjs
       - run: npm run check:content:v2 --workspace frontend
         env:
           VISUAL_OUTPUT_DIR: ${{ github.workspace }}/frontend/test-results/content-v2

@@ -12,7 +12,7 @@
  * cleanReply (lib/text.js) already handles markdown and em dashes; this is
  * the vocabulary layer on top.
  */
-import Anthropic from '@anthropic-ai/sdk';
+import Anthropic from "./ai-client.js";
 import logger from './logger.js';
 import { cleanReply } from './text.js';
 
@@ -57,7 +57,7 @@ export function findSlop(text, neverSay = []) {
  * rewrite call fails, the original (deterministically cleaned) text returns
  * rather than blocking the feature.
  */
-export async function ensureNoSlop(text, { neverSay = [], context = 'an Instagram caption for a beauty professional' } = {}) {
+export async function ensureNoSlop(text, { beauticianId, neverSay = [], context = 'an Instagram caption for a beauty professional' } = {}) {
   const cleaned = cleanReply(String(text || '').trim());
   const hits = findSlop(cleaned, neverSay);
   if (!hits.length) return cleaned;
@@ -68,7 +68,7 @@ export async function ensureNoSlop(text, { neverSay = [], context = 'an Instagra
       max_tokens: 300,
       system: `You edit ${context}. Rewrite the text so it no longer contains ANY of these words or phrases: ${hits.join(' | ')}. Keep the same meaning, length, tone and voice. Do not add new hype words. Never use em dashes or en dashes. Return ONLY the rewritten text.`,
       messages: [{ role: 'user', content: cleaned }],
-    });
+    }, { beauticianId: beauticianId });
     const rewritten = cleanReply(response.content[0].text.trim());
     // Trust but verify: if the rewrite still contains slop, strip the worst
     // offenders mechanically rather than looping model calls.
@@ -79,6 +79,7 @@ export async function ensureNoSlop(text, { neverSay = [], context = 'an Instagra
     logger.info({ hits }, 'anti-slop: rewrote caption');
     return rewritten;
   } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
     logger.warn({ err }, 'anti-slop rewrite failed, returning cleaned original');
     return cleaned;
   }

@@ -31,7 +31,7 @@
  * Fail-soft everywhere: too little of her own writing and voice_profile stays
  * null, which every reader treats as "be plain", not "guess".
  */
-import Anthropic from '@anthropic-ai/sdk';
+import Anthropic from "../lib/ai-client.js";
 import { supabase } from '../config.js';
 import logger from '../lib/logger.js';
 import { isMissingColumnError } from '../lib/junk-classifier.js';
@@ -199,7 +199,7 @@ function attachRepliedTo(samples, history) {
  * saves either way, which is the opposite of v1, where an unparseable response
  * threw away everything.
  */
-async function askForNeverSay(corpus) {
+async function askForNeverSay(beauticianId, corpus) {
   try {
     const response = await anthropic.messages.create({
       model: 'claude-haiku-4-5-20251001',
@@ -207,12 +207,13 @@ async function askForNeverSay(corpus) {
       system: `You are given real messages a British beauty professional sent her own clients. Name the words and phrases an AI would wrongly put in her mouth: marketing or customer-service vocabulary that appears NOWHERE in her writing. Examples of the kind of thing to look for: "elevate", "pamper yourself", "we are thrilled", "reach out", "at your earliest convenience", "rest assured", "I hope this message finds you well".
 Respond with JSON only: {"never_say": ["..."]}, at most 10 items, lower case, no explanation. Do not include anything she actually writes.`,
       messages: [{ role: 'user', content: corpus }],
-    });
+    }, { beauticianId: beauticianId });
     const text = response.content[0].text.trim().replace(/^```json?\s*|\s*```$/g, '');
     const parsed = JSON.parse(text);
     if (!Array.isArray(parsed?.never_say)) return [];
     return parsed.never_say.filter(s => typeof s === 'string' && s.length < 60).slice(0, 10);
   } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
     logger.warn({ err }, 'voice profile: never_say pass failed, keeping the measured profile');
     return [];
   }
@@ -259,7 +260,7 @@ export async function buildVoiceProfile(beauticianId, { strict = false } = {}) {
       reply_to: s.repliedTo ? maskName(s.repliedTo, s.clientFirstName).slice(0, 200) : null,
     }));
 
-  const neverSay = await askForNeverSay(
+  const neverSay = await askForNeverSay(beauticianId,
     examples.slice(0, 30).map(e => e.text).join('\n')
   );
 
@@ -324,6 +325,7 @@ export async function runVoiceProfileRefresh() {
       const p = await buildVoiceProfile(b.id, { strict: true });
       if (p) refreshed++;
     } catch (err) {
+    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
       failed++;
       logger.warn({ err, beauticianId: b.id }, 'voice profile sweep: one beautician failed');
     }

@@ -1,3 +1,5 @@
+import { enrichThoughts } from '../services/thought-reasoner.js';
+import { AI_PERMISSION_VERSION, readAiPermission } from '../lib/ai-permission.js';
 import { Router } from 'express';
 import { supabase, supabaseAnon } from '../config.js';
 import { requireAuth, sanitizeBeautician, withTrialWindow } from '../middleware/auth.js';
@@ -11,6 +13,33 @@ import {
 import { accountDeletion } from '../services/account-deletion.js';
 
 const router = Router();
+
+router.get('/ai-permission', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try { res.json({ permission: await readAiPermission(req.beautician.id) }); }
+  catch { res.status(503).json({ error: 'Could not check AI permission. Please try again.' }); }
+});
+router.put('/ai-permission', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const { granted, version, source } = req.body || {};
+  if (typeof granted !== 'boolean' || version !== AI_PERMISSION_VERSION || !['settings', 'onboarding', 'prompt'].includes(source)) {
+    return res.status(400).json({ error: 'Review the current AI permission notice before saving.' });
+  }
+  try {
+    const { error } = await supabase.rpc('record_ai_data_permission', {
+      p_beautician_id: req.beautician.id, p_auth_user_id: req.user.id,
+      p_granted: granted, p_version: version, p_source: source,
+    });
+    if (error) throw error;
+    enrichThoughts.clear(req.beautician.id);
+    res.json({ permission: await readAiPermission(req.beautician.id) });
+  } catch (error) {
+    logger.error({ error, beauticianId: req.beautician.id }, 'AI permission was not confirmed');
+    res.status(503).json({ error: 'Could not confirm your AI permission choice. Please retry.' });
+  }
+});
+
+
 
 /** Length of the free trial, in days. Matches TIERS.trial.trial_days. */
 const TRIAL_DAYS = 14;

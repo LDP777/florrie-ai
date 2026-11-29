@@ -1,3 +1,4 @@
+import { useAiPermission } from '../contexts/AiPermissionContext.jsx';
 import { PrivateText, PrivateSection, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import { FlorrieOrb, EffectFrame } from '../components/ui/FlorrieEffects.jsx';
 import { useState, useRef, useEffect } from 'react';
@@ -401,6 +402,7 @@ const MIC_DENIED_MSG = IS_NATIVE_APP
   ? 'Mic access is off. Enable it in Settings, Florrie, Microphone. Or type your message instead.'
   : 'Microphone access denied. Check your browser settings, or type your message instead.';
 export default function VoiceCommander() {
+  const aiPermission = useAiPermission();
   const { hidden } = useClientPrivacy();
   const privacyRef = useRef(hidden);
   privacyRef.current = hidden;
@@ -526,7 +528,8 @@ export default function VoiceCommander() {
     }
   }, []);
 
-  function startRecording() {
+  async function startRecording() {
+    if (aiPermission && !(await aiPermission.requirePermission())) return;
     if (privacyRef.current) return;
     if (recognitionRef.current || processingRef.current || executions > 0 || !isVoiceEnabled() || !beautician?.id) return;
     if (!SpeechRecognition || !speechSupported) {
@@ -633,6 +636,7 @@ export default function VoiceCommander() {
     }]);
   }
   async function processMessage(text, isVoice = false, taskId = null) {
+    if (aiPermission && !(await aiPermission.requirePermission())) return;
     if (privacyRef.current) return;
     if (!text.trim() || processingRef.current || executions > 0 || !beautician?.id || ownerRef.current !== beautician.id || historyOwner !== beautician.id) return;
     const requestOwner = beautician.id;
