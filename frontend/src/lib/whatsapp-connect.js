@@ -1,6 +1,6 @@
 export async function startWhatsAppConnection({ api, getToken, native, mode = 'cloud_api', fetchImpl = fetch,
   openNative = async url => { const { Browser } = await import('@capacitor/browser'); await Browser.open({ url }); },
-  navigateWeb = url => { window.location.assign(url); }, timeoutMs = 15000,
+  navigateWeb = url => { window.location.assign(url); }, beforeOpen = async () => {}, timeoutMs = 15000,
 }) {
   const controller = new AbortController();
   let timer;
@@ -21,6 +21,8 @@ export async function startWhatsAppConnection({ api, getToken, native, mode = 'c
     const expected = new URL(api);
     if (![expected.origin, 'https://api.florrie.ai'].includes(url.origin) || url.protocol !== 'https:' || url.pathname !== '/api/whatsapp/embedded' || url.search ||
       !/^#[a-f0-9]{64}$/.test(url.hash) || url.username || url.password) throw new Error('Invalid WhatsApp setup link.');
+    await Promise.race([beforeOpen(), deadline]);
+    if (controller.signal.aborted) throw new Error('The connection took too long. Try again.');
     clearTimeout(timer);
     if (native) await openNative(url.href); else navigateWeb(url.href);
   } finally { clearTimeout(timer); }

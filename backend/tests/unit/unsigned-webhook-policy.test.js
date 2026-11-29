@@ -117,12 +117,10 @@ describe('waking somebody up', () => {
 describe('the Instagram subscribe cannot cost the DM subscription', () => {
   // Connect requests the supported messages field. Incoming deliveries must
   // never rewrite the account's subscriptions.
-  const connect = readFileSync(new URL('../../src/routes/instagram.js', import.meta.url), 'utf8');
   const webhook = readFileSync(new URL('../../src/routes/instagram-webhooks.js', import.meta.url), 'utf8');
 
-  it('subscribes only to the supported messages field at connect time', () => {
-    expect(connect.match(/await subscribe\('[^']+'\)/g)).toEqual(["await subscribe('messages')"]);
-  });
+  // instagram-review-path and instagram-message-setup exercise the actual
+  // provider request for both connect and retry, including its exact fields.
 
   it('does not rewrite account subscriptions from an incoming webhook', () => {
     expect(webhook).not.toContain('/subscribed_apps');

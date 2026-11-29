@@ -69,7 +69,7 @@ if (supabase) {
  * Profile creation goes through the server so billing and trial fields cannot
  * be supplied by a browser. A failed request remains retryable.
  */
-async function createProfile(session, _user) {
+async function createProfile(session, user) {
   if (!session?.access_token) throw new Error('Sign in to create your profile.');
   const response = await fetch(`${API_BASE}/api/auth/ensure-profile`, {
     method: 'POST', headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
@@ -79,7 +79,9 @@ async function createProfile(session, _user) {
   if (response.status === 403 && body.code === 'SALON_ACCESS_REQUIRED') return { owner_access_approved: false };
   if (!response.ok || !body.beautician) throw new Error('Could not create your profile. Please try again.');
   // Billing/trial fields are server-owned. Never fall back to a browser insert.
-  return body.beautician;
+  // The API omits auth_id from its public profile. Keep the identity from the
+  // session that created it so connection guards also work on the first visit.
+  return { ...body.beautician, auth_id: user.id };
 }
 
 async function loadBeauticianOnce({ force = false, authUserId } = {}) {

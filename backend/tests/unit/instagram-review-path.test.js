@@ -486,6 +486,33 @@ describe('connect: every id the login reports is kept, not one guess', () => {
     if (!success) expect(logs.warn.some(row => row.msg === 'Instagram: webhook subscribe returned an error')).toBe(true);
   });
 
+  it.each([{}, { access_token: '' }])('does not replace a working connection with a short-lived token after an incomplete exchange', async payload => {
+    applyProposedColumns(); stubHappyOAuth(); seedConnected();
+    graph['graph.instagram.com/access_token'] = () => ok(payload);
+    const state = signOAuthState({ beauticianId: 'b-ellie' });
+    const res = await get(`/api/instagram/callback?code=abc123&state=${encodeURIComponent(state)}`);
+    expect(res.location).toContain('ig=error');
+    expect(db.beauticians[0].instagram_page_token).toBe('IGQVJ-long-lived');
+    expect(graphCalls.some(call => call.url.includes('subscribed_apps'))).toBe(false);
+  });
+
+  it('rejects a failed long-lived exchange even if its response contains a token', async () => {
+    stubHappyOAuth(); seedConnected();
+    graph['graph.instagram.com/access_token'] = () => ({ ok: false, status: 503, body: { access_token: 'untrusted' } });
+    const state = signOAuthState({ beauticianId: 'b-ellie' });
+    const res = await get(`/api/instagram/callback?code=abc123&state=${encodeURIComponent(state)}`);
+    expect(res.location).toContain('ig=error');
+    expect(db.beauticians[0].instagram_page_token).toBe('IGQVJ-long-lived');
+  });
+
+  it('returns an actionable setup state when the subscription response is unconfirmed', async () => {
+    stubHappyOAuth(); graph['me/subscribed_apps'] = () => ok({});
+    const res = await runCallback();
+    expect(res.location).toContain('ig_setup=pending');
+    expect(db.beauticians[0].instagram_page_token).toBe('long-tok');
+    expect(db.beauticians[0].instagram_dm_mode).toBe('off');
+  });
+
   it('does not attempt subscription or token changes for an invalid OAuth state', async () => {
     applyProposedColumns();
     seedConnected();

@@ -25,3 +25,7 @@ test('failed provider start and signed-out state remain recoverable errors',asyn
  await assert.rejects(startWhatsAppConnection({api,getToken:async()=>null,fetchImpl:()=>assert.fail('fetch')}),/sign in/);
  await assert.rejects(startWhatsAppConnection({api,getToken:async()=>'session',fetchImpl:async()=>({ok:false,json:async()=>({error:'Not ready'})})}),/Not ready/);
 });
+test('an account switch during setup prevents opening the earlier salon link', async () => {
+ await assert.rejects(startWhatsAppConnection({api,getToken:async()=>'session',fetchImpl:ok,
+  beforeOpen:async()=>{throw new Error('Account changed');},navigateWeb:()=>assert.fail('navigation')}),/Account changed/);
+});

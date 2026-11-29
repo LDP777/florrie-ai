@@ -38,3 +38,26 @@ export async function startInstagramConnection({ api, getToken, native, returnTo
     clearTimeout(timer);
   }
 }
+
+export async function finishInstagramMessageSetup({ api, getToken, fetchImpl = fetch, timeoutMs = 15000 }) {
+  const controller = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => { controller.abort(); reject(new Error('Message setup took too long. Try again.')); }, timeoutMs);
+  });
+  try {
+    const token = await Promise.race([getToken(), deadline]);
+    if (!token) throw new Error('Please sign in again to check Instagram.');
+    const response = await Promise.race([fetchImpl(`${api}/api/instagram/message-setup`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: controller.signal,
+    }), deadline]);
+    const data = await Promise.race([response.json(), deadline]);
+    if (!response.ok) {
+      const error = new Error(data.error || 'Could not finish message setup. Try again.');
+      error.needsReconnect = data.needs_reconnect === true;
+      throw error;
+    }
+    if (data.webhook_subscribed !== true || !data.account_id) throw new Error('Could not confirm message setup. Check connections again.');
+    return data;
+  } finally { clearTimeout(timer); }
+}

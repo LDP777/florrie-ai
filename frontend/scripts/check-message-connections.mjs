@@ -55,17 +55,23 @@ try {
     assert.equal(await page.getByText('Something went wrong', { exact: true }).count(), 0);
     console.log('PASS message connections: ' + mode); await context.close();
   }
-  for (const mode of ['verified', 'reconnect', 'partial', 'failed', 'malformed', 'unconnected']) {
+  for (const mode of ['verified', 'reconnect', 'partial', 'failed', 'malformed', 'unconnected', 'unsubscribed', 'repair-failed', 'new-profile']) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     await context.addInitScript(fetchStubSource()); await context.addInitScript(sessionSeedSource(bundleSupabaseUrl(dist)));
     await context.addInitScript(mode => {
       const base = window.fetch; window.__socialWrites = [];
+      const profile = {id:'b1',first_name:'Demo',business_name:'Demo salon',owner_access_approved:true,onboarding_completed_at:'2026-01-01',trial_ends_at:'2099-01-01'};
+      let profileCreated = false;
       window.fetch = async (input, options = {}) => {
         const url = String(input);
+        if (mode==='new-profile' && url.includes('/rest/v1/beauticians')) return Response.json(profileCreated ? {...profile,auth_id:'b1'} : null);
+        if (mode==='new-profile' && url.includes('/api/auth/ensure-profile')) {profileCreated=true;return Response.json({beautician:profile});}
         if (options.method && options.method !== 'GET') window.__socialWrites.push(url);
-        if (url.includes('/api/instagram/status')) return Response.json(mode === 'malformed' ? {} : { connected: mode !== 'unconnected', token_valid: mode === 'reconnect' ? false : true, needs_reconnect: mode === 'reconnect', webhook_subscribed: mode === 'partial' ? null : true, page_name: 'fictional_salon' }, { status: mode === 'failed' ? 503 : 200 });
-        if (url.includes('/api/instagram/connect-check')) return Response.json({signup:{available:mode!=='unconnected',status:mode==='unconnected'?'approval_pending':'available',message:'Connections for new salons are awaiting Meta approval. You can finish the rest of your setup.'}});
+        if (url.includes('/api/instagram/status')) return Response.json(mode === 'malformed' ? {} : { connected: !['unconnected','new-profile'].includes(mode), token_valid: mode === 'reconnect' ? false : true, needs_reconnect: mode === 'reconnect', webhook_subscribed: ['partial', 'repair-failed'].includes(mode) ? null : mode !== 'unsubscribed', account_id: 'ig-fictional', page_name: 'fictional_salon' }, { status: mode === 'failed' ? 503 : 200 });
+        if (url.includes('/api/instagram/message-setup')) return Response.json(mode === 'repair-failed' ? {error:'Try again shortly'} : {webhook_subscribed:true,account_id:'ig-fictional'}, {status:mode==='repair-failed'?503:200});
+        if (url.includes('/api/setup/channel-proof')) return Response.json({received:true});
+        if (url.includes('/api/instagram/connect-check')) return Response.json({signup:{available:!['unconnected','new-profile'].includes(mode),status:['unconnected','new-profile'].includes(mode)?'approval_pending':'available',message:'Connections for new salons are awaiting Meta approval. You can finish the rest of your setup.'}});
         if (url.includes('/api/notifications/sms/config')) return Response.json({provider:{available:false,status:'approval_pending',message:'SMS is awaiting sender approval. There is nothing you need to connect.'}});
         if (url.includes('/api/whatsapp/status')) return Response.json({ connected: true });
         if (url.includes('/api/whatsapp/embedded/availability')) return Response.json({ available: true, business_app_available: false });
@@ -76,13 +82,26 @@ try {
     const page = await context.newPage(); await page.goto(`${origin}/connections`);
     const ig = page.getByRole('region', { name: 'Instagram connection', exact: true });
     const wa = page.getByRole('region', { name: 'WhatsApp connection', exact: true });
-    const label = { verified: 'Access verified', reconnect: 'Reconnect needed', partial: 'Check connection', failed: 'Couldn’t check', malformed: 'Couldn’t check', unconnected: 'Not connected' }[mode];
+    const label = { verified: 'Access verified', reconnect: 'Reconnect needed', partial: 'Account connected', unsubscribed: 'Account connected', 'repair-failed': 'Account connected', failed: 'Couldn’t check', malformed: 'Couldn’t check', unconnected: 'Not connected', 'new-profile': 'Not connected' }[mode];
     await ig.getByText(label, { exact: true }).waitFor(); await wa.getByText('Connection saved', { exact: true }).waitFor();
     if (mode === 'verified') await ig.getByRole('link', { name: 'Open Inbox', exact: false }).waitFor();
-    else assert.equal(await ig.getByRole('button', { name: /Instagram$|Awaiting Meta approval/ }).isEnabled(), !['failed', 'malformed', 'unconnected'].includes(mode));
+    else if (!['partial', 'unsubscribed', 'repair-failed'].includes(mode)) assert.equal(await ig.getByRole('button', { name: /Instagram$|Awaiting Meta approval/ }).isEnabled(), !['failed', 'malformed', 'unconnected', 'new-profile'].includes(mode));
     if (mode === 'unconnected') await ig.getByText('Connections for new salons are awaiting Meta approval.', { exact: false }).waitFor();
     await page.getByRole('region',{name:'SMS reminders',exact:true}).getByText('Approval in progress',{exact:true}).waitFor();
     assert.deepEqual(await page.evaluate(() => window.__socialWrites), [], 'Connection checks never change reply settings or send');
+    if (['partial','unsubscribed','repair-failed'].includes(mode)) {
+      assert.equal(await ig.getByRole('button', {name:'Reconnect Instagram',exact:true}).count(),0);
+      await ig.getByRole('button',{name:'Finish message setup',exact:true}).click();
+      if(mode==='repair-failed') await page.getByRole('alert').filter({hasText:'Try again shortly'}).waitFor();
+      else {
+        await ig.getByText('Access verified',{exact:true}).waitFor();
+        await ig.getByRole('button',{name:'Start Instagram check',exact:true}).click();
+        await ig.getByRole('button',{name:'Check it arrived',exact:true}).click();
+        await ig.getByText('Test enquiry received',{exact:true}).waitFor();
+      }
+      assert.equal((await page.evaluate(()=>window.__socialWrites)).length,1,'only the requested subscription repair writes');
+    }
+
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     if (mode === 'verified' && process.env.CONNECTIONS_SCREENSHOT) await page.screenshot({ path: process.env.CONNECTIONS_SCREENSHOT, fullPage: true });
     console.log('PASS social connections: ' + mode); await context.close();

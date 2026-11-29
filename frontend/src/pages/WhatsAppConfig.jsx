@@ -1,5 +1,5 @@
 import { PrivateText, PrivateSection, PrivateAmount } from '../contexts/ClientPrivacyContext.jsx';
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import WhatsAppSignup from '../components/WhatsAppSignup.jsx';
 import { templateDisplay, isClientTemplate } from '../lib/templates.js';
 import { Link } from 'react-router-dom';
@@ -7,6 +7,7 @@ import { useBeautician, fetchRows } from '../lib/supabase.js';
 import { supabase } from '../lib/supabase.js';
 import { API_BASE } from '../lib/config.js';
 import { readAuthenticatedJson } from '../lib/authenticated-json.js';
+import { createOwnerAuth } from '../lib/owner-auth.js';
 import logger from '../lib/logger.js';
 import PageLoader from '../components/PageLoader.jsx';
 import Icon, { iconName } from '../components/ui/Icon';
@@ -1066,23 +1067,31 @@ function SendMessagePanel() {
 
 export default function WhatsAppConfig() {
   const { beautician, loading: bLoading } = useBeautician();
+  if (bLoading) return <PageLoader />;
+  return beautician ? <WhatsAppForOwner key={beautician.id} beautician={beautician}/> : null;
+}
+
+function WhatsAppForOwner({ beautician }) {
   const [status, setStatus] = useState(null);
   const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [disconnecting, setDisconnecting] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [pendingPhone, setPendingPhone] = useState(null);
-
-  useEffect(() => {
-    if (bLoading || !beautician) return;
-    loadData();
-  }, [beautician, bLoading]);
+  const alive = useRef(true), generation = useRef(0), blocked = useRef(false);
+  const [accountChanged, setAccountChanged] = useState(false);
+  const checkedAuth = useMemo(() => createOwnerAuth({ auth: supabase.auth, authId: beautician.auth_id,
+    isCurrent: () => alive.current && !blocked.current }), [beautician.auth_id]);
 
   const loadData = useCallback(async () => {
+    if (blocked.current) return;
+    const run = ++generation.current;
     setLoading(true);
     setLoadError(null);
     try {
-      const data = await readAuthenticatedJson({ auth: supabase.auth, url: `${API_BASE}/api/whatsapp/status` });
+      const data = await readAuthenticatedJson({ auth: checkedAuth, url: `${API_BASE}/api/whatsapp/status` });
+      if (!alive.current || run !== generation.current || blocked.current) return;
+      if (typeof data.connected !== 'boolean') throw new Error('Incomplete connection status');
       setStatus(data);
       // If the server already knows this beautician is pending activation,
       // jump straight to the polling UI. This handles the "closed the tab"
@@ -1093,12 +1102,23 @@ export default function WhatsAppConfig() {
         setPendingPhone(null);
       }
     } catch (err) {
+      if (!alive.current || run !== generation.current || blocked.current) return;
       logger.error('WhatsApp load error:', err);
       setLoadError('Could not check your WhatsApp connection. Your saved connection has not been changed.');
     } finally {
-      setLoading(false);
+      if (alive.current && run === generation.current) setLoading(false);
     }
-  }, []);
+  }, [checkedAuth]);
+
+  useEffect(() => {
+    alive.current = true; void loadData();
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT' || session?.user?.id && session.user.id !== beautician.auth_id) {
+        blocked.current = true; generation.current++; setStatus(null); setAccountChanged(true);
+      }
+    });
+    return () => { alive.current = false; generation.current++; data?.subscription?.unsubscribe(); };
+  }, [loadData, beautician.auth_id]);
 
   async function handleDisconnect() {
     if (!confirm('Disconnect WhatsApp? Automated messages will stop.')) return;
@@ -1130,7 +1150,8 @@ export default function WhatsAppConfig() {
     await loadData();
   }
 
-  if (bLoading || loading) return <PageLoader />;
+  if (accountChanged) return <div style={styles.page} role="alert">Reopen connections for your signed-in salon.</div>;
+  if (loading) return <PageLoader />;
 
   const connected = status?.connected;
   const pendingActivation = !!status?.pending_activation || !!pendingPhone;
@@ -1245,7 +1266,7 @@ export default function WhatsAppConfig() {
 
       {/* Not connected and nothing in flight, show setup flow */}
       {!loadError && !connected && !pendingActivation && (
-        <WhatsAppSignup onReturn={loadData} />
+        <WhatsAppSignup owner={beautician} onReturn={loadData} />
       )}
 
       {connected && (

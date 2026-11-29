@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startInstagramConnection } from './instagram-connect.js';
+import { startInstagramConnection, finishInstagramMessageSetup } from './instagram-connect.js';
 
 const url = 'https://www.instagram.com/oauth/authorize?client_id=example&state=signed';
 function fixture(overrides = {}) {
@@ -73,4 +73,20 @@ test('connections uses the fixed return destination while native keeps its syste
   const { calls, options } = fixture({ returnTo: 'https://untrusted.test/' });
   await startInstagramConnection(options);
   assert.ok(calls[0].address.endsWith('/api/instagram/connect'));
+});
+test('message setup uses the owner session and requires explicit provider confirmation', async () => {
+  let request;
+  const options = { api: 'https://api.florrie.test', getToken: async () => 'owner-session', fetchImpl: async (url, init) => {
+    request = { url, init }; return { ok: true, json: async () => ({ webhook_subscribed: true, account_id: '123' }) };
+  } };
+  assert.equal((await finishInstagramMessageSetup(options)).account_id, '123');
+  assert.equal(request.url, options.api + '/api/instagram/message-setup');
+  assert.equal(request.init.method, 'POST');
+  assert.equal(request.init.headers.Authorization, 'Bearer owner-session');
+  await assert.rejects(finishInstagramMessageSetup({ ...options, fetchImpl: async () => ({ ok: true, json: async () => ({}) }) }), /confirm/);
+});
+test('message setup keeps permission failures actionable and session waits bounded', async () => {
+  const options = { api: 'https://api.florrie.test', getToken: async () => 'owner-session', fetchImpl: async () => ({ ok: false, json: async () => ({ error: 'Reconnect Instagram', needs_reconnect: true }) }) };
+  await assert.rejects(finishInstagramMessageSetup(options), e => e.message === 'Reconnect Instagram' && e.needsReconnect);
+  await assert.rejects(finishInstagramMessageSetup({ ...options, timeoutMs: 5, getToken: () => new Promise(() => {}) }), /too long/);
 });

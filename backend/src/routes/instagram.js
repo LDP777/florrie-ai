@@ -216,7 +216,7 @@ function nativeReturnPage(ok, detail) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
     .slice(0, 200);
   const body = ok
-    ? 'You can close this tab and go back to Florrie. Your Instagram card will turn green.'
+    ? `Close this tab and return to Florrie to check a test enquiry.${safeDetail ? ` ${safeDetail}` : ''}`
     : `Close this tab, go back to Florrie and tap Reconnect Instagram to try again.${safeDetail ? ` (${safeDetail})` : ''}`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -283,7 +283,8 @@ export async function readInstagramAccount(userToken, tokenUserId) {
       const meRes = await fetch(
         `https://graph.instagram.com/v21.0/me` +
         `?fields=${encodeURIComponent(fields)}` +
-        `&access_token=${encodeURIComponent(userToken)}`
+        `&access_token=${encodeURIComponent(userToken)}`,
+        { signal: AbortSignal.timeout(5000) }
       );
       const meData = await meRes.json().catch(() => ({}));
       if (!meRes.ok) {
@@ -389,10 +390,11 @@ router.get('/callback', async (req, res) => {
     ? `${FRONTEND_URL}/connections?from=instagram` : `${FRONTEND_URL}/settings?section=ai`;
 
   // One place decides how this request ends, so no branch below can forget.
-  const finish = (ok, detail) => (isNative
+  const finish = (ok, detail, messageSetupPending = false) => (isNative
     ? res.status(200).type('html').send(nativeReturnPage(ok, detail))
     : res.redirect(
       `${redirectBase}&ig=${ok ? 'success' : 'error'}`
+      + (ok && messageSetupPending ? '&ig_setup=pending' : '')
       // WHY THE REASON TRAVELS, added 31 August 2026. The owner spent a week
       // completing this flow in Safari and coming back to a card that still
       // said "Not connected", and there was no way for her, or for me, to tell
@@ -433,7 +435,7 @@ router.get('/callback', async (req, res) => {
     // it was made. A week was spent looking for a slow login.
     return finish(false, checked.reason === 'EXPIRED'
       ? 'that link expired, please try again from Florrie'
-      : `the sign in could not be verified (${checked.reason || 'unknown'}), please tell Levi`);
+      : 'the sign-in could not be verified. Return to Florrie and start the connection again');
   }
   const beauticianId = checked.payload.beauticianId;
 
@@ -446,6 +448,7 @@ router.get('/callback', async (req, res) => {
     const tokenRes = await fetch('https://api.instagram.com/oauth/access_token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal: AbortSignal.timeout(15000),
       body: new URLSearchParams({
         client_id:     IG_APP_ID,
         client_secret: IG_APP_SECRET,
@@ -461,8 +464,8 @@ router.get('/callback', async (req, res) => {
     const shortToken = tokenData.access_token || tokenData?.data?.[0]?.access_token;
     const shortUserId = tokenData.user_id || tokenData?.data?.[0]?.user_id;
 
-    if (!shortToken) {
-      logger.error({ tokenData }, 'Instagram: code exchange failed');
+    if (!tokenRes.ok || !shortToken) {
+      logger.error({ status: tokenRes.status, code: tokenData?.error?.code }, 'Instagram: code exchange failed');
       return finish(false, 'the login could not be completed');
     }
 
@@ -471,10 +474,17 @@ router.get('/callback', async (req, res) => {
       `https://graph.instagram.com/access_token` +
       `?grant_type=ig_exchange_token` +
       `&client_secret=${encodeURIComponent(IG_APP_SECRET)}` +
-      `&access_token=${encodeURIComponent(shortToken)}`
+      `&access_token=${encodeURIComponent(shortToken)}`,
+      { signal: AbortSignal.timeout(15000) }
     );
     const longData = await longRes.json();
-    const userToken = longData.access_token || shortToken;
+    // A one-hour token cannot keep a salon connected. Preserve any existing
+    // connection if the long-lived exchange fails, and let the artist retry.
+    if (!longRes.ok || typeof longData.access_token !== 'string' || !longData.access_token) {
+      logger.warn({ status: longRes.status, code: longData?.error?.code }, 'Instagram: long-lived token exchange failed');
+      return finish(false, 'Instagram could not finish the connection. Return to Florrie and try again');
+    }
+    const userToken = longData.access_token;
 
     // Step 3: read every id this login can tell us about, and the @handle.
     //
@@ -555,40 +565,71 @@ router.get('/callback', async (req, res) => {
     await saveAccountIdCandidates(beauticianId, allIds);
     await saveTokenExpiry(beauticianId, longData.expires_in);
 
-    // Step 5 — subscribe this account to the app's message webhooks so inbound
-    // DMs reach POST /api/webhooks/instagram. Non-fatal: connection still counts
-    // as successful if this fails (it can be retried).
+    // Keep the saved account if message setup fails. The return page and
+    // Connections screen offer an authenticated retry using this same token.
     // Instagram Login does not accept message_echoes as a subscription field.
     // Subscribe only to the supported messages field; the webhook separately
     // records any delivered is_echo messages without rewriting subscriptions.
+    let messagesReady = false;
     try {
-      const subscribe = async (fields) => {
-        const r = await fetch(
-          `https://graph.instagram.com/v21.0/me/subscribed_apps` +
-          `?subscribed_fields=${fields}` +
-          `&access_token=${encodeURIComponent(userToken)}`,
-          { method: 'POST' }
-        );
-        const body = await r.json().catch(() => ({}));
-        return { ok: r.ok && body.success !== false, body };
-      };
-
-      const dms = await subscribe('messages');
+      const dms = await subscribeInstagramMessages(userToken);
+      messagesReady = dms.ok;
       if (!dms.ok) {
-        logger.warn({ beauticianId, subData: dms.body }, 'Instagram: webhook subscribe returned an error');
+        logger.warn({ beauticianId, status: dms.status, code: dms.code }, 'Instagram: webhook subscribe returned an error');
       } else {
         logger.info({ beauticianId, accountId }, 'Instagram: account subscribed to message webhooks');
       }
     } catch (err) {
-      logger.warn({ err, beauticianId }, 'Instagram: webhook subscribe failed (non-fatal)');
+      logger.warn({ errorType: err?.name, beauticianId }, 'Instagram: webhook subscribe failed (non-fatal)');
     }
 
     logger.info({ beauticianId, accountId, username }, 'Instagram account connected (Instagram Login flow)');
-    finish(true);
+    finish(true, messagesReady ? null : 'Tap Finish message setup in Connections, then check an enquiry.', !messagesReady);
 
   } catch (err) {
-    logger.error({ err }, 'Instagram OAuth callback error');
-    finish(false, err?.message ? `something went wrong: ${err.message}` : 'something went wrong');
+    logger.error({ errorType: err?.name }, 'Instagram OAuth callback error');
+    finish(false, 'Instagram could not finish the connection. Return to Florrie and try again');
+  }
+});
+
+async function subscribeInstagramMessages(token) {
+  const response = await fetch(
+    `https://graph.instagram.com/v21.0/me/subscribed_apps?subscribed_fields=messages&access_token=${encodeURIComponent(token)}`,
+    { method: 'POST', signal: AbortSignal.timeout(10000) },
+  );
+  const body = await response.json().catch(() => ({}));
+  return { ok: response.ok && body.success === true, status: response.status, code: body?.error?.code };
+}
+
+// Retry the already-authorised message subscription. No messages are sent,
+// tokens replaced, or AI settings changed. Only the signed-in salon is read.
+router.post('/message-setup', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const { data, error } = await supabase.from('beauticians')
+      .select('instagram_page_id, instagram_page_token').eq('id', req.beautician.id).single();
+    if (error) return res.status(503).json({ error: 'Could not read your connection. Try again.' });
+    if (!data?.instagram_page_id || !data?.instagram_page_token) {
+      return res.status(409).json({ error: 'Connect Instagram to finish message setup.', needs_reconnect: true });
+    }
+    const result = await subscribeInstagramMessages(data.instagram_page_token);
+    if (!result.ok) {
+      const needsReconnect = [401, 403].includes(result.status) || [10, 190, 200].includes(result.code);
+      return res.status(needsReconnect ? 409 : 503).json({
+        error: needsReconnect ? 'Reconnect Instagram and approve message access.' : 'Instagram could not confirm message setup. Try again shortly.',
+        needs_reconnect: needsReconnect,
+      });
+    }
+    const { data: current, error: currentError } = await supabase.from('beauticians')
+      .select('instagram_page_id, instagram_page_token').eq('id', req.beautician.id).single();
+    if (currentError) return res.status(503).json({ error: 'Could not confirm your saved connection. Check connections again.' });
+    if (current?.instagram_page_id !== data.instagram_page_id || current?.instagram_page_token !== data.instagram_page_token) {
+      return res.status(409).json({ error: 'Your Instagram connection changed. Check connections again.' });
+    }
+    res.json({ webhook_subscribed: true, account_id: data.instagram_page_id });
+  } catch (err) {
+    logger.warn({ errorType: err?.name, beauticianId: req.beautician.id }, 'Instagram message setup could not finish');
+    res.status(503).json({ error: 'Instagram could not finish message setup. Try again shortly.' });
   }
 });
 
