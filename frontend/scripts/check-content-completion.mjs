@@ -12,7 +12,12 @@ const screenshots=process.env.CONTENT_CHECK_SCREENSHOTS || process.env.VISUAL_OU
 if(screenshots)mkdirSync(screenshots,{recursive:true});
 try {
  const ctx=await browser.newContext({viewport:{width:390,height:844},timezoneId:'Europe/London'});
- await ctx.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+ await ctx.route('**/*',route=>{
+  const url=new URL(route.request().url());
+  if(url.hostname==='127.0.0.1')return route.continue();
+  if(url.pathname.includes('/object/sign/florrie-private/'))return route.fulfill({status:200,contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jK1sAAAAASUVORK5CYII=','base64')});
+  return route.abort();
+ });
  await ctx.addInitScript(fetchStubSource());await ctx.addInitScript(sessionSeedSource(bundleSupabaseUrl(dist)));
  await ctx.addInitScript(()=>{
   const base=window.fetch;const json=(data,status=200)=>Promise.resolve(new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json'}}));
@@ -26,7 +31,11 @@ try {
    if(url.includes('/api/content/streams/'))return json({});
    if(url.includes('/api/content/streams'))return json({streams:[{id:'s1',name:'Campaign A'}]});
    if(/\/api\/content(?:\?|$)/.test(url)){c.reads.push(url);return json({posts:url.includes('stream_id=s1')?c.posts.filter(p=>p.stream_id==='s1'):c.posts});}
-   if(url.includes('/storage/v1/object/')&&method==='POST')return c.uploadFail?json({message:'Synthetic upload refused'},500):json({Key:'saved'});
+   if(url.includes('/storage/v1/object/sign/florrie-private/')&&method==='POST')return json({signedURL:'/object/sign/florrie-private/'+new URL(url).pathname.split('/florrie-private/')[1]+'?token=fixture'});
+   if(url.includes('/storage/v1/object/')&&method==='POST'){
+    if(!url.includes('/storage/v1/object/florrie-private/'))throw Error('Content upload must remain private');
+    return c.uploadFail?json({message:'Synthetic upload refused'},500):json({Key:'saved'});
+   }
    if(url.includes('/api/content/d1/schedule')){if(c.scheduleFail)return json({error:'Synthetic scheduling refused'},503);const body=JSON.parse(opts.body);Object.assign(c.posts[0],{status:body.scheduled_for?'scheduled':'draft',scheduled_for:body.scheduled_for});return json({post:c.posts[0]});}
    if(url.includes('/api/content/d1')&&method==='PATCH'){const body=JSON.parse(opts.body);c.patches.push(body);Object.assign(c.posts[0],body);return json({post:c.posts[0]});}
    if(url.includes('/rest/v1/content_posts')){
@@ -54,7 +63,7 @@ try {
  assert.equal(await page.getByRole('textbox',{name:'Draft caption',exact:true}).inputValue(),'My revised draft');assert.equal(await page.evaluate(()=>window.__c.patches.length),0);
  await page.evaluate(()=>window.__c.uploadFail=false);await page.getByRole('button',{name:'Save',exact:true}).click();await page.getByRole('textbox',{name:'Draft caption',exact:true}).waitFor({state:'hidden'});
  await page.locator('#content-post-d1').getByText('My revised draft',{exact:true}).first().waitFor();
- const patch=await page.evaluate(()=>window.__c.patches[0]);assert.match(patch.image_url,/\/storage\/v1\/object\/public\/content-images\//);assert.equal(await page.evaluate(()=>window.__c.inserts.length),0);
+ const patch=await page.evaluate(()=>window.__c.patches[0]);assert.match(patch.image_url,/\/storage\/v1\/object\/authenticated\/florrie-private\//);assert.equal(new URL(patch.image_url).search,'');assert.equal(await page.evaluate(()=>window.__c.inserts.length),0);
  await page.getByRole('button',{name:'Choose posting time',exact:true}).first().click();await page.getByLabel('Posting date and time').fill('2099-07-01T13:00');
  await page.getByRole('button',{name:'Schedule post',exact:true}).click();await page.getByRole('alert').filter({hasText:'Synthetic scheduling refused'}).waitFor();assert.equal(await page.getByLabel('Posting date and time').inputValue(),'2099-07-01T13:00');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Schedule panel fits the phone');
@@ -79,7 +88,7 @@ try {
  await page.evaluate(()=>window.__c.aiFail=false);await page.getByRole('button',{name:'Write with AI',exact:true}).click();await page.getByRole('button',{name:'Use this caption',exact:true}).waitFor();assert.equal(await page.getByLabel('Post caption',{exact:true}).inputValue(),'Keep my words');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'AI editor fits the phone');
  if(screenshots)await page.screenshot({path:join(screenshots,'caption.png'),fullPage:true});
- const sent=await page.evaluate(()=>window.__c.captions.at(-1));assert.equal(sent.treatment_type,'Lash lift & tint');assert.match(sent.context,/Explain how to prepare/);assert.match(sent.image_url,/\/storage\/v1\/object\/public\/content-images\//);
+ const sent=await page.evaluate(()=>window.__c.captions.at(-1));assert.equal(sent.treatment_type,'Lash lift & tint');assert.match(sent.context,/Explain how to prepare/);assert.match(sent.image_url,/\/storage\/v1\/object\/authenticated\/florrie-private\//);assert.equal(new URL(sent.image_url).search,'');
  await page.getByRole('button',{name:'Use this caption',exact:true}).click();assert.equal(await page.getByLabel('Post caption',{exact:true}).inputValue(),'A new caption for lash lifts.');
  await page.getByRole('button',{name:'Cancel',exact:true}).click();await page.getByRole('button',{name:'Photos',exact:true}).click();await page.getByRole('button',{name:'Draft with this after photo',exact:true}).click();await page.getByRole('button',{name:'Save as Draft',exact:true}).click();
  await page.locator('#content-post-created-1').getByText('My saved gallery caption',{exact:true}).first().waitFor();assert.equal(await page.evaluate(()=>window.__c.inserts.at(-1).image_url),'https://example.com/after.jpg');assert.equal(await page.evaluate(()=>window.__c.inserts.at(-1).post_type),'before_after');

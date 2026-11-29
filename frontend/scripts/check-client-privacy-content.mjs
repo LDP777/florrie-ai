@@ -23,7 +23,7 @@ const bundle = await build({
     import MessagePreview from './src/components/MessagePreview.jsx';
     const secret='PRIVATE_SENTINEL';
     const owner={id:'salon-a',auth_id:'user-a',business_name:'Demo Salon',booking_slug:'demo'};
-    const post={id:'post-a',caption:secret+' caption',image_url:'https://private.invalid/'+secret+'.jpg',status:'draft',post_type:'general',media_kind:'feed'};
+    const post={id:'post-a',caption:secret+' caption',image_url:'https://private.invalid/storage/v1/object/authenticated/florrie-private/salon-a/gallery/'+secret+'.jpg',status:'draft',post_type:'general',media_kind:'feed'};
     const run={id:'run-a',request_id:'request-a',status:'ready',brief:{goal:'show_work',focus:secret+' brief'},created_at:'2026-11-14T10:00:00Z',stages:[
       {id:'strategy',status:'complete',output:{summary:secret+' strategy',posts:[{id:'idea-a',title:secret+' title',angle:secret+' angle',format:'feed'}]}},
       {id:'writing',status:'complete',output:{hooks:[secret+' hook'],posts:[{id:'idea-a',title:secret+' heading',caption:secret+' story',format:'story',source_note:secret+' source'}]}},
@@ -68,12 +68,12 @@ const bundle = await build({
   bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',outfile:'fixture.js',
   define:{'process.env.NODE_ENV':'"development"','import.meta.env':'{}'},
   plugins:[{name:'privacy-fixtures',setup(b){
-    b.onResolve({filter:/\/lib\/(supabase|config|storage)\.js$/},args=>({path:args.path.split('/').pop(),namespace:'fixture'}));
+    b.onResolve({filter:/(?:\/lib\/|^\.\/)(supabase|config|storage)\.js$/},args=>({path:args.path.split('/').pop(),namespace:'fixture'}));
     b.onResolve({filter:/^@capacitor\/(core|browser)$/},args=>({path:args.path.split('/').pop(),namespace:'fixture'}));
     b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({loader:'js',contents:{
       'config.js':'export const API_BASE="";',
       'supabase.js':'export const supabase={auth:{getSession:async()=>({data:{session:fixture.session()}}),onAuthStateChange:fn=>{fixture.listeners.add(fn);return {data:{subscription:{unsubscribe:()=>fixture.listeners.delete(fn)}}};}}};',
-      'storage.js':'export const PUBLIC_BUCKET="fixture";export const objectPath=()=>"fixture";export const publicUrl=()=>"";export async function uploadFile(){throw Error("Unexpected upload");}',
+      'storage.js':'export const PUBLIC_BUCKET="content-images",PRIVATE_BUCKET="florrie-private";export const objectPath=(owner,kind,file)=>owner+"/"+kind+"/"+file;export const publicUrl=()=>"";export const privateContentUrl=path=>"https://private.invalid/storage/v1/object/authenticated/florrie-private/"+path;export const signedUrl=async value=>value.replace("/object/authenticated/","/object/sign/")+"?token=fixture";export async function uploadFile(){throw Error("Unexpected upload");}',
       core:'export const Capacitor={isNativePlatform:()=>false};',
       browser:'export const Browser={open:async()=>{throw Error("Unexpected external browser")}};',
     }[path]}));
@@ -106,7 +106,7 @@ try {
   await start('message');await page.getByText('PRIVATE_SENTINEL message',{exact:true}).waitFor();
   await conceal();await absent();await page.getByText('Message hidden',{exact:true}).waitFor();await reveal();await page.getByText('PRIVATE_SENTINEL message',{exact:true}).waitFor();checks++;
 
-  await start('photo');await page.locator('img[src*="PRIVATE_SENTINEL"]').waitFor({state:'attached'});await conceal();await absent();assert.equal(await page.locator('img').count(),0);await reveal();await page.locator('img[src*="PRIVATE_SENTINEL"]').waitFor({state:'attached'});checks++;
+  await start('photo');await page.locator('img[src*="PRIVATE_SENTINEL"]').waitFor({state:'attached'});assert.match(await page.locator('img').getAttribute('src'),/\/object\/sign\/florrie-private\//);await conceal();await absent();assert.equal(await page.locator('img').count(),0);await reveal();await page.locator('img[src*="PRIVATE_SENTINEL"]').waitFor({state:'attached'});checks++;
 
   await start('lookup');await page.getByText('PRIVATE_SENTINEL Client',{exact:true}).waitFor();await page.getByRole('searchbox').fill('PRIVATE_SENTINEL');await conceal();await absent();assert.equal(await page.getByRole('searchbox').count(),0);await reveal();assert.equal(await page.getByRole('searchbox').inputValue(),'PRIVATE_SENTINEL');await noWrites();checks++;
 

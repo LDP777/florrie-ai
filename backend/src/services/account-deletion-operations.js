@@ -8,7 +8,7 @@ export class CleanupReviewRequired extends Error {
 const missingStripe = err => err?.code === 'resource_missing' && err?.statusCode === 404;
 const checked = async promise => { const result = await promise; if (result.error) throw result.error; return result.data; };
 const credentialObject = (value, key) => typeof value === 'string' && isEncrypted(value) ? decrypt(value, key) : value;
-const missingAuth = error => error?.code === 'user_not_found' || (error?.status === 404 && error.code === 'not_found');
+const missingAuth = error => error?.status === 404 && ['user_not_found', 'not_found'].includes(error.code);
 
 async function revokeGoogle(value, { request, key, connected = false }) {
   const tokens = credentialObject(value, key);
@@ -117,7 +117,14 @@ export function createDeletionOperations(db, { stripe = process.env.STRIPE_SECRE
       const { data, error } = await db.auth.admin.deleteUser(snapshot.auth_id);
       if (missingAuth(error)) return;
       if (error) throw error;
-      if (data?.user?.id !== snapshot.auth_id) throw new Error('Authentication deletion was not confirmed');
+      if (data?.user?.id === snapshot.auth_id) return;
+      if (data?.user?.id) throw new Error('Authentication deletion returned an unexpected user');
+      // Auth can return 200 with an empty user after deleting it. Confirm the
+      // requested account is absent instead of leaving a completed delete pending.
+      const verification = await db.auth.admin.getUserById(snapshot.auth_id);
+      if (missingAuth(verification.error)) return;
+      if (verification.error) throw verification.error;
+      throw new Error('Authentication deletion was not confirmed');
     },
   };
 }

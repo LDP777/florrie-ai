@@ -42,7 +42,7 @@ const authBundle = await build({
     b.onLoad({filter:/.*/,namespace:'parent-fixture'},({path})=>({loader:'jsx',resolveDir:new URL('..',import.meta.url).pathname,contents:{
       'config.js':'export const API_BASE="";',
       'supabase.js':'export const supabase={auth:{getSession:async()=>{const s=parentFixture;s.sessionReads++;if(s.neverSession)return new Promise(()=>{});return {data:{session:s.session()}};},onAuthStateChange:fn=>{parentFixture.listeners.add(fn);return {data:{subscription:{unsubscribe:()=>parentFixture.listeners.delete(fn)}}};}}};',
-      'storage.js':'export const PUBLIC_BUCKET="content-images";export const objectPath=(owner,kind,file)=>owner+"/"+kind+"/"+file;export const publicUrl=path=>"data:image/png;base64,iVBORw0KGgo=";export async function uploadFile({path,file}){const s=parentFixture;s.uploads.push({path,auth:s.authOwner,size:file.size});if(s.holdUpload){s.holdUpload=false;await new Promise(resolve=>{s.releaseUpload=resolve;});}return {path};}',
+      'storage.js':'export const PRIVATE_BUCKET="florrie-private";export const objectPath=(owner,kind,file)=>owner+"/"+kind+"/"+file;export const privateContentUrl=path=>"https://private.invalid/storage/v1/object/authenticated/florrie-private/"+path;export async function uploadFile({bucket,path,file}){if(bucket!==PRIVATE_BUCKET)throw Error("Content upload must remain private");const s=parentFixture;s.uploads.push({bucket,path,auth:s.authOwner,size:file.size});if(s.holdUpload){s.holdUpload=false;await new Promise(resolve=>{s.releaseUpload=resolve;});}return {bucket,path};}',
       team:'import React from "react";export default function Team(p){return <section><button disabled={p.busy||p.loading||!p.canPrepare} onClick={p.onPrepare}>Prepare</button><button disabled={p.busy||p.loading} onClick={p.onRefresh}>Refresh</button>{p.error&&<p role="alert">{p.error}</p>}<p role="status">{p.busy?"Preparing":p.loading?"Loading":p.note||"Ready"}</p>{p.children}</section>}',
       preview:'import React from "react";export function PostPreview(){return <span>Saved preview</span>}',
     }[path]}));
@@ -67,8 +67,8 @@ async function fixture({width=390,readError=false,partial=false,saveError=false,
   await context.route('**/*',async route=>{
     const url=new URL(route.request().url());
     if(url.hostname==='127.0.0.1')return route.continue();
-    if(url.pathname.includes('/object/public/content-images/')) {
-      const key=url.pathname.split('/content-images/')[1];
+    if(url.pathname.includes('/object/sign/florrie-private/')) {
+      const key=url.pathname.split('/florrie-private/')[1];
       const image=await page.evaluate(key=>window.__assistantCheck?.images[key],key);
       if(image)return route.fulfill({status:200,contentType:'image/png',body:Buffer.from(image,'base64')});
     }
@@ -96,12 +96,16 @@ async function fixture({width=390,readError=false,partial=false,saveError=false,
         if(!s.posts.length)s.posts=facts.slice(0,s.partial?2:3).map((fact,i)=>({id:`11111111-1111-4111-8111-11111111111${i}`,beautician_id:'b1',caption:fact.artwork.body,hashtags:[],image_url:null,status:'draft',post_type:'general',media_kind:'feed',created_at:new Date().toISOString()}));
         return json({...board(),created_post_ids:s.posts.map(p=>p.id),errors:[]});
       }
-      if(path.includes('/storage/v1/object/content-images/')&&method==='POST') {
+      if(path.includes('/storage/v1/object/sign/florrie-private/')&&method==='POST') {
+        const key=path.split('/florrie-private/')[1];
+        return s.images[key]?json({signedURL:`/object/sign/florrie-private/${key}?token=fixture`}):json({message:'Unknown private image'},404);
+      }
+      if(path.includes('/storage/v1/object/florrie-private/')&&method==='POST') {
         const file=[...options.body.values()].find(value=>value instanceof Blob);
         const bytes=new Uint8Array(await file.arrayBuffer());
         const base64=await new Promise(resolve=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.readAsDataURL(file);});
-        const key=path.split('/content-images/')[1];s.images[key]=base64;s.uploads.push({bytes:[...bytes.slice(0,24)],size:file.size});
-        s.writes.push({path,method});return json({Key:`content-images/${key}`,Id:'fixture'});
+        const key=path.split('/florrie-private/')[1];s.images[key]=base64;s.uploads.push({bucket:'florrie-private',bytes:[...bytes.slice(0,24)],size:file.size});
+        s.writes.push({path,method});return json({Key:`florrie-private/${key}`,Id:'fixture'});
       }
       if(path==='/api/content')return json({posts:s.posts});
       if(method==='PATCH'&&/\/api\/content\/[a-f0-9-]+$/.test(path)){
@@ -197,9 +201,9 @@ try {
     assert.equal(await page.locator('[data-assistant-post]').count(),3);
     const result=await page.evaluate(()=>({prepareCount:window.__assistantCheck.prepareCount,uploads:window.__assistantCheck.uploads,writes:window.__assistantCheck.writes}));
     assert.equal(result.prepareCount,1,'Double-tap prepares once');assert.equal(result.uploads.length,3,'Three real PNGs uploaded');
-    result.uploads.forEach(upload=>{assert.deepEqual(upload.bytes.slice(0,8),[137,80,78,71,13,10,26,10]);assert.ok(upload.size>1000);});
+    result.uploads.forEach(upload=>{assert.equal(upload.bucket,'florrie-private');assert.deepEqual(upload.bytes.slice(0,8),[137,80,78,71,13,10,26,10]);assert.ok(upload.size>1000);});
     assert.ok(result.writes.every(write=>!write.unexpected&&!/publish|schedule/.test(write.path)),'Preparation never publishes or schedules');
-    assert.ok(result.writes.filter(write=>write.method==='PATCH').every(write=>write.body.artwork_only&&typeof write.body.expected_caption==='string'));
+    assert.ok(result.writes.filter(write=>write.method==='PATCH').every(write=>write.body.artwork_only&&typeof write.body.expected_caption==='string'&&/\/object\/authenticated\/florrie-private\//.test(write.body.image_url)&&!write.body.image_url.includes('?')));
     await page.waitForFunction(()=>[...document.querySelectorAll('.fl-assistant-preview img')].every(img=>img.complete&&img.naturalWidth>0));
     if(output) {
       await page.screenshot({path:join(output,`assistant-prepared-${width}.png`),fullPage:true});

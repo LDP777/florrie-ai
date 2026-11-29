@@ -149,6 +149,36 @@ describe('provider and storage boundaries',()=>{
   const db={auth:{admin:{deleteUser:async()=>({error:{code:'user_not_found',status:404}})}}};
   await expect(createDeletionOperations(db,{stripe:null}).auth({auth_id:'u1'})).resolves.toBeUndefined();
  });
+ it('verifies an empty successful Auth deletion response by looking up the same account',async()=>{
+  const deleteUser=vi.fn(async()=>({data:{user:{}},error:null}));
+  const getUserById=vi.fn(async()=>({data:{user:null},error:{code:'user_not_found',status:404}}));
+  const db={auth:{admin:{deleteUser,getUserById}}};
+  await expect(createDeletionOperations(db,{stripe:null}).auth({auth_id:'u1'})).resolves.toBeUndefined();
+  expect(deleteUser).toHaveBeenCalledWith('u1');expect(getUserById).toHaveBeenCalledWith('u1');
+ });
+ it.each([
+  ['the account still exists',{data:{user:{id:'u1'}},error:null}],
+  ['lookup returns another account',{data:{user:{id:'other'}},error:null}],
+  ['lookup has no account and no explicit absence error',{data:{user:null},error:null}],
+  ['lookup fails temporarily',{data:{user:null},error:{status:503,message:'offline'}}],
+  ['lookup has a missing-user code with a server error',{data:{user:null},error:{status:503,code:'user_not_found'}}],
+  ['lookup returns an unrelated 404',{data:{user:null},error:{status:404,code:'route_not_found'}}],
+ ])('keeps empty Auth deletion pending when %s',async(_reason,verification)=>{
+  const db={auth:{admin:{deleteUser:async()=>({data:{user:{}},error:null}),getUserById:async()=>verification}}};
+  await expect(createDeletionOperations(db,{stripe:null}).auth({auth_id:'u1'})).rejects.toBeDefined();
+ });
+ it('does not reinterpret a different deleted user as confirmation',async()=>{
+  const getUserById=vi.fn();
+  const db={auth:{admin:{deleteUser:async()=>({data:{user:{id:'other'}},error:null}),getUserById}}};
+  await expect(createDeletionOperations(db,{stripe:null}).auth({auth_id:'u1'})).rejects.toThrow('unexpected user');
+  expect(getUserById).not.toHaveBeenCalled();
+ });
+ it('accepts the matching deleted user without another lookup',async()=>{
+  const getUserById=vi.fn();
+  const db={auth:{admin:{deleteUser:async()=>({data:{user:{id:'u1'}},error:null}),getUserById}}};
+  await expect(createDeletionOperations(db,{stripe:null}).auth({auth_id:'u1'})).resolves.toBeUndefined();
+  expect(getUserById).not.toHaveBeenCalled();
+ });
  it('a transient Stripe customer lookup does not lose or delete billing references',async()=>{
   const stripe={customers:{retrieve:vi.fn().mockRejectedValue(new Error('timeout')),del:vi.fn()}};
   await expect(deleteBilling(profile,stripe)).rejects.toThrow();expect(stripe.customers.del).not.toHaveBeenCalled();
