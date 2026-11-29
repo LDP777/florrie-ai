@@ -50,6 +50,12 @@ try {
           if (__voiceDesign.failDiary) return Promise.resolve(new Response(null, { status: 503 }));
           return Promise.resolve(new Response(null, { headers: { 'content-range': '0-7/8' } }));
         }
+        if (url.includes('/api/auth/ai-permission') && __voiceDesign.holdPermission) {
+          return new Promise(resolve => { __voiceDesign.finishPermission = () => {
+            __voiceDesign.holdPermission = false;
+            resolve(new Response(JSON.stringify({permission:{granted:true,decided:true,version:'anthropic-2026-11-29',provider:'Anthropic'}}),{headers:{'content-type':'application/json'}}));
+          }; });
+        }
         if (url.includes('/api/voice/command')) {
           const command = JSON.parse(options.body);
           __voiceDesign.commands.push(command); remember();
@@ -296,6 +302,24 @@ try {
     assert.equal(await commandCount(), 3);
     assert.equal(await page.evaluate(() => __voiceDesign.starts), 2);
     assert.equal(await page.locator('.fl-voice-messages').getByText('Voice', { exact: true }).count(), 1);
+
+    // A delayed permission read must not start a mic or submit a command after leaving.
+    for (const intent of ['voice', 'text']) {
+      const before = {starts: await page.evaluate(() => __voiceDesign.starts), commands: await commandCount()};
+      await page.evaluate(() => { __voiceDesign.holdPermission = true; __voiceDesign.finishPermission = null; });
+      if (intent === 'voice') await page.getByRole('button', {name:'Tap to speak',exact:true}).click();
+      else { await input.fill('Do not send this after I leave'); await input.press('Enter'); }
+      await page.waitForFunction(() => typeof __voiceDesign.finishPermission === 'function');
+      await page.getByRole('button',{name:'Inbox',exact:true}).click();
+      await page.waitForURL('**/inbox');
+      await page.evaluate(() => __voiceDesign.finishPermission());
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await page.evaluate(() => __voiceDesign.starts),before.starts,'Leaving during permission check must not open a microphone');
+      assert.equal(await commandCount(),before.commands,'Leaving during permission check must not submit a command');
+      await page.getByRole('button',{name:'Talk to Florrie, hold to speak',exact:true}).click();
+      await page.waitForURL('**/voice');
+      await page.getByLabel('Message Florrie').waitFor();
+    }
 
     // Preparing, declining and confirming remain distinct from one-tap read commands.
     await submit('Prepare demo message');

@@ -110,6 +110,7 @@ try {
   await petal.click({ delay: 850 });
   assert.equal(await starts(), 2, 'An explicit voice-off preference is respected');
   await page.getByRole('button', { name: 'Turn on voice', exact: true }).click();
+  await page.getByRole('button', { name: 'Stop listening', exact: true }).waitFor();
   assert.equal(await starts(), 3, 'Visible opt-in starts voice on this device');
   await page.getByRole('button', { name: 'Stop listening', exact: true }).click();
 
@@ -118,6 +119,7 @@ try {
   await page.getByText("Voice couldn't start. Try again or type your message.", { exact: true }).waitFor();
   assert.equal(await page.getByRole('textbox', { name: 'Message Florrie' }).isEnabled(), true);
   await page.getByRole('button', { name: 'Tap to speak', exact: true }).click();
+  await page.getByRole('button', { name: 'Stop listening', exact: true }).waitFor();
   assert.equal(await starts(), 4, 'Startup failure can be retried with a direct tap');
   await page.evaluate(() => { __petal.active.onerror({ error: 'not-allowed' }); __petal.active.onend(); });
   await page.getByText('Microphone access denied.', { exact: false }).waitFor();
