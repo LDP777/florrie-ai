@@ -2,6 +2,7 @@ import XCTest
 import UIKit
 import WebKit
 import Capacitor
+import AuthenticationServices
 @testable import App
 
 @MainActor
@@ -35,13 +36,31 @@ final class FlorrieStartupTests: XCTestCase {
         XCTAssertEqual(scene.windows.filter { $0.rootViewController is CAPBridgeViewController }.count, 1)
         XCTAssertEqual(controller.bridge?.config.serverURL.scheme, "capacitor")
         try await waitForJS("document.readyState === 'complete' && document.getElementById('root')?.children.length > 0", in: webView)
-        for plugin in ["App", "Browser", "SignInWithApple", "PushNotifications", "SplashScreen", "StatusBar", "Haptics"] {
+        for plugin in ["App", "Browser", "SignInWithApple", "FlorrieAppleAuth", "PushNotifications", "SplashScreen", "StatusBar", "Haptics"] {
             let available = try await webView.evaluateJavaScript("window.Capacitor.isPluginAvailable('\(plugin)')")
             XCTAssertTrue(available as? Bool == true, plugin)
         }
         // CSS owns the safe area; a second native top inset would shift every page.
         XCTAssertEqual(webView.scrollView.contentInsetAdjustmentBehavior, .never)
         XCTAssertEqual(webView.frame.minY, 0, accuracy: 1)
+    }
+
+    func testAppleCredentialRevocationReachesJavascriptWithoutUserData() async throws {
+        let webView = try XCTUnwrap(try bridgeController().webView)
+        try await waitForJS("!!window.Capacitor?.Plugins.FlorrieAppleAuth", in: webView)
+        _ = try await webView.evaluateJavaScript("window.__appleRevocation = null; window.__appleRevocationReady = false; Promise.resolve(window.Capacitor.Plugins.FlorrieAppleAuth.addListener('credentialsChanged', event => { window.__appleRevocation = event; })).then(() => { window.__appleRevocationReady = true; }); true")
+        try await waitForJS("window.__appleRevocationReady === true", in: webView)
+        NotificationCenter.default.post(name: ASAuthorizationAppleIDProvider.credentialRevokedNotification, object: nil)
+        try await waitForJS("window.__appleRevocation !== null", in: webView)
+        let payload = try await webView.evaluateJavaScript("JSON.stringify(window.__appleRevocation)")
+        XCTAssertEqual(payload as? String, "{}")
+    }
+
+    func testAppleCredentialCheckRejectsMissingIdentity() async throws {
+        let webView = try XCTUnwrap(try bridgeController().webView)
+        try await waitForJS("!!window.Capacitor?.Plugins.FlorrieAppleAuth", in: webView)
+        _ = try await webView.evaluateJavaScript("window.__appleInvalidIdentity = null; window.Capacitor.Plugins.FlorrieAppleAuth.checkCredential({userId: ''}).then(() => { window.__appleInvalidIdentity = 'resolved'; }, () => { window.__appleInvalidIdentity = 'rejected'; }); true")
+        try await waitForJS("window.__appleInvalidIdentity === 'rejected'", in: webView)
     }
 
     func testUniversalLinkReachesJavascriptAndLaunchURL() async throws {

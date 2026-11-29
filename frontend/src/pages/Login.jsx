@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { readOAuthProviders } from '../lib/auth-providers.js';
 import { isIOSNative } from '../lib/platform.js';
 import { NATIVE_AUTH_CALLBACK, NATIVE_RECOVERY_CALLBACK, appleNoncePair } from '../lib/native-auth.js';
+import { rememberNativeAppleSession, APPLE_SESSION_CHANGED } from '../lib/apple-credential-state.js';
 import { validConfirmationCode, verifySignupEmail } from '../lib/signup-confirmation.js';
 import Button from '../components/ui/Button.jsx';
 
@@ -55,10 +56,13 @@ export default function Login({ supabase, initialMode, allowSignup = false }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(new URLSearchParams(location.search).has('auth_error')
-    ? 'That sign-in link could not be completed. Please try again.' : '');
+    ? 'That sign-in link could not be completed. Please try again.'
+    : new URLSearchParams(location.search).get('apple_access') === 'revoked' ? 'Apple access was removed. Sign in again to continue.' : '');
   useEffect(() => {
     if (new URLSearchParams(location.search).has('auth_error')) {
       setError('That sign-in link could not be completed. Please try again.');
+    } else if (new URLSearchParams(location.search).get('apple_access') === 'revoked') {
+      setError('Apple access was removed. Sign in again to continue.');
     }
   }, [location.search]);
   const [info, setInfo] = useState('');
@@ -253,7 +257,7 @@ export default function Login({ supabase, initialMode, allowSignup = false }) {
           return;
         }
 
-        const { error: sbErr } = await supabase.auth.signInWithIdToken({
+        const { data, error: sbErr } = await supabase.auth.signInWithIdToken({
           provider: 'apple',
           token: idToken,
           nonce: nonce.raw,
@@ -263,6 +267,8 @@ export default function Login({ supabase, initialMode, allowSignup = false }) {
           setInfo(APPLE_NOT_CONFIGURED_MESSAGE);
           return;
         }
+        rememberNativeAppleSession(data?.session, result?.response?.user);
+        window.dispatchEvent(new Event(APPLE_SESSION_CHANGED));
         navigate('/');
       } else {
         // Web path: standard OAuth redirect to Apple.
