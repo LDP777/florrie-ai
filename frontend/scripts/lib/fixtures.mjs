@@ -61,6 +61,9 @@ const ROWS = [
  * page should be checkable even when a fixture for one of its calls is missing.
  */
 const ROUTES = [
+  // These existing app journeys use a fictional owner who has chosen Allow.
+  // check-ai-permission.mjs separately exercises undecided, declined and failed saves.
+  [/\/api\/auth\/ai-permission(?:\?|$)/, () => ({ permission: { granted: true, decided: true, version: 'anthropic-2026-11-29', provider: 'Anthropic', source: 'settings' } })],
   [/\/api\/working-hours(?:\?|$)/, () => ({ dates: [] })],
   [/\/rest\/v1\/date_working_hours/, () => []],
   // The beautician profile does NOT come through /api — it is a direct
