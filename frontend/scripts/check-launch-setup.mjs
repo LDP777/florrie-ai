@@ -106,7 +106,7 @@ try {
  await page.locator('input[type="time"]').nth(1).fill('17:00');
  await page.getByRole('button',{name:'Next',exact:true}).click();
  await page.getByRole('heading',{name:'Your booking link'}).waitFor();
- assert.equal(await page.getByLabel('Booking link',{exact:true}).inputValue(),'fictional-launch-salon');
+ assert.equal(await page.getByRole('textbox',{name:'Booking link',exact:true}).inputValue(),'fictional-launch-salon');
  assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Your booking link');
  assert.deepEqual(await page.evaluate(()=>window.fixture.profile.working_hours.mon),{start:'09:00',end:'17:00'});
  console.log('PASS: invalid opening hours stay editable; corrected hours save before booking-link setup');
