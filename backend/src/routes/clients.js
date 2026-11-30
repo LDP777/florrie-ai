@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { clientErasure } from '../services/client-erasure.js';
+import { clientDataExport } from '../services/client-data-export.js';
 import { supabase } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 // Client limits removed — all plans have unlimited clients (Apr 2026)
@@ -592,9 +593,9 @@ router.post('/:id/merge', requireAuth, async (req, res) => {
  * were owner-wide CSVs in routes/exports.js and nothing at all for erasure,
  * so the owner's honest reply to "delete my data" was that she could not.
  *
- * Export is a complete pack or a 500. A partial pack that quietly omits the
- * one table that failed is worse than an error: she would hand it over as
- * "everything we hold" and it would not be.
+ * Export returns its declared review sections or an error. Its coverage
+ * metadata names the records, files and controller checks that still need a
+ * separate review. A failed read must not produce a smaller success response.
  *
  * Erasure is anonymisation, not deletion, for the money and the diary.
  * Appointment and transaction totals remain for the salon's accounts. The
@@ -607,59 +608,24 @@ router.post('/:id/merge', requireAuth, async (req, res) => {
  * the appointment it was completed for.
  * ------------------------------------------------------------------------- */
 
-/** Undefined table (42P01): the migration that creates it has not been run. */
-function isMissingTableError(error) {
-  if (!error) return false;
-  return error.code === '42P01' || /relation .* does not exist/i.test(error.message || '');
-}
-
-/** Everything held on one client. All four tables scoped by tenant AND client. */
-async function readClientPack(beauticianId, clientId) {
-  const reads = await Promise.all([
-    supabase.from('appointments').select('*').eq('beautician_id', beauticianId).eq('client_id', clientId).order('starts_at', { ascending: true }),
-    supabase.from('messages').select('*').eq('beautician_id', beauticianId).eq('client_id', clientId).order('created_at', { ascending: true }),
-    supabase.from('transactions').select('*').eq('beautician_id', beauticianId).eq('client_id', clientId).order('created_at', { ascending: true }),
-    supabase.from('consultation_responses').select('*').eq('beautician_id', beauticianId).eq('client_id', clientId).order('created_at', { ascending: true }),
-  ]);
-  const names = ['appointments', 'messages', 'transactions', 'consultation_responses'];
-  const pack = {};
-  for (let i = 0; i < reads.length; i++) {
-    const { data, error } = reads[i];
-    if (error) return { error, table: names[i] };
-    pack[names[i]] = data || [];
-  }
-  // The token is the credential on the public form page, not data about her.
-  pack.consultation_responses = pack.consultation_responses.map(({ token, ...rest }) => rest);
-  return { pack };
-}
-
 /**
  * GET /api/clients/:id/export
- * The subject access pack for one client, as JSON.
+ * A scoped JSON pack for the salon's subject-access review.
  */
 router.get('/:id/export', requireAuth, async (req, res) => {
-  if (!await requireOwned(req, res, [{ table: 'clients', id: req.params.id }])) return;
-
-  const { data: client, error: cErr } = await supabase
-    .from('clients')
-    .select('*')
-    .eq('id', req.params.id)
-    .eq('beautician_id', req.beautician.id)
-    .single();
-  if (handleQueryError(cErr, res, 'read client for export')) return;
-
-  const { pack, error, table } = await readClientPack(req.beautician.id, client.id);
-  if (error) {
-    logger.error({ err: error, table, clientId: client.id }, 'Client export: a table read failed, refusing to return a partial pack');
-    return res.status(500).json({ error: `Could not read this client's ${table}. Nothing was exported; try again.` });
-  }
-
   res.set('Cache-Control', 'no-store');
-  res.json({
-    exported_at: new Date().toISOString(),
-    client,
-    ...pack,
-  });
+  if (!await requireOwned(req, res, [{ table: 'clients', id: req.params.id }])) return;
+  try {
+    res.json(await clientDataExport.read(req.beautician, req.params.id));
+  } catch (error) {
+    if (error?.code === 'EXPORT_NOT_FOUND') return res.status(404).json({ error: 'Client not found.' });
+    if (error?.code === 'EXPORT_CHANGED') return res.status(409).json({ error: 'The records changed during export. Please retry.' });
+    if (error?.code === 'EXPORT_REVIEW_REQUIRED') return res.status(413).json({ error: 'This client needs a managed export. No partial pack was returned; contact support.' });
+    // Database error details can contain private values. Log only known local
+    // codes and section names, never the raw error or a partly built pack.
+    logger.error({ code: error?.code?.startsWith('EXPORT_') ? error.code : 'EXPORT_READ_FAILED', section: error?.section }, 'Client export could not be completed');
+    return res.status(500).json({ error: 'Could not read this client’s records. Nothing was exported; try again.' });
+  }
 });
 
 /**
@@ -676,10 +642,10 @@ router.delete('/:id', requireAuth, async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
     const result = await clientErasure.request(req.beautician.id, req.params.id);
-    res.status(result.erased ? 200 : 202).json(result);
+    res.status(result.status === 'completed' ? 200 : 202).json(result);
   } catch (error) {
     if (error?.code === 'P0002') return res.status(404).json({ error: 'Client not found.' });
-    if (error?.code === '23514') return res.status(409).json({ error: 'Cancel upcoming appointments and settle pending payments or refunds before erasing this client.' });
+    if (error?.code === '23514') return res.status(409).json({ error: 'Cancel upcoming appointments and active memberships, then settle pending payments or refunds before erasing this client.' });
     logger.error({ code: error?.code, clientId: req.params.id }, 'Client erasure could not be confirmed');
     res.status(503).json({ error: 'Could not confirm client erasure. Please retry.' });
   }

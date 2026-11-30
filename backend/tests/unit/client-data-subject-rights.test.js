@@ -18,6 +18,7 @@ function matches(row, filters) {
     if (op === 'eq') return row[col] === val;
     if (op === 'in') return val.includes(row[col]);
     if (op === 'gt') return row[col] > val;
+    if (op === 'contains') return val.every(item => row[col]?.includes(item));
     return true;
   });
 }
@@ -28,6 +29,7 @@ function builder(table) {
   let patch = null;
   let columns = '*';
   let lim = null;
+  let range = null;
   const settle = () => {
     const err = state.errors[table];
     if (err) return { data: null, error: err };
@@ -40,8 +42,10 @@ function builder(table) {
           : { data: null, error: { code: '42703', message: `column clients.${columns} does not exist` } };
       }
       let rows = all.filter(r => matches(r, filters));
+      const count = rows.length;
       if (lim) rows = rows.slice(0, lim);
-      return { data: rows, error: null };
+      if (range) rows = rows.slice(range[0], range[1] + 1);
+      return { data: rows, count, error: null };
     }
     if (op === 'delete') {
       const gone = all.filter(r => matches(r, filters));
@@ -64,8 +68,10 @@ function builder(table) {
     eq(c, v) { filters.push(['eq', c, v]); return b; },
     in(c, v) { filters.push(['in', c, v]); return b; },
     gt(c, v) { filters.push(['gt', c, v]); return b; },
+    contains(c, v) { filters.push(['contains', c, v]); return b; },
     order() { return b; },
     limit(n) { lim = n; return b; },
+    range(from, to) { range = [from, to]; return b; },
     single() {
       return Promise.resolve(settle()).then(r => {
         if (r.error) return r;

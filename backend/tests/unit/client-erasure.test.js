@@ -47,6 +47,10 @@ describe('owned attachment inventory',()=>{
   const job={...sample(),assets:[ref]};
   expect(erasureAssets(job,base)).toEqual({objects:[],review:[{type:'attachment',reference:ref}]});
  });
+ it('includes revision and reel attachments while ignoring their text',()=>{
+  const job={...sample(),assets:[{last_revision:{media:{image_url:`${owner}/gallery/revision.jpg`},note:'Private wording'},reel:{frames:[{video_url:`${owner}/gallery/reel.mp4`}]}}]};
+  expect(erasureAssets(job,base).objects.map(o=>o.key)).toEqual([`${owner}/gallery/revision.jpg`,`${owner}/gallery/reel.mp4`]);
+ });
  it('does not try to remove inline data already cleared in the transaction',()=>{
   expect(erasureAssets({...sample(),assets:['data:image/png;base64,AA','blob:local']},base)).toEqual({objects:[],review:[]});
  });
@@ -96,5 +100,12 @@ describe('durable client attachment cleanup',()=>{
  it('does not expose manifest or review records in status',()=>{
   const status=clientErasureStatus({...sample(),status:'needs_review',review_items:[{reference:'secret'}]});
   expect(status.erased).toBe(false);expect(status).not.toHaveProperty('assets');expect(status).not.toHaveProperty('review_items');
+ });
+ it('distinguishes a completed request with retained records from full erasure',()=>{
+  const status=clientErasureStatus({...sample(),status:'completed',storage_verified:true,completion_result:'completed_with_retained_records'});
+  expect(status).toMatchObject({request_completed:true,erased:false,retained_records:true,review_required:false});
+  expect(status.message).toContain('documented exception');
+  expect(clientErasureStatus({...sample(),status:'completed',completion_result:'erased'}))
+   .toMatchObject({request_completed:true,erased:true,retained_records:false});
  });
 });

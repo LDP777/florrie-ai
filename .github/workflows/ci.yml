@@ -70,6 +70,7 @@ jobs:
       # green build. `npm run build` now runs scripts/check-icons.mjs first,
       # which evaluates the module and actually calls it.
       - run: python3 frontend/scripts/check-ios-startup.py
+      - run: npm run check:native-auth --workspace frontend
       - run: npm run build --workspace frontend
         env:
           # Vite inlines these at build time. Real values live in Vercel; CI
@@ -87,6 +88,7 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
         working-directory: frontend
       - run: node frontend/scripts/check-ai-permission.mjs
+      - run: node frontend/scripts/check-native-auth-ui.mjs
       - run: npm run check:voice:browser --workspace frontend
       - run: node scripts/check-password-recovery.mjs
         working-directory: frontend

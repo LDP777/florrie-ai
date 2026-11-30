@@ -38,6 +38,13 @@ it('also scrubs child bindings and object interpolation', () => {
   logger.info('Lookup metadata %o', { input: PRIVATE, wrapper: { text: EMAIL }, count: 1 });
   hasNoPrivateData(lines); expect(lines[0]).toMatchObject({ job: 'rehearsal', count: 2 });
 });
+it('redacts Apple one-time codes, identity tokens, nonces, encrypted recovery and signing keys in actual output', () => {
+  const { logger, lines } = capture();
+  logger.info({ authorizationCode: SECRET, identityToken: SECRET, nonce: SECRET, token_encrypted: SECRET,
+    privateKey: SECRET, nested: { authorization_code: SECRET, identity_token: SECRET, tokenEncrypted: SECRET }, status: 503 }, 'Apple cleanup remains pending');
+  logger.child({ authorizationCode: SECRET, identityToken: SECRET, nonce: SECRET }).warn({ count: 1 }, 'Apple cleanup remains pending');
+  hasNoPrivateData(lines); expect(lines[0].status).toBe(503); expect(lines[1].count).toBe(1);
+});
 it('keeps error type/code/status and code locations without provider text, query values or causes', () => {
   const { logger, lines } = capture();
   const error = new TypeError(`Rejected ${PRIVATE}`, { cause: new Error(EMAIL) });

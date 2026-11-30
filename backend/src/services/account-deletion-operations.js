@@ -1,6 +1,7 @@
 import Stripe from 'stripe';
 import { createHash } from 'node:crypto';
 import { decrypt, isEncrypted } from '../lib/crypto.js';
+import { createAppleConsentService } from './apple-consent.js';
 export class CleanupReviewRequired extends Error {
   constructor(message) { super(message); this.name = 'CleanupReviewRequired'; }
 }
@@ -72,7 +73,9 @@ export async function deleteStoredObjects(snapshot, db) {
   throw new Error('Storage cleanup has more batches to process');
 }
 
-export function createDeletionOperations(db, { stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null, request = (...args) => fetch(...args), env = process.env } = {}) {
+export function createDeletionOperations(db, { stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null, request = (...args) => fetch(...args), env = process.env,
+  appleConsent = createAppleConsentService({ db, env, request }),
+} = {}) {
   const manual = (provider, present) => async snapshot => { if (present(snapshot)) throw new CleanupReviewRequired(`${provider} access must be revoked and confirmed`); };
   return {
     access: async snapshot => {
@@ -109,7 +112,13 @@ export function createDeletionOperations(db, { stripe = process.env.STRIPE_SECRE
       whatsapp: manual('WhatsApp', s => !!(s.whatsapp_token || s.whatsapp_phone_id || s.connections?.whatsapp?.phone_id || s.connections?.whatsapp?.credentials)),
       accounting: manual('Accounting provider', s => !!(s.xero_tokens || s.xero_tenant_id || s.quickbooks_tokens || s.quickbooks_realm_id)),
       stripe_connect: manual('Stripe Connect', s => !!s.stripe_account_id),
-      apple: manual('Apple', s => s.identity_providers?.includes('apple')),
+      apple: async snapshot => {
+        try { await appleConsent.revokeForDeletion(snapshot); }
+        catch (error) {
+          if (error?.code === 'APPLE_REVIEW_REQUIRED') throw new CleanupReviewRequired('Apple permission cleanup requires review');
+          throw error;
+        }
+      },
       other_identity: manual('Sign-in provider', s => s.identity_providers?.some(provider => !['apple','email','phone'].includes(provider))),
       sms: manual('SMS channel', s => !!(s.bird_channel_id || s.sms_channel_id || s.sms_inbound_number)),
     },

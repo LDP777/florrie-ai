@@ -5,6 +5,7 @@ const owner='11111111-1111-4111-8111-111111111111', other='22222222-2222-4222-82
 const client='33333333-3333-4333-8333-333333333333', neighbor='44444444-4444-4444-8444-444444444444';
 const appt='55555555-5555-4555-8555-555555555555', lease='66666666-6666-4666-8666-666666666666';
 let db;
+const linkedMigration=readFileSync(new URL('../../../supabase/migrations/20261130002546_client_erasure_linked_material.sql',import.meta.url),'utf8');
 const migration=readFileSync(new URL('../../../supabase/migrations/20261129232649_client_erasure_derived_cleanup.sql',import.meta.url),'utf8');
 beforeAll(async()=>{
  db=new PGlite();
@@ -39,7 +40,19 @@ beforeAll(async()=>{
   await db.exec(`CREATE TABLE ${table}(id uuid PRIMARY KEY,beautician_id uuid,client_id uuid,private_text text)`);
  await db.exec('ALTER TABLE ai_actions ADD COLUMN message_id uuid REFERENCES messages(id); ALTER TABLE ai_actions ADD COLUMN appointment_id uuid;');
  await db.exec('GRANT USAGE ON SCHEMA public,storage TO anon,authenticated,service_role; GRANT ALL ON ALL TABLES IN SCHEMA public,storage TO service_role;');
+ await db.exec(`
+ CREATE TABLE referrals(id uuid PRIMARY KEY,beautician_id uuid,referrer_id uuid NOT NULL,referred_id uuid,referred_name text,referred_email text,referred_phone text,referrer_reward_cents integer);
+ CREATE TABLE campaigns(id uuid PRIMARY KEY,beautician_id uuid,target_client_ids uuid[],message_template text);
+ CREATE TABLE gift_vouchers(id uuid PRIMARY KEY,beautician_id uuid,redeemed_by uuid,purchaser_email text,purchaser_name text,recipient_email text,recipient_name text,message text,amount_cents integer);
+ CREATE TABLE membership_subscriptions(id uuid PRIMARY KEY,beautician_id uuid,client_id uuid,status text);
+ CREATE TABLE voice_notes(id uuid PRIMARY KEY,beautician_id uuid,ai_action_ids uuid[],transcript text);
+ CREATE TABLE content_preparations(id uuid PRIMARY KEY,beautician_id uuid,request jsonb,details jsonb,post_ids uuid[]);
+ CREATE TABLE content_team_runs(id uuid PRIMARY KEY,beautician_id uuid,source_snapshot jsonb,stages jsonb);
+ CREATE FUNCTION public.get_my_beautician_id() RETURNS uuid LANGUAGE sql SECURITY DEFINER AS 'SELECT NULL::uuid';
+ GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+ `);
  await db.exec(migration);
+ await db.exec(linkedMigration);
 },15000);
 afterAll(async()=>{await db?.close();});
 beforeEach(async()=>{
@@ -203,4 +216,62 @@ it('allows unrelated posts to reuse captions and layout labels after a client er
   [owner,'Beautiful brows',{type:'image',layout:{kind:'split',before_url:`${owner}/gallery/new.jpg`}},[{caption:'Beautiful brows',media:{type:'image'}}]]);
  await expect(savepoint(()=>db.query('INSERT INTO content_posts(id,beautician_id,media) VALUES(gen_random_uuid(),$1,$2)',
   [owner,{type:'image',layout:{kind:'split',before_url:path}}]))).rejects.toMatchObject({code:'23514'});
+});
+
+it('redacts only the referred client and removes them from campaigns, including late writes',async()=>{
+ await db.query('INSERT INTO referrals VALUES($1,$2,$3,$4,$5,$6,$7,100)',[appt,owner,neighbor,client,'Private','client@example.test','07700900001']);
+ await db.query('INSERT INTO referrals VALUES($1,$2,$3,$4,$5,$6,$7,200)',[lease,owner,client,neighbor,'Other person','other@example.test','07700900002']);
+ await db.query('INSERT INTO campaigns VALUES($1,$2,$3,$4)',[client,owner,[client,neighbor],'Mixed copy needs review']);
+ const job=await begin();
+ expect(job.review_items).toContainEqual({type:'campaign_copy',id:client});
+ expect((await db.query('SELECT referred_name,referred_email,referred_phone,referrer_reward_cents FROM referrals WHERE id=$1',[appt])).rows[0]).toEqual({referred_name:null,referred_email:null,referred_phone:null,referrer_reward_cents:100});
+ expect((await db.query('SELECT referred_name FROM referrals WHERE id=$1',[lease])).rows[0].referred_name).toBe('Other person');
+ expect((await db.query('SELECT target_client_ids FROM campaigns')).rows[0].target_client_ids).toEqual([neighbor]);
+ await db.query('UPDATE referrals SET referred_email=$1 WHERE id=$2',['restored@example.test',appt]);
+ await db.query('UPDATE campaigns SET target_client_ids=$1',[[client,neighbor]]);
+ expect((await db.query('SELECT referred_email FROM referrals WHERE id=$1',[appt])).rows[0].referred_email).toBeNull();
+ expect((await db.query('SELECT target_client_ids FROM campaigns')).rows[0].target_client_ids).toEqual([neighbor]);
+});
+it('holds shared vouchers, unlinked referral identities and voice recordings for review without deleting someone else',async()=>{
+ await db.query('INSERT INTO gift_vouchers VALUES($1,$2,$3,$4,$5,$6,$7,$8,2500)',[client,owner,client,'buyer@example.test','Another buyer','client@example.test','Client','Shared gift']);
+ await db.query('INSERT INTO referrals VALUES($1,$2,$3,NULL,$4,$5,NULL,50)',[client,owner,neighbor,'Possible client','client@example.test']);
+ await db.query('INSERT INTO voice_notes VALUES($1,$2,$3,$4)',[client,owner,[appt],'Recording with more than one client']);
+ const job=await begin();
+ expect(job.review_items).toEqual(expect.arrayContaining([{type:'gift_voucher_identity',id:client},{type:'referral_identity',id:client},{type:'voice_note',id:client}]));
+ expect((await db.query('SELECT purchaser_name,amount_cents FROM gift_vouchers')).rows[0]).toEqual({purchaser_name:'Another buyer',amount_cents:2500});
+});
+it('blocks erasure while a membership can still bill',async()=>{
+ await db.query('INSERT INTO membership_subscriptions VALUES($1,$2,$3,$4)',[client,owner,client,'active']);
+ await expect(savepoint(()=>begin())).rejects.toThrow('Cancel the active membership');
+ expect((await db.query('SELECT email FROM clients WHERE id=$1',[client])).rows[0].email).toBe('client@example.test');
+});
+it('removes exact Content source snapshots and stops a stale worker restoring them',async()=>{
+ await db.query('INSERT INTO content_posts(id,beautician_id,client_id,image_url) VALUES($1,$2,$3,$4)',[client,owner,client,`${owner}/gallery/source.jpg`]);
+ await db.query('INSERT INTO content_preparations VALUES($1,$2,$3,$4,$5)',[appt,owner,{photo_ids:[client]},{caption:'Private copied words'},[client]]);
+ await db.query('INSERT INTO content_team_runs VALUES($1,$2,$3,$4)',[appt,owner,{sources:[{id:`photo:${client}`,text:'Private caption'}]},[{text:'Private derived words'}]]);
+ await db.query('INSERT INTO content_team_runs VALUES($1,$2,$3,$4)',[neighbor,other,{sources:[{id:`photo:${client}`,text:'Other salon record'}]},[]]);
+ const job=await begin();
+ expect(job.source_reference_ids).toContain(client);
+ expect((await db.query('SELECT * FROM content_preparations')).rows).toEqual([]);
+ expect((await db.query('SELECT id FROM content_team_runs')).rows.map(r=>r.id)).toEqual([neighbor]);
+ await expect(savepoint(()=>db.query('INSERT INTO content_team_runs VALUES($1,$2,$3,$4)',[lease,owner,{sources:[{id:`photo:${client}`,text:'Restored'}]},[]]))).rejects.toMatchObject({code:'23514'});
+ await expect(savepoint(()=>db.query('INSERT INTO content_preparations VALUES($1,$2,$3,$4,$5)',[lease,owner,{review_id:client},{},[]]))).rejects.toMatchObject({code:'23514'});
+});
+it('tracks media in saved revisions and reels without treating an editor note as an attachment',async()=>{
+ await db.exec('ALTER TABLE content_posts ADD COLUMN reel jsonb');
+ const revision={media:{image_url:`${owner}/gallery/revision.jpg`},note:'An editor note'};
+ const reel={frames:[{video_url:`${owner}/gallery/reel.mp4`}]};
+ await db.query('INSERT INTO content_posts(id,beautician_id,client_id,last_revision,reel) VALUES($1,$2,$3,$4,$5)',[client,owner,client,revision,reel]);
+ const job=await begin();
+ expect(JSON.stringify(job.assets)).toContain('revision.jpg');expect(JSON.stringify(job.assets)).toContain('reel.mp4');
+ const refs=(await db.query('SELECT client_erasure_asset_references($1) AS ref',[job.assets])).rows.map(r=>r.ref);
+ expect(refs).toEqual(expect.arrayContaining([`${owner}/gallery/revision.jpg`,`${owner}/gallery/reel.mp4`]));
+ await expect(savepoint(()=>db.query('INSERT INTO content_posts(id,beautician_id,last_revision) VALUES($1,$2,$3)',[lease,owner,revision]))).rejects.toMatchObject({code:'23514'});
+});
+
+it('protects legacy erased clients when the new source list was not populated',async()=>{
+ const job=await begin();
+ await db.query('UPDATE client_erasure_jobs SET source_reference_ids=$1,content_post_ids=$2 WHERE id=$3',[[],[appt],job.id]);
+ for(const sourceId of [client,appt])
+  await expect(savepoint(()=>db.query('INSERT INTO content_preparations VALUES($1,$2,$3,$4,$5)',[lease,owner,{photo_ids:[sourceId]},{},[]]))).rejects.toMatchObject({code:'23514'});
 });

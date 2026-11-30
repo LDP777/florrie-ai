@@ -4,6 +4,8 @@ import { readOAuthProviders } from '../lib/auth-providers.js';
 import { isIOSNative } from '../lib/platform.js';
 import { NATIVE_AUTH_CALLBACK, NATIVE_RECOVERY_CALLBACK, appleNoncePair } from '../lib/native-auth.js';
 import { rememberNativeAppleSession, APPLE_SESSION_CHANGED } from '../lib/apple-credential-state.js';
+import { captureNativeAppleToken } from '../lib/apple-token-capture.js';
+import { API_BASE } from '../lib/config.js';
 import { validConfirmationCode, verifySignupEmail } from '../lib/signup-confirmation.js';
 import Button from '../components/ui/Button.jsx';
 
@@ -269,6 +271,7 @@ export default function Login({ supabase, initialMode, allowSignup = false }) {
         }
         rememberNativeAppleSession(data?.session, result?.response?.user);
         window.dispatchEvent(new Event(APPLE_SESSION_CHANGED));
+        void captureNativeAppleToken({ auth: supabase.auth, session: data?.session, response: result?.response, nonce: nonce.raw, apiBase: API_BASE });
         navigate('/');
       } else {
         // Web path: standard OAuth redirect to Apple.

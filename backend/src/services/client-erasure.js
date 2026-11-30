@@ -15,7 +15,7 @@ export function erasureAssets(job, base = process.env.SUPABASE_URL) {
     else if (value && typeof value === 'object') {
       // A caption can contain a link to an unrelated saved receipt. Inspect only
       // media-bearing fields; a text link is not proof that the file is attached.
-      for(const key of ['url','path','image_url','before_url','after_url','before','after','media','photos','layout','alternatives','history']) if(key in value) visit(value[key]);
+      for(const key of ['url','path','image_url','before_url','after_url','before','after','media','photos','layout','alternatives','history','last_revision','reel','frames','thumbnail_url','video_url']) if(key in value) visit(value[key]);
     }
   };
   visit(job.assets);
@@ -45,12 +45,16 @@ export function erasureAssets(job, base = process.env.SUPABASE_URL) {
 
 export function clientErasureStatus(job) {
   return {
-    id:job.id, status:job.status, erased:job.status==='completed',
+    id:job.id, status:job.status,
+    erased:job.status==='completed' && job.completion_result!=='completed_with_retained_records',
+    request_completed:job.status==='completed',
+    retained_records:job.completion_result==='completed_with_retained_records',
     client_record_anonymised:true, storage_verified:job.storage_verified===true,
     review_required:job.status==='needs_review',
     kept:['appointments','transactions','financial_payment_references'],
     client:{id:job.client_id,first_name:'Deleted client'}, deleted_at_recorded:true,
-    ...(job.status==='needs_review'?{message:'Local client data has been cleared. Published or provider-held records need a separate review.'}:{}),
+    ...(job.status==='needs_review'?{message:'Client details have been cleared. Linked records still need a separate review.'}:{}),
+    ...(job.completion_result==='completed_with_retained_records'?{message:'The request is complete. Some records are retained under a documented exception.'}:{}),
     ...(job.status==='pending_storage'?{message:'Client details have been cleared. Attachment removal will retry until it is verified.'}:{}),
   };
 }

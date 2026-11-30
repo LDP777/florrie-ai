@@ -13,6 +13,7 @@
 // depends on it, and before any import can construct a Date and cache the zone.
 process.env.TZ = 'UTC';
 
+import appleAuthRoutes from './routes/apple-auth.js';
 import emailConnectionRoutes from './routes/email-connections.js';
 import salonEmailRoutes, { salonEmailWebhook } from './routes/salon-email.js';
 
@@ -45,6 +46,7 @@ import { apiLimiter, authLimiter, bookingLimiter } from './middleware/rate-limit
 import { securityHeaders, paymentLimiter, sanitiseBody, idempotencyGuard } from './middleware/security.js';
 import { locationScope } from './middleware/location.js';
 import { paywall } from './middleware/require-plan.js';
+import { clientPrivacyAccess } from './middleware/client-privacy-access.js';
 
 // Background jobs
 //
@@ -334,9 +336,10 @@ app.use('/health', createHealthRouter({
 //                               token rather than a JWT
 //   /api/push, /api/features,   read-only or account-level plumbing; blocking
 //   /api/usage, /api/setup      them buys nothing and breaks the upgrade flow
+app.use('/api/auth/apple', authLimiter, appleAuthRoutes);
 app.use('/api/auth', authLimiter, authRoutes);
 app.use('/api/treatments', apiLimiter, paywall, treatmentRoutes);
-app.use('/api/clients', apiLimiter, paywall, clientRoutes);
+app.use('/api/clients', apiLimiter, clientPrivacyAccess(), clientRoutes);
 app.use('/api/appointments', apiLimiter, paywall, appointmentRoutes);
 app.use('/api/booking', bookingLimiter, bookingRoutes); // public booking page API
 app.use('/api/ai-actions', apiLimiter, paywall, aiActionRoutes);

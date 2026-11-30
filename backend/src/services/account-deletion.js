@@ -10,7 +10,7 @@ const LEASE_MS = 15 * 60 * 1000;
 export function deletionView(row) {
   return { id: row.id, status: row.status, completed: row.status === 'completed',
     pending_step: row.pending_step, requested_at: row.requested_at,
-    ...(row.pending_step === 'provider_apple' && row.status !== 'completed' ? { provider_action: {
+    ...(row.pending_step === 'provider_apple' && row.status === 'needs_review' ? { provider_action: {
       provider: 'apple', title: 'Remove Florrie from Sign in with Apple',
       instructions: 'On your iPhone, open Settings, tap your name, then Sign in with Apple. Choose Florrie, tap Delete and confirm. Your Florrie data cleanup continues while we check this connection.',
       url: 'https://support.apple.com/102571',
