@@ -7,9 +7,9 @@ export const APP_UPDATES = [
       {
         id: 'reliable-expenses-and-receipts',
         title: 'Expenses that stay up to date',
-        description: 'Regular costs are recorded when due. Saving expenses and receipt photos is fixed, and repeating costs keep your tax choice.',
+        description: 'Regular costs appear when due. Save expenses and receipt photos, keep your tax choice on repeats, and see corrected totals for older deposits.',
         to: '/money', linkLabel: 'Open Money',
-        commits: ['6373f3d', '19652a4'],
+        commits: ['6373f3d', '19652a4', '0ee8501'],
       },
     ],
   },
