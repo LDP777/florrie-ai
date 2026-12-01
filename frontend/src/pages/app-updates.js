@@ -2,6 +2,18 @@
 // Dates are release dates, not commit-author dates. See docs/app-updates.md.
 export const APP_UPDATES = [
   {
+    date: '2026-12-01',
+    changes: [
+      {
+        id: 'reliable-expenses-and-receipts',
+        title: 'Expenses that stay up to date',
+        description: 'Regular costs are recorded when due. Saving expenses and receipt photos is fixed, and repeating costs keep your tax choice.',
+        to: '/money', linkLabel: 'Open Money',
+        commits: ['6373f3d', '19652a4'],
+      },
+    ],
+  },
+  {
     date: '2026-11-29',
     changes: [
       {
