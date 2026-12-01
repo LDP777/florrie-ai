@@ -1,5 +1,5 @@
 /**
- * Recurring expenses: the schedule maths, and the daily job that turns a due
+ * Recurring expenses: the schedule maths, and the job that turns a due
  * rule into a real expense.
  *
  * WHY THIS EXISTS
@@ -27,6 +27,7 @@
 import { supabase } from '../config.js';
 import logger from '../lib/logger.js';
 import { getTaxYear } from '../lib/time-utils.js';
+import { writable } from '../lib/schema-probe.js';
 
 /** The vocabulary, matching both CHECK constraints (expenses + recurring_expenses). */
 export const RECURRING_FREQUENCIES = Object.freeze(['weekly', 'monthly', 'yearly']);
@@ -43,14 +44,9 @@ export const EXPENSE_CATEGORIES = Object.freeze([
  * next_due_date, must still land every month it owes. But an unbounded loop on
  * a bad row (a weekly rule with next_due_date in 2019) would write hundreds of
  * expenses into her books before anybody noticed, so it is capped. Anything
- * still owing is picked up by tomorrow's run.
+ * still owing is picked up by the next run.
  */
 export const MAX_CATCH_UP_PER_RUN = 24;
-
-// 42P01 = relation does not exist, 42703 = column does not exist. Either means
-// the migration has not been applied yet, which is not an outage: the job says
-// so once and does nothing.
-const isPreMigration = (error) => Boolean(error) && (error.code === '42P01' || error.code === '42703');
 
 // 23505 = unique violation. The partial unique index on
 // (recurring_expense_id, date) firing means the row we were about to write is
@@ -301,12 +297,12 @@ async function advanceCursor(rule, fromDate, nextDate, stampCreated) {
 /**
  * Create the expenses rows for every rule that is due, and move each cursor on.
  *
- * Registered as a daily job in jobs/register.js. Idempotent by construction:
+ * Registered as an hourly job in jobs/register.js. Idempotent by construction:
  *   - the scheduler runs it on one replica at a time;
  *   - a row that already exists for (rule, date) is not written again;
  *   - the unique index refuses a second one even if both checks are raced;
  *   - the cursor only moves once the expense for that date exists, so a crash
- *     halfway through means tomorrow's run finishes the work rather than
+ *     halfway through means the next run finishes the work rather than
  *     skipping it.
  *
  * @returns {Promise<{created:number, skipped:number, rules:number, failed:number}>}
@@ -321,10 +317,6 @@ export async function materialiseDueExpenses() {
     .lte('next_due_date', today)
     .order('next_due_date', { ascending: true });
 
-  if (isPreMigration(error)) {
-    logger.warn('recurring-expenses: table not there yet, migration 20260802_recurring_expenses.sql has not been applied');
-    return { created: 0, skipped: 0, rules: 0, failed: 0 };
-  }
   if (error) {
     // Thrown, not swallowed: recordJobRun stamps the failure into job_runs and
     // /health reports it. A job that returns "0 created" on a broken query is
@@ -336,6 +328,7 @@ export async function materialiseDueExpenses() {
   let created = 0;
   let skipped = 0;
   let failed = 0;
+  let firstFailure = null;
 
   for (const rule of rules || []) {
     const dates = dueDatesUpTo(rule, today);
@@ -345,6 +338,7 @@ export async function materialiseDueExpenses() {
       if (seen.error) {
         logger.error({ err: seen.error, ruleId: rule.id, date }, 'recurring-expenses: could not check for an existing row, leaving the cursor where it is');
         failed += 1;
+        firstFailure ||= seen.error;
         break; // Never advance past a date we could not verify.
       }
 
@@ -354,7 +348,7 @@ export async function materialiseDueExpenses() {
       } else {
         const { error: insertError } = await supabase
           .from('expenses')
-          .insert(buildGeneratedExpense(rule, date));
+          .insert(await writable(supabase, 'expenses', buildGeneratedExpense(rule, date), ['hmrc_category']));
 
         if (insertError && isUniqueViolation(insertError)) {
           // The index caught a race with another run. The row exists, which is
@@ -363,6 +357,7 @@ export async function materialiseDueExpenses() {
         } else if (insertError) {
           logger.error({ err: insertError, ruleId: rule.id, date }, 'recurring-expenses: could not create the expense');
           failed += 1;
+          firstFailure ||= insertError;
           break;
         } else {
           created += 1;
@@ -373,8 +368,9 @@ export async function materialiseDueExpenses() {
       const nextDate = computeNextDueDate(rule, date);
       const advanced = await advanceCursor(rule, date, nextDate, wrote);
       if (advanced.error) {
-        logger.error({ err: advanced.error, ruleId: rule.id, date }, 'recurring-expenses: expense written but the cursor did not move, tomorrow will skip it as already done');
+        logger.error({ err: advanced.error, ruleId: rule.id, date }, 'recurring-expenses: expense written but the cursor did not move, the next run will skip it as already done');
         failed += 1;
+        firstFailure ||= advanced.error;
         break;
       }
       if (!advanced.moved) {
@@ -388,5 +384,10 @@ export async function materialiseDueExpenses() {
   }
 
   logger.info({ rules: (rules || []).length, created, skipped, failed }, 'recurring-expenses: pass finished');
+  // Returning a failed count still looks like success to recordJobRun. Finish
+  // the other rules, then fail the run so health, Sentry and retries can see it.
+  if (failed) {
+    throw new Error(`Could not record ${failed} recurring cost(s) (${firstFailure?.code || 'unknown error'}). Successfully recorded: ${created}.`, { cause: firstFailure });
+  }
   return { created, skipped, rules: (rules || []).length, failed };
 }

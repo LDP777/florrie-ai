@@ -12,12 +12,18 @@
  * rather than asserted.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { moneyTotals, taxReport } from '../../src/lib/money-reporting.js';
+import { buildLedger } from '../../src/lib/ledger.js';
 
 const db = {
   rules: [],
   expenses: [],
   readError: null,
   expenseSelectError: null,
+  expenseInsertError: null,
+  cursorUpdateError: null,
+  missingExpenseColumns: [],
+  jobRuns: [],
   // Makes the read-before-write guard miss a row that is really there, which is
   // what losing the race with another replica looks like from in here.
   blindGuardOnce: false,
@@ -28,14 +34,32 @@ function matches(row, filters) {
 }
 
 function respond(builder) {
-  const { table, op, filters, payload } = builder;
+  const { table, op, filters, payload, columns } = builder;
+
+  if (table === 'job_runs') {
+    if (op === 'upsert') {
+      let row = db.jobRuns.find((r) => r.job_name === payload.job_name);
+      if (!row) { row = {}; db.jobRuns.push(row); }
+      Object.assign(row, payload);
+      return { data: null, error: null };
+    }
+    return { data: db.jobRuns.find((r) => matches(r, filters)) || null, error: null };
+  }
+
+  if (table === 'expenses') {
+    const requested = op === 'insert' ? Object.keys(payload) : String(columns || '*').split(',').map((s) => s.trim());
+    const missing = requested.find((c) => db.missingExpenseColumns.includes(c));
+    if (missing) return { data: null, error: { code: 'PGRST204', message: `Could not find the '${missing}' column of 'expenses' in the schema cache` } };
+  }
 
   if (table === 'recurring_expenses' && op === 'select') {
     if (db.readError) return { data: null, error: db.readError };
-    return { data: db.rules.filter((r) => matches(r, filters.filter(([k]) => k !== '__lte'))), error: null };
+    return { data: structuredClone(db.rules.filter((r) => matches(r, filters.filter(([k]) => k !== '__lte'))
+      && filters.filter(([k]) => k === '__lte').every(([, [key, value]]) => r[key] <= value))), error: null };
   }
 
   if (table === 'recurring_expenses' && op === 'update') {
+    if (db.cursorUpdateError) return { data: null, error: db.cursorUpdateError };
     // Compare-and-swap: the WHERE carries the value the caller read a moment
     // ago, so a concurrent advance must match zero rows here.
     const hit = db.rules.filter((r) => matches(r, filters));
@@ -53,6 +77,7 @@ function respond(builder) {
   }
 
   if (table === 'expenses' && op === 'insert') {
+    if (db.expenseInsertError) return { data: null, error: db.expenseInsertError };
     // The partial unique index from the migration, in miniature.
     const clash = db.expenses.some(
       (e) => e.recurring_expense_id
@@ -74,11 +99,12 @@ vi.mock('../../src/config.js', () => ({
     from(table) {
       const builder = { table, op: 'select', filters: [], payload: null };
       const chain = {
-        select() { return chain; },
+        select(columns) { builder.columns = columns; return chain; },
         insert(payload) { builder.op = 'insert'; builder.payload = payload; return chain; },
+        upsert(payload) { builder.op = 'upsert'; builder.payload = payload; return chain; },
         update(payload) { builder.op = 'update'; builder.payload = payload; return chain; },
         eq(key, value) { builder.filters.push([key, value]); return chain; },
-        lte() { return chain; },
+        lte(key, value) { builder.filters.push(['__lte', [key, value]]); return chain; },
         gte() { return chain; },
         limit() { return chain; },
         order() { return chain; },
@@ -95,6 +121,11 @@ vi.mock('../../src/config.js', () => ({
 vi.mock('../../src/lib/logger.js', () => ({
   default: { info() {}, warn() {}, error() {}, debug() {} },
 }));
+vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
+
+const { __resetSchemaProbeCache } = await import('../../src/lib/schema-probe.js');
+const { recordJobRun } = await import('../../src/lib/job-runs.js');
+const Sentry = await import('@sentry/node');
 
 const {
   computeNextDueDate,
@@ -109,7 +140,13 @@ beforeEach(() => {
   db.expenses = [];
   db.readError = null;
   db.expenseSelectError = null;
+  db.expenseInsertError = null;
+  db.cursorUpdateError = null;
+  db.missingExpenseColumns = [];
+  db.jobRuns = [];
   db.blindGuardOnce = false;
+  __resetSchemaProbeCache();
+  vi.clearAllMocks();
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -352,20 +389,75 @@ describe('materialiseDueExpenses', () => {
     db.rules = [rentRule()];
     db.expenseSelectError = { code: '08006', message: 'connection failure' };
 
-    const result = await materialiseDueExpenses();
-
-    expect(result.created).toBe(0);
-    expect(result.failed).toBe(1);
+    await expect(materialiseDueExpenses()).rejects.toThrow(/1 recurring cost/);
     expect(db.expenses).toHaveLength(0);
     expect(db.rules[0].next_due_date).toBe('2026-08-01');
   });
 
-  it('says nothing is due when the migration has not been applied', async () => {
+  it('reports a missing required table as a failure, not a successful empty run', async () => {
     db.readError = { code: '42P01', message: 'relation "recurring_expenses" does not exist' };
 
-    const result = await materialiseDueExpenses();
+    await expect(materialiseDueExpenses()).rejects.toThrow(/Could not read recurring expenses/);
+  });
 
-    expect(result).toEqual({ created: 0, skipped: 0, rules: 0, failed: 0 });
+  it('catches up the September rent through December against the live schema without an HMRC column', async () => {
+    vi.setSystemTime(new Date('2026-12-01T18:00:00Z'));
+    db.missingExpenseColumns = ['hmrc_category'];
+    db.rules = [rentRule({ amount_cents: 35000, next_due_date: '2026-09-01' })];
+    db.expenses = [{ id: 'manual-august', date: '2026-08-01', amount_cents: 35000, tax_deductible: true, category: 'rent' }];
+
+    expect(await materialiseDueExpenses()).toMatchObject({ created: 4, failed: 0 });
+    expect(db.expenses.map((e) => e.date)).toEqual(['2026-08-01', '2026-09-01', '2026-10-01', '2026-11-01', '2026-12-01']);
+    expect(db.expenses.slice(1).every((e) => e.amount_cents === 35000 && e.tax_year === '2026-27' && !('hmrc_category' in e))).toBe(true);
+    expect(db.rules[0].next_due_date).toBe('2027-01-01');
+    expect(await materialiseDueExpenses()).toMatchObject({ created: 0, failed: 0 });
+    expect(db.expenses).toHaveLength(5);
+    const now = new Date();
+    expect(moneyTotals({ expenses: db.expenses, start: '2026-11-01', end: '2026-11-30', now }).expenses_cents).toBe(35000);
+    expect(taxReport({ expenses: db.expenses, now }).totalExpenses).toBe(175000);
+    expect(buildLedger({ expenses: db.expenses }).summary.expenses_cents).toBe(175000);
+  });
+
+  it('keeps paused and future rules out of catch-up', async () => {
+    db.rules = [rentRule({ active: false }), rentRule({ id: 'future', next_due_date: '2026-09-01' })];
+    expect(await materialiseDueExpenses()).toMatchObject({ created: 0, rules: 0 });
+    expect(db.expenses).toHaveLength(0);
+  });
+
+  it('records a failed write in job health and alerts Sentry without advancing the schedule', async () => {
+    db.rules = [rentRule()];
+    db.expenseInsertError = { code: '23514', message: 'expense constraint failed' };
+    const previousSuccess = '2026-07-31T09:00:00Z';
+    db.jobRuns = [{ job_name: 'recurring-expenses', last_success_at: previousSuccess, consecutive_failures: 0 }];
+
+    const run = await recordJobRun('recurring-expenses', materialiseDueExpenses);
+
+    expect(run.ok).toBe(false);
+    expect(db.jobRuns[0]).toMatchObject({ last_success_at: previousSuccess, consecutive_failures: 1 });
+    expect(db.jobRuns[0].last_error).toMatch(/1 recurring cost/);
+    expect(Sentry.captureException).toHaveBeenCalledOnce();
+    expect(db.rules[0].next_due_date).toBe('2026-08-01');
+    expect(db.expenses).toHaveLength(0);
+
+    db.expenseInsertError = null;
+    const retried = await recordJobRun('recurring-expenses', materialiseDueExpenses);
+    expect(retried.ok).toBe(true);
+    expect(db.jobRuns[0]).toMatchObject({ last_error: null, consecutive_failures: 0 });
+    expect(db.jobRuns[0].last_success_at).not.toBe(previousSuccess);
+    expect(db.expenses).toHaveLength(1);
+  });
+
+  it('retries a failed cursor update without creating the expense again', async () => {
+    db.rules = [rentRule()];
+    db.cursorUpdateError = { code: '08006', message: 'connection failure' };
+    await expect(materialiseDueExpenses()).rejects.toThrow(/1 recurring cost/);
+    expect(db.expenses).toHaveLength(1);
+    expect(db.rules[0].next_due_date).toBe('2026-08-01');
+
+    db.cursorUpdateError = null;
+    expect(await materialiseDueExpenses()).toMatchObject({ created: 0, skipped: 1, failed: 0 });
+    expect(db.expenses).toHaveLength(1);
+    expect(db.rules[0].next_due_date).toBe('2026-09-01');
   });
 
   it('throws on a real read failure so job_runs records it', async () => {

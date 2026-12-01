@@ -308,9 +308,8 @@ export const JOBS = [
   {
     // Rent, insurance and the software subscription were being retyped every
     // month, or forgotten, which makes the profit figure wrong in her favour.
-    // Daily rather than monthly: a monthly cadence would mean a rule due on the
-    // 1st waiting until the job's own anniversary. Daily asks "what is due
-    // today" and the answer is usually nothing.
+    // Check hourly so a cost due today appears today, without waiting for a
+    // daily job's anniversary. Most passes have nothing to record.
     //
     // Safe to run on any schedule: the pass is idempotent (unique index on
     // expenses (recurring_expense_id, date), a read-before-write guard, and a
@@ -318,7 +317,7 @@ export const JOBS = [
     // guarantees one replica at a time.
     name: 'recurring-expenses',
     description: 'turn due regular costs into real expense rows',
-    intervalMs: DAY,
+    intervalMs: HOUR,
     handler: materialiseDueExpenses,
     startupDelayMs: 2 * MINUTE,
     leaseMs: 15 * MINUTE,
