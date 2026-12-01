@@ -204,7 +204,7 @@ function describeRecurring(rule) {
 const emptyRecurringForm = () => {
   const now = new Date();
   return {
-    amount: '', vendor: '', description: '', category: 'rent',
+    amount: '', vendor: '', description: '', category: 'rent', tax_deductible: true,
     frequency: 'monthly',
     day_of_month: String(now.getDate()),
     day_of_week: String(now.getDay()),
@@ -248,6 +248,7 @@ export default function MoneyTracker() {
   // same reporting functions as that API and the accountant export.
   const [recurring, setRecurring] = useState([]);
   const [recurringOff, setRecurringOff] = useState(false); // migration not applied yet
+  const [recurringError, setRecurringError] = useState(false);
   const [ledger, setLedger] = useState(null);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [ledgerError, setLedgerError] = useState(null);
@@ -265,6 +266,7 @@ export default function MoneyTracker() {
   const [showRecurringForm, setShowRecurringForm] = useState(false);
   const [editingRecurring, setEditingRecurring] = useState(null);
   const [savingRecurring, setSavingRecurring] = useState(false);
+  const recurringSaveLock = useRef(false);
   const [confirmDeleteRule, setConfirmDeleteRule] = useState(null);
   const [recurringForm, setRecurringForm] = useState(emptyRecurringForm());
 
@@ -282,12 +284,12 @@ export default function MoneyTracker() {
   const [saleDesc, setSaleDesc] = useState('');
   const receiptInputRef = useRef(null);
 
-  // `receipt_url` holds the storage PATH inside the private bucket, not a URL.
+  // `receipt_image_url` holds the storage PATH inside the private bucket, not a URL.
   // A signed URL expires; a path does not. See lib/storage.js.
   const [newExpense, setNewExpense] = useState({
     amount: '', vendor: '', description: '',
     category: 'products', date: todayLocal(),
-    tax_deductible: true, receipt_url: ''
+    tax_deductible: true, receipt_image_url: ''
   });
 
   // Receipts live in a private bucket, so a thumbnail needs a signed URL.
@@ -297,8 +299,8 @@ export default function MoneyTracker() {
 
   useEffect(() => {
     const refs = expenses
-      .filter(e => e.receipt_url)
-      .map(e => [e.id, e.receipt_url]);
+      .filter(e => e.receipt_image_url)
+      .map(e => [e.id, e.receipt_image_url]);
     if (!refs.length) { setReceiptThumbs({}); return undefined; }
     let cancelled = false;
     signedUrlMap(refs, { bucket: PRIVATE_BUCKET })
@@ -410,7 +412,9 @@ export default function MoneyTracker() {
         if (cancelled) return;
         setRecurring(data.recurring || []);
         setRecurringOff(Boolean(data.needs_migration));
+        setRecurringError(false);
       } catch (err) {
+        if (!cancelled) setRecurringError(true);
         logger.warn({ err }, 'Regular costs unavailable');
       }
     })();
@@ -456,7 +460,9 @@ export default function MoneyTracker() {
       const data = await apiFetch('/api/recurring-expenses');
       setRecurring(data.recurring || []);
       setRecurringOff(Boolean(data.needs_migration));
+      setRecurringError(false);
     } catch (err) {
+      setRecurringError(true);
       logger.error({ err }, 'Could not reload regular costs');
     }
   }
@@ -469,6 +475,7 @@ export default function MoneyTracker() {
         vendor: rule.vendor || '',
         description: rule.description || '',
         category: rule.category,
+        tax_deductible: rule.tax_deductible !== false,
         frequency: rule.frequency,
         day_of_month: String(rule.day_of_month || 1),
         day_of_week: String(rule.day_of_week ?? 1),
@@ -486,12 +493,13 @@ export default function MoneyTracker() {
    *  choice, or a rule switched from yearly to monthly keeps a month nobody
    *  can see. */
   function recurringPayload(form) {
-    const cents = Math.round(parseFloat(form.amount) * 100);
+    const cents = parseMoneyInput(form.amount);
     return {
       amount_cents: cents,
       vendor: form.vendor.trim() || null,
       description: form.description.trim() || null,
       category: form.category,
+      tax_deductible: form.tax_deductible !== false,
       frequency: form.frequency,
       day_of_month: form.frequency === 'weekly' ? null : (Number(form.day_of_month) || 1),
       day_of_week: form.frequency === 'weekly' ? (Number(form.day_of_week) || 0) : null,
@@ -500,11 +508,8 @@ export default function MoneyTracker() {
   }
 
   async function handleSaveRecurring() {
-    const cents = Math.round(parseFloat(recurringForm.amount) * 100);
-    if (!cents || cents <= 0) {
-      setNotice('Put an amount in first.');
-      return;
-    }
+    if (recurringSaveLock.current || clientDetailsHidden) return;
+    recurringSaveLock.current = true;
     setSavingRecurring(true);
     try {
       const payload = recurringPayload(recurringForm);
@@ -526,6 +531,7 @@ export default function MoneyTracker() {
       logger.error({ err }, 'Save regular cost failed');
       setNotice(err.message || 'Could not save that regular cost.');
     } finally {
+      recurringSaveLock.current = false;
       setSavingRecurring(false);
     }
   }
@@ -616,7 +622,8 @@ export default function MoneyTracker() {
     try {
       const reader = new FileReader();
       reader.onload = async () => {
-        const base64 = reader.result.split(',')[1];
+        // Preserve the MIME type so PNG/WebP receipts are not sent as JPEG.
+        const base64 = reader.result;
 
         // 1. Upload the receipt image. A receipt is a financial document, so
         //    it goes in the private bucket and is read back through a signed
@@ -684,7 +691,7 @@ export default function MoneyTracker() {
             category: extracted.category || 'other',
             date: extracted.date || todayLocal(),
             tax_deductible: true,
-            receipt_url: receiptPath,
+            receipt_image_url: receiptPath,
             hmrc_category: extracted.hmrc_category || '',
             line_items: extracted.line_items || [],
             ocr_confidence: confidence,
@@ -694,7 +701,7 @@ export default function MoneyTracker() {
           setNewExpense(prev => ({
             ...prev,
             description: `Receipt: ${file.name}`,
-            receipt_url: receiptPath,
+            receipt_image_url: receiptPath,
             date: todayLocal(),
           }));
         }
@@ -747,9 +754,9 @@ export default function MoneyTracker() {
     setNotice(null);
     try {
       const stored = await uploadReceipt(file);
-      setNewExpense(p => ({ ...p, receipt_url: stored.path }));
+      setNewExpense(p => ({ ...p, receipt_image_url: stored.path }));
     } catch (err) {
-      setNewExpense(p => ({ ...p, receipt_url: '' }));
+      setNewExpense(p => ({ ...p, receipt_image_url: '' }));
       setReceiptPreview(null);
       setNotice(err.message);
     } finally {
@@ -776,7 +783,7 @@ export default function MoneyTracker() {
         tax_deductible: newExpense.tax_deductible,
         // The storage path, not a URL. It was computed on every scan and then
         // dropped on the floor here, so no expense has ever kept its receipt.
-        receipt_url: newExpense.receipt_url || null,
+        receipt_image_url: newExpense.receipt_image_url || null,
       } });
       setExpenses(prev => [row, ...prev.filter(e => e.id !== row.id)]);
       delete entryIds.current.expense;
@@ -796,6 +803,7 @@ export default function MoneyTracker() {
               vendor: newExpense.vendor.trim() || null,
               description: newExpense.description.trim() || null,
               category: newExpense.category,
+              tax_deductible: newExpense.tax_deductible,
               frequency: repeatFrequency,
               first_date: newExpense.date,
               day_of_month: repeatFrequency === 'weekly' ? null : rd,
@@ -817,7 +825,7 @@ export default function MoneyTracker() {
       setNewExpense({
         amount: '', vendor: '', description: '',
         category: 'products', date: todayLocal(),
-        tax_deductible: true, receipt_url: ''
+        tax_deductible: true, receipt_image_url: ''
       });
       setRepeats(false);
       setRepeatFrequency('monthly');
@@ -1277,7 +1285,7 @@ export default function MoneyTracker() {
                   {receiptPreview ? (
                     <div style={{ position: 'relative', display: 'inline-block' }}>
                       <PrivateText placeholder="Photo hidden"><img src={receiptPreview} alt="Receipt" style={{ width: 64, height: 64, borderRadius: 10, objectFit: 'cover', border: '1.5px solid var(--border-light)' }} /></PrivateText>
-                      <button className="fl-tap" onClick={() => { setReceiptPreview(null); setNewExpense(p => ({ ...p, receipt_url: '' })); }} style={{ position: 'absolute', top: -6, right: -6,
+                      <button className="fl-tap" onClick={() => { setReceiptPreview(null); setNewExpense(p => ({ ...p, receipt_image_url: '' })); }} style={{ position: 'absolute', top: -6, right: -6,
                         width: 20, height: 20, borderRadius: 10, border: 'none',
                         background: 'var(--danger)', color: '#fff', fontSize: 12,
                         cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -1304,7 +1312,7 @@ export default function MoneyTracker() {
                   {attachingReceipt && (
                     <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Saving photo...</span>
                   )}
-                  {!attachingReceipt && receiptPreview && !newExpense.receipt_url && (
+                  {!attachingReceipt && receiptPreview && !newExpense.receipt_image_url && (
                     <span style={{ fontSize: 11, color: '#E57373' }}>
                       Not saved yet. Remove it and try again.
                     </span>
@@ -1397,7 +1405,11 @@ export default function MoneyTracker() {
                 </button>
               </div>
 
-              {recurring.length === 0 && !showRecurringForm && (
+              {recurringError && <div role="status" style={S.ledgerNote}>
+                Regular costs could not be refreshed.{' '}
+                <button onClick={reloadRecurring} style={S.btnGhost}>Try regular costs again</button>
+              </div>}
+              {recurring.length === 0 && !showRecurringForm && !recurringError && (
                 <p style={S.ledgerNote}>
                   Rent, insurance, your booking software. Add them once and Florrie logs them
                   every time they are due.
@@ -1522,6 +1534,11 @@ export default function MoneyTracker() {
                     </p>
                   )}
 
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 44, marginBottom: 8 }}>
+                    <input type="checkbox" checked={recurringForm.tax_deductible}
+                      onChange={e => setRecurringForm(f => ({ ...f, tax_deductible: e.target.checked }))} />
+                    Tax deductible
+                  </label>
                   <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
                     <button
                       onClick={handleSaveRecurring}

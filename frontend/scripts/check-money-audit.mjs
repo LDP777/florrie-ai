@@ -3,6 +3,7 @@ import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import http from 'node:http';
 import { launch } from './lib/browser.mjs';
+import { webkit } from '@playwright/test';
 import { fetchStubSource, sessionSeedSource, bundleSupabaseUrl } from './lib/fixtures.mjs';
 const dist = new URL('../dist', import.meta.url).pathname;
 const mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml' };
@@ -13,7 +14,7 @@ const server = http.createServer((req, res) => {
   catch { res.statusCode = 404; res.end(); }
 }).listen(0, '127.0.0.1');
 await new Promise(resolve => server.once('listening', resolve));
-const browser = await launch();
+const browser = process.env.MONEY_BROWSER === 'webkit' ? await webkit.launch() : await launch();
 try {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
   await context.addInitScript(fetchStubSource());
@@ -30,6 +31,8 @@ try {
     if (localStorage.getItem('money-fixture') === 'history') rows.push({ id: 'past', type: 'payment', status: 'completed', payment_method: 'cash', amount_cents: 100000000, created_at: '2025-08-01T12:00:00Z' });
     if (localStorage.getItem('money-fixture') === 'empty') { rows.length = 0; costs.length = 0; }
     window.__moneyRows = rows; window.__moneyCosts = costs;
+    window.__recurringRules = [];
+    window.__failRecurring = localStorage.getItem('recurring-fail') === 'true';
     window.fetch = async (input, options = {}) => {
       const url = new URL(String(input), location.href);
       if (options.method && !['GET', 'HEAD'].includes(options.method)) window.__moneyWrites.push(url.pathname);
@@ -40,6 +43,13 @@ try {
           {
             const row = JSON.parse(options.body);
             if (!window.__allowMoneyWrites || row.beautician_id !== 'b1') throw Error('Unexpected money write');
+            // Match the original production expense columns. A permissive mock
+            // previously let receipt_url pass while every real insert failed.
+            if (!tx) {
+              const columns = ['id','beautician_id','amount_cents','vendor','description','category','date','tax_deductible','receipt_image_url'];
+              const unknown = Object.keys(row).find(key => !columns.includes(key));
+              if (unknown) return new Response(JSON.stringify({code:'PGRST204',message:`Unknown expense column ${unknown}`}),{status:400,headers:{'content-type':'application/json'}});
+            }
             const existing = all.find(r => r.id === row.id);
             if (existing) return new Response('{"code":"23505"}', { status: 409, headers: { 'content-type': 'application/json' } });
             const saved = { ...row, created_at: '2026-11-17T12:00:00Z' }; all.unshift(saved);
@@ -57,6 +67,21 @@ try {
         if (tx && offset >= 200 && window.__failMoneyPage) return new Response(JSON.stringify({ message: 'Synthetic page two failure' }), { status: 500, headers: { 'content-type': 'application/json' } });
         const data = all.slice(offset, offset + 200);
         return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json', 'content-range': `${offset}-${offset + data.length - 1}/${all.length}` } });
+      }
+      if (url.pathname.startsWith('/api/recurring-expenses')) {
+        if (window.__failRecurring) return new Response('{}', {status:503,headers:{'content-type':'application/json'}});
+        if (options.method === 'POST') {
+          const rule = {...JSON.parse(options.body), id:`rule-${window.__recurringRules.length}`, next_due_date:'2026-12-17',active:true};
+          window.__recurringRules.push(rule);
+          return new Response(JSON.stringify({recurring:rule}),{status:201,headers:{'content-type':'application/json'}});
+        }
+        return new Response(JSON.stringify({recurring:window.__recurringRules}),{headers:{'content-type':'application/json'}});
+      }
+      if (url.pathname.startsWith('/storage/v1/object/sign/florrie-private/')) return new Response(JSON.stringify({signedURL:`/object/sign/florrie-private/b1/receipts/fixture.png?token=fixture`}),{headers:{'content-type':'application/json'}});
+      if (url.pathname.startsWith('/storage/v1/object/florrie-private/')) return new Response(JSON.stringify({Key:url.pathname.split('/object/')[1]}),{headers:{'content-type':'application/json'}});
+      if (url.pathname === '/api/money/expenses/scan') {
+        window.__receiptScan = JSON.parse(options.body);
+        return new Response(JSON.stringify({extracted:{vendor:'Scanned test receipt',total_amount:250,date:'2026-11-17',category:'products'},confidence:0.99}),{headers:{'content-type':'application/json'}});
       }
       if (url.pathname === '/api/money/ledger' && window.__failLedger) return new Response('{}', { status: 503 });
       if (url.pathname === '/api/money/reports') return new Response('{}', { status: 503 });
@@ -195,6 +220,38 @@ try {
   assert.match(page.url(), /settings\?section=profile$/);
   await page.getByText('Tax profile', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
+  // A receipt remains a private object reference, and a PNG keeps its format.
+  await page.evaluate(() => { localStorage.removeItem('money-fixture'); localStorage.setItem('recurring-fail','true'); });
+  await page.goto(`http://127.0.0.1:${server.address().port}/money`);
+  await page.getByRole('button', {name:'Expenses',exact:true}).click();
+  await page.getByRole('button', {name:'Try regular costs again'}).waitFor();
+  assert.equal(await page.getByText('Rent, insurance, your booking software.', {exact:false}).count(),0);
+  await page.evaluate(()=>{window.__failRecurring=false;window.__allowMoneyWrites=true;localStorage.removeItem('recurring-fail');});
+  await page.getByRole('button', {name:'Try regular costs again'}).click();
+  await page.getByText('Rent, insurance, your booking software.', {exact:false}).waitFor();
+  await page.locator('input[type="file"]').first().setInputFiles({name:'receipt.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5WQAAAAASUVORK5CYII=','base64')});
+  await page.getByRole('button',{name:'Save Expense',exact:true}).waitFor();
+  assert.match(await page.evaluate(()=>window.__receiptScan.image_base64),/^data:image\/png;base64,/);
+  await page.getByLabel('Tax deductible', {exact:true}).uncheck();
+  await page.getByLabel('This repeats', {exact:true}).check();
+  await page.getByRole('button',{name:'Save Expense',exact:true}).click();
+  await page.getByRole('status').filter({hasText:'Expense saved'}).waitFor();
+  const scanned=await page.evaluate(()=>window.__moneyCosts.find(e=>e.vendor==='Scanned test receipt'));
+  assert.match(scanned.receipt_image_url,/^b1\/receipts\/.+receipt\.png$/);
+  assert.equal(scanned.tax_deductible,false);
+  await page.waitForFunction(()=>window.__recurringRules.length===1);
+  assert.equal(await page.evaluate(()=>window.__recurringRules[0].tax_deductible),false);
+  await page.getByRole('button',{name:'Add',exact:true}).click();
+  await page.getByPlaceholder('0.00',{exact:true}).fill('3.333');
+  await page.getByRole('button',{name:'Add regular cost',exact:true}).click();
+  await page.getByRole('status').filter({hasText:'decimal'}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__recurringRules.length),1);
+  await page.getByPlaceholder('0.00',{exact:true}).fill('3.33');
+  await page.getByLabel('Tax deductible',{exact:true}).uncheck();
+  await page.getByRole('button',{name:'Add regular cost',exact:true}).evaluate(button=>{button.click();button.click();});
+  await page.waitForFunction(()=>window.__recurringRules.length===2);
+  assert.equal(await page.evaluate(()=>window.__recurringRules[1].tax_deductible),false);
+  assert.deepEqual(errors,[]);
   await context.close();
   console.log('✓ Money: >1,200 records, duplicate/assumed/failed exclusions, refunds, tax illustration, authenticated export, overflow, page failure and retry; compact Tax, live totals after manual entries, duplicate-tap/lost-response protection, privacy, review filter, ledger retry and settings link. No live services.');
 } finally { await browser.close(); server.close(); }

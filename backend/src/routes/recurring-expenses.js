@@ -2,7 +2,7 @@
  * Regular costs: the rules behind the expenses nobody should have to retype.
  *
  * The rows this creates are a SCHEDULE. Nothing here writes to `expenses`
- * directly; the daily job in services/recurring-expenses.js does that, so
+ * directly; the hourly job in services/recurring-expenses.js does that, so
  * there is exactly one code path that can put a generated cost in her books.
  *
  * The migration is applied by hand, so every route survives the table not
@@ -41,6 +41,7 @@ const baseFields = {
   day_of_week: z.number().int().min(0).max(6).nullable().optional(),
   month_of_year: z.number().int().min(1).max(12).nullable().optional(),
   active: z.boolean().optional(),
+  tax_deductible: z.boolean().optional(),
 };
 
 const createSchema = z.object({
@@ -62,6 +63,7 @@ const updateSchema = z.object({
   day_of_week: baseFields.day_of_week,
   month_of_year: baseFields.month_of_year,
   active: baseFields.active,
+  tax_deductible: baseFields.tax_deductible,
   next_due_date: z.string().regex(DATE_RE).optional(),
 });
 
@@ -171,6 +173,7 @@ router.post('/', requireAuth, async (req, res) => {
       vendor: body.vendor || null,
       description: body.description || null,
       category: body.category,
+      tax_deductible: body.tax_deductible !== false,
       ...rule,
       next_due_date: nextDue,
       active: body.active !== false,
@@ -218,7 +221,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
   if (!existing) return res.status(404).json({ error: 'Not found' });
 
   const updates = {};
-  for (const field of ['amount_cents', 'vendor', 'description', 'category', 'frequency', 'day_of_month', 'day_of_week', 'month_of_year', 'active', 'next_due_date']) {
+  for (const field of ['amount_cents', 'vendor', 'description', 'category', 'tax_deductible', 'frequency', 'day_of_month', 'day_of_week', 'month_of_year', 'active', 'next_due_date']) {
     if (body[field] !== undefined) updates[field] = body[field];
   }
 

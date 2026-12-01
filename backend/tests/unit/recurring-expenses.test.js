@@ -261,6 +261,14 @@ describe('dueDatesUpTo', () => {
 });
 
 describe('buildGeneratedExpense', () => {
+  it('retains a non-deductible choice in costs, ledger and tax reporting', () => {
+    const expense = buildGeneratedExpense({ id: 'non-deductible', category: 'other', amount_cents: 1250, tax_deductible: false }, '2026-11-01');
+    expect(expense.tax_deductible).toBe(false);
+    expect(moneyTotals({ expenses: [expense], now: new Date('2026-12-01T12:00:00Z') }).expenses_cents).toBe(1250);
+    expect(buildLedger({ expenses: [expense] }).summary.expenses_cents).toBe(1250);
+    expect(taxReport({ expenses: [expense], now: new Date('2026-12-01T12:00:00Z') }).totalExpenses).toBe(0);
+    expect(buildGeneratedExpense({ category: 'rent' }, '2026-11-01').tax_deductible).toBe(true);
+  });
   it('stamps the UK tax year, not the calendar year', () => {
     // 5 April is the last day of the old year, 6 April the first of the new.
     expect(buildGeneratedExpense({ category: 'rent' }, '2026-04-05').tax_year).toBe('2025-26');

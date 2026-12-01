@@ -113,7 +113,7 @@ const COLUMNS = {
   ],
   expenses: [
     'id', 'beautician_id', 'amount_cents', 'vendor', 'description', 'category',
-    'receipt_url', 'ocr_data', 'tax_deductible', 'date', 'created_at',
+    'receipt_image_url', 'receipt_url', 'ocr_data', 'tax_deductible', 'date', 'created_at',
     'accounting_synced', 'accounting_bill_id', 'hmrc_category',
     'recurring_expense_id',
   ],

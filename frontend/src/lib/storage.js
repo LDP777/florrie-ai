@@ -30,7 +30,7 @@
  * -------------------
  * For a PRIVATE object, store its path or an authenticated URL, never a signed URL.
  * A signed URL carries an expiry inside it: sign for an hour, write that string
- * into `expenses.receipt_url`, read the row back next week and you have a long
+ * into `expenses.receipt_image_url`, read the row back next week and you have a long
  * dead link with no way to renew it. The path never expires, and signing is a
  * local call against a bucket the caller already has rights to. So: store the
  * path, sign on read.

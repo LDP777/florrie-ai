@@ -221,7 +221,7 @@ export function buildGeneratedExpense(rule, date) {
     category: rule.category,
     hmrc_category: hmrcCategoryFor(rule.category),
     date,
-    tax_deductible: true,
+    tax_deductible: rule.tax_deductible !== false,
     // getTaxYear reads LOCAL date parts, so it is handed a local-midnight Date
     // built from the parts rather than new Date('2026-04-06'), which is UTC
     // midnight and lands on 5 April in any negative-offset zone.
