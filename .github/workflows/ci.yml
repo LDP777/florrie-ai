@@ -88,6 +88,7 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
         working-directory: frontend
       - run: node frontend/scripts/check-ai-permission.mjs
+      - run: npm run check:glass --workspace frontend
       - run: npm run check:more-commerce --workspace frontend
       - run: npm run check:founder --workspace frontend
       - run: node frontend/scripts/check-voucher-commerce.mjs

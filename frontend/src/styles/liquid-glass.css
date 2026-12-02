@@ -1,0 +1,189 @@
+/* Liquid Glass reference: liquidglass.onemorethink.dev.
+   Live CSS surfaces keep client data in the normal privacy-aware DOM. No page
+   screenshots, texture copies, WebGL contexts or continuous animation loop. */
+.fl-app-dock {
+  --dock-ink: #6e5c61;
+  --dock-accent: #92405e;
+  position: fixed;
+  bottom: calc(env(safe-area-inset-bottom, 8px) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 354px;
+  max-width: calc(100vw - 24px);
+  height: 66px;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: end;
+  padding: 6px 8px;
+  border: 1px solid rgba(146, 64, 94, .14);
+  border-radius: 32px;
+  background: #fffaf7;
+  box-shadow: 0 8px 32px rgba(79, 35, 51, .13), 0 2px 6px rgba(79, 35, 51, .05), inset 0 1px 0 #fff;
+  z-index: 100;
+  isolation: isolate;
+  font-family: var(--font-body, 'Plus Jakarta Sans', sans-serif);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .fl-app-dock {
+    background: linear-gradient(160deg, rgba(255, 255, 255, .92), rgba(255, 248, 245, .84));
+    -webkit-backdrop-filter: blur(22px) saturate(1.35);
+    backdrop-filter: blur(22px) saturate(1.35);
+  }
+}
+.fl-app-dock::before {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border: 1px solid rgba(255, 255, 255, .85);
+  border-bottom-color: rgba(255, 255, 255, .25);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.fl-dock-lens {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 8px;
+  width: calc((100% - 16px) / 5);
+  border-radius: 25px;
+  background: linear-gradient(145deg, #f5e4eb, #fbf1f3 65%, #f2dfe7);
+  border: 1px solid rgba(146, 64, 94, .12);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, .95), inset 0 -1px 2px rgba(146, 64, 94, .06), 0 2px 5px rgba(79, 35, 51, .04);
+  transform: translateX(calc(var(--dock-index) * 100%));
+  pointer-events: none;
+}
+.fl-app-dock[data-active='false'] .fl-dock-lens { opacity: 0; }
+.fl-dock-item, .fl-app-dock .fl-voice-petal {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 2px;
+  background: transparent;
+  border: 0;
+  border-radius: 25px;
+  color: var(--dock-ink);
+  font-family: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.fl-dock-item[aria-current='page'], .fl-voice-petal[aria-current='page'] { color: var(--dock-accent); }
+.fl-dock-label { font-size: 10px; line-height: 12px; letter-spacing: .01em; font-weight: 500; }
+[aria-current='page'] > .fl-dock-label { font-weight: 650; }
+.fl-app-dock .fl-voice-petal { justify-content: flex-end; gap: 4px; }
+.fl-dock-flower {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  margin-top: -19px;
+  border-radius: 50%;
+  border: 3px solid #fbf6f1;
+  background: linear-gradient(140deg, #b9466d, #92405e 78%);
+  box-shadow: 0 3px 10px rgba(146, 64, 94, .24), inset 0 1px 1px rgba(255, 255, 255, .35);
+}
+.fl-dock-item:focus-visible, .fl-app-dock .fl-voice-petal:focus-visible {
+  outline: 2px solid var(--dock-accent);
+  outline-offset: 2px;
+}
+.fl-app-dock[data-private='true'] {
+  background: #fffaf7;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Keep the native checkbox and its label: saves, keyboard activation, cancelled
+   touches and screen-reader state stay with the existing confirmed preference. */
+.more-personalise .more-switch-control {
+  position: relative;
+  width: 66px;
+  height: 44px;
+  min-height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.more-personalise .more-switch-control input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  z-index: 1;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.more-personalise .more-switch-track {
+  --switch-offset: 0px;
+  display: block;
+  box-sizing: border-box;
+  width: 62px;
+  height: 32px;
+  border-radius: 18px;
+  padding: 3px;
+  background: #91858a;
+  box-shadow: inset 0 1px 3px rgba(53, 32, 41, .15), 0 1px 0 rgba(255, 255, 255, .9);
+  pointer-events: none;
+}
+.more-personalise .more-switch-track > span {
+  display: block;
+  box-sizing: border-box;
+  position: relative;
+  width: 34px;
+  height: 26px;
+  border-radius: 16px;
+  background: linear-gradient(165deg, #fff 25%, #f8f2f4);
+  border: 1px solid rgba(255, 255, 255, .92);
+  box-shadow: 0 2px 4px rgba(45, 22, 32, .18), inset 0 -1px 1px rgba(146, 64, 94, .08);
+  transform: translateX(var(--switch-offset));
+}
+.more-personalise .more-switch-control input:checked + .more-switch-track {
+  --switch-offset: 22px;
+  background: #92405e;
+}
+.more-personalise .more-switch-control input:checked + .more-switch-track > span { transform: translateX(var(--switch-offset)); }
+.more-personalise .more-switch-control input:focus-visible + .more-switch-track {
+  outline: 2px solid #92405e;
+  outline-offset: 4px;
+}
+.more-personalise .more-switch-control input:disabled { cursor: wait; }
+.more-personalise .more-switch-control input:disabled + .more-switch-track { opacity: .55; }
+@media (prefers-reduced-motion: no-preference) {
+  .fl-dock-lens { transition: transform .38s cubic-bezier(.22, 1, .36, 1.08), opacity .18s ease; }
+  .fl-dock-item, .fl-dock-flower { transition: transform .2s ease, color .15s ease; }
+  .fl-dock-item:active { transform: scale(.94); }
+  .fl-voice-petal:active .fl-dock-flower { transform: scale(.94); }
+  .more-personalise .more-switch-track { transition: background .2s ease, opacity .15s ease; }
+  .more-personalise .more-switch-track > span { transition: transform .32s cubic-bezier(.22, 1, .36, 1.12), background .16s ease, box-shadow .16s ease; }
+  .more-personalise .more-switch-control input:active:not(:disabled) + .more-switch-track > span {
+    transform: translateX(var(--switch-offset)) scale(1.1, 1.13);
+    background: linear-gradient(145deg, rgba(255, 255, 255, .92), rgba(255, 255, 255, .64));
+    box-shadow: 0 3px 7px rgba(45, 22, 32, .16), inset 0 1px 1px #fff;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fl-app-dock *, .more-personalise .more-switch-track, .more-personalise .more-switch-track > span { transition: none !important; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .fl-app-dock { background: #fffaf7; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .fl-dock-lens { background: #f5e4eb; border-color: #92405e; box-shadow: none; }
+  .more-personalise .more-switch-track > span { background: #fff !important; }
+}
+@media (forced-colors: active) {
+  .fl-app-dock { background: Canvas; border-color: CanvasText; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .fl-app-dock::before { display: none; }
+  .fl-dock-lens { background: Canvas; border: 2px solid Highlight; box-shadow: none; }
+  .fl-dock-item, .fl-app-dock .fl-voice-petal { color: ButtonText; }
+  .more-personalise .more-switch-track { background: Canvas; outline: 1px solid CanvasText; }
+  .more-personalise .more-switch-control input:checked + .more-switch-track { background: Highlight; }
+  .more-personalise .more-switch-track > span { background: ButtonText !important; border-color: Canvas; }
+}

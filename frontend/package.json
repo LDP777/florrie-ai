@@ -51,6 +51,7 @@
     "check:more-commerce": "node scripts/check-aftercare-cards.mjs && node scripts/check-voucher-commerce.mjs && node scripts/check-shared-salon.mjs && node scripts/check-salon-invite-login.mjs && node --test src/lib/salon-invite-return.test.mjs",
     "check:intelligence": "node scripts/check-intelligence-brief.mjs && node scripts/check-agent-network-loading.mjs && node scripts/check-effects.mjs",
     "check:voice:browser": "node scripts/check-voice-petal.mjs && node scripts/check-voice-design.mjs",
+    "check:glass": "node scripts/check-liquid-glass.mjs && GLASS_BROWSER=webkit node scripts/check-liquid-glass.mjs",
     "check:sms": "node --test src/lib/sms-settings.test.mjs && node scripts/check-sms-setup.mjs",
     "check:privacy:browser": "node scripts/check-client-privacy.mjs && node scripts/check-client-privacy-primary.mjs && node scripts/check-client-privacy-content.mjs && node scripts/check-client-privacy-secondary.mjs",
     "check:content:v2": "node scripts/check-content-v2.mjs && node scripts/check-content-artwork.mjs && node --test src/lib/content-share.test.mjs"

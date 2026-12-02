@@ -4,7 +4,8 @@ import './styles/shared-salon.css';
 import { AiPermissionProvider } from './contexts/AiPermissionContext.jsx';
 import AiDataPermission from './components/AiDataPermission.jsx';
 import './styles/client-privacy.css';
-import { ClientPrivacyProvider, ClientPrivacyToggle, ClientPrivacyStatus } from './contexts/ClientPrivacyContext.jsx';
+import './styles/liquid-glass.css';
+import { ClientPrivacyProvider, ClientPrivacyToggle, ClientPrivacyStatus, useClientPrivacy } from './contexts/ClientPrivacyContext.jsx';
 import { FlorrieOrb } from './components/ui/FlorrieEffects.jsx';
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate, matchPath } from 'react-router-dom';
@@ -771,6 +772,7 @@ function OwnerApp() {
 /** Main navigation; the centre flower opens Florrie and holds start voice. */
 function BottomNav({ current, session }) {
   const navigate = useNavigate();
+  const { hidden: privateDetails } = useClientPrivacy();
   const [inboxCount, setInboxCount] = useState(0);
   const [approvalsCount, setApprovalsCount] = useState(0);
   const intervalRef = useRef(null);
@@ -869,6 +871,7 @@ function BottomNav({ current, session }) {
   const isInboxActive = current === '/inbox';
   const isContentActive = current === '/content';
   const isMoneyActive = current === '/money';
+  const activeIndex = isTodayActive ? 0 : isInboxActive ? 1 : current === '/voice' ? 2 : isContentActive ? 3 : isMoneyActive ? 4 : -1;
 
   const leftTabs = [
     { path: '/today', label: 'Today', icon: 'today', active: isTodayActive, badge: approvalsCount },
@@ -880,7 +883,8 @@ function BottomNav({ current, session }) {
   ];
 
   return (
-    <nav className="fl-app-dock" style={styles.nav}>
+    <nav className="fl-app-dock" aria-label="Main navigation" data-active={activeIndex >= 0} data-private={privateDetails} style={{ '--dock-index': Math.max(0, activeIndex) }}>
+      <span className="fl-dock-lens" aria-hidden="true" />
       {leftTabs.map(tab => (
         <NavTab key={tab.path} tab={tab} onNav={() => navigate(tab.path)} />
       ))}
@@ -891,6 +895,7 @@ function BottomNav({ current, session }) {
         type="button"
         className="fl-voice-petal"
         aria-label="Talk to Florrie, hold to speak"
+        aria-current={current === '/voice' ? 'page' : undefined}
         onClick={handlePetalClick}
         onPointerDown={startHold}
         onPointerUp={cancelHold}
@@ -899,12 +904,11 @@ function BottomNav({ current, session }) {
         onLostPointerCapture={cancelHold}
         onContextMenu={event => event.preventDefault()}
         onDragStart={event => event.preventDefault()}
-        style={styles.navPetalWrap}
       >
-        <div style={styles.navPetal}>
+        <div className="fl-dock-flower">
           <span aria-hidden="true" style={{ width: 24, height: 24, background: 'url(/florrie-petal.svg) center / contain no-repeat', filter: 'brightness(0) invert(1)' }} />
         </div>
-        <span style={styles.navPetalLabel}>Florrie</span>
+        <span className="fl-dock-label">Florrie</span>
       </button>
 
       {rightTabs.map(tab => (
@@ -915,18 +919,15 @@ function BottomNav({ current, session }) {
 }
 
 function NavTab({ tab, onNav }) {
-  // #867277 on the nav's near-white is 4.44:1 — just under AA, on five labels
-  // that are always on screen. #6E5C61 is the same warm grey at 5.6:1.
-  const color = tab.active ? '#92405e' : '#6E5C61';
   const showBadge = tab.badge > 0;
   return (
-    <button onClick={onNav} style={styles.navItem} aria-label={tab.label} aria-current={tab.active ? 'page' : undefined}>
+    <button type="button" className="fl-dock-item" onClick={onNav} aria-label={tab.label} aria-current={tab.active ? 'page' : undefined}>
       <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Icon
           name={iconName(tab.icon)}
           size={24}
           filled={tab.active}
-          style={{ color, transition: 'color 0.15s ease' }}
+          style={{ color: 'inherit' }}
         />
         {showBadge && (
           <span style={{ position: 'absolute', top: -4, right: -6,
@@ -944,13 +945,9 @@ function NavTab({ tab, onNav }) {
           </span>
         )}
       </div>
-      <span style={{ fontSize: 10, lineHeight: 1, letterSpacing: '0.01em',
-        fontWeight: tab.active ? 600 : 500,
-        color,
-      }}>
+      <span className="fl-dock-label">
         {tab.label}
       </span>
-      {tab.active && <div style={styles.navDot} />}
     </button>
   );
 }
@@ -1113,87 +1110,6 @@ const styles = {
     // 80px cleared the nav but not the mic, which floats to safe+130 (and its
     // satellites to safe+194 when open), so the last row of a page sat under it.
     paddingBottom: 'var(--shell-bottom)',
-  },
-
-  // Bottom nav , Stitch glass morphism
-  nav: {
-    position: 'fixed',
-    bottom: 'calc(env(safe-area-inset-bottom, 8px) + 10px)',
-    left: '50%',
-    transform: 'translateX(-50%)',
-    display: 'flex',
-    justifyContent: 'center',
-    alignItems: 'flex-end',
-    gap: 2,
-    maxWidth: 'calc(100vw - 24px)',
-    width: 340,
-    background: 'rgba(255, 255, 255, 0.88)',
-    backdropFilter: 'blur(16px) saturate(1.3)',
-    WebkitBackdropFilter: 'blur(16px) saturate(1.3)',
-    border: '1px solid rgba(146, 64, 94, 0.10)',
-    borderRadius: 22,
-    padding: '6px 8px',
-    zIndex: 100,
-    fontFamily: "var(--font-body, 'Plus Jakarta Sans', sans-serif)",
-    boxShadow: 'var(--elev-3)',
-  },
-  navItem: {
-    flex: '1 1 0',
-    minWidth: 0,
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: 3,
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    padding: '5px 4px',
-    position: 'relative',
-    fontFamily: 'inherit',
-    WebkitTapHighlightColor: 'transparent',
-    transition: 'color 0.15s ease',
-  },
-  navDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 'var(--radius-xs)',
-    background: '#92405e',
-    position: 'absolute',
-    bottom: -1,
-  },
-
-  navPetalWrap: {
-    flex: '1 1 0',
-    minWidth: 0,
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 2,
-    background: 'transparent',
-    border: 'none',
-    padding: '0 6px',
-    cursor: 'pointer',
-    WebkitTapHighlightColor: 'transparent',
-  },
-  navPetal: {
-    width: 48,
-    height: 48,
-    borderRadius: '50%',
-    background: 'linear-gradient(135deg, #B9466D 0%, #92405e 100%)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    boxShadow: 'var(--elev-2)',
-    border: '3px solid #FBF6F1',
-    marginTop: -20,
-  },
-  navPetalLabel: {
-    fontSize: 10,
-    lineHeight: 1,
-    letterSpacing: '0.01em',
-    fontWeight: 500,
-    color: 'var(--text-muted)',
   },
 
 };
