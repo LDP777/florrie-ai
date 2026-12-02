@@ -5,6 +5,34 @@ export const APP_UPDATES = [
     date: '2026-12-02',
     changes: [
       {
+        id: 'online-gift-vouchers',
+        title: 'Sell gift vouchers online',
+        description: 'Turn on online sales and share your voucher link. Customers pay by card and choose who receives the voucher email.',
+        to: '/vouchers', linkLabel: 'Open vouchers',
+        commits: ['5a7750e'],
+      },
+      {
+        id: 'monthly-client-memberships',
+        title: 'Offer monthly memberships',
+        description: 'Share a signup link for a monthly plan. Clients can check their membership and stop future payments from their private link.',
+        to: '/memberships', linkLabel: 'Open memberships',
+        commits: ['5a7750e'],
+      },
+      {
+        id: 'automatic-aftercare-cards',
+        title: 'Send your aftercare automatically',
+        description: 'Write guidance for a treatment, choose when to email it after a completed visit, and see whether it was sent.',
+        to: '/aftercare', linkLabel: 'Set up aftercare',
+        commits: ['5a7750e'],
+      },
+      {
+        id: 'independent-artist-shared-salon',
+        title: 'Share a salon, keep your own business',
+        description: 'Invite artists to reserve shared rooms or chairs. Each artist keeps their own clients and money, and chooses whether to share busy times.',
+        to: '/salon', linkLabel: 'Open shared salon',
+        commits: ['5a7750e'],
+      },
+      {
         id: 'your-more-tools',
         title: 'Keep your favourite tools close',
         description: 'Customise More with simple switches. Tools you use less stay in Other tools and search, and everything keeps running.',

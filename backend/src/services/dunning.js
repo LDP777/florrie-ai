@@ -83,12 +83,14 @@ export async function findBeauticianForInvoice(invoice, { strict = false } = {})
   return null;
 }
 
-function unchangedBillingState(query, beautician) {
+function unchangedBillingState(query, beautician, { compareFailureMarker = true } = {}) {
   query = query.eq('id', beautician.id);
-  for (const field of ['subscription_stripe_id', 'stripe_customer_id', 'subscription_status', 'updated_at']) {
-    // updated_at is part of the original production schema. The presence
-    // check also supports older database adapters that omit selected fields.
-    if (field === 'updated_at' && !Object.hasOwn(beautician, field)) continue;
+  for (const field of ['subscription_stripe_id', 'stripe_customer_id', 'subscription_status', 'updated_at', 'payment_failed_at']) {
+    // Two updates can share updated_at. Compare the grace marker itself so a
+    // same-status failure cannot be cleared by an older recovery request.
+    // Older schemas/adapters may omit either optional comparison field.
+    if (['updated_at', 'payment_failed_at'].includes(field) && !Object.hasOwn(beautician, field)) continue;
+    if (field === 'payment_failed_at' && !compareFailureMarker) continue;
     query = beautician[field] == null ? query.is(field, null) : query.eq(field, beautician[field]);
   }
   return query;
@@ -96,12 +98,12 @@ function unchangedBillingState(query, beautician) {
 
 async function writeDunningState(beautician, stripeStatus, failedAt, invoiceId, eventType) {
   const status = internalStatusFor(stripeStatus);
-  const save = patch => unchangedBillingState(supabase.from('beauticians').update(patch), beautician).select('id');
+  const save = (patch, options) => unchangedBillingState(supabase.from('beauticians').update(patch), beautician, options).select('id');
   let result = await save({ subscription_status: status, payment_failed_at: failedAt });
   let marker = { written: true };
   if (isMissingColumnError(result.error)) {
     // An unknown column rejects the whole update, so no status was changed.
-    result = await save({ subscription_status: status });
+    result = await save({ subscription_status: status }, { compareFailureMarker: false });
     marker = { written: false, missing: true };
     logger.warn({ beauticianId: beautician.id, eventType }, 'dunning: beauticians.payment_failed_at is missing, skipping the marker (apply migration 20260902_backend027)');
   }

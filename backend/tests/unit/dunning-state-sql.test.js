@@ -89,11 +89,20 @@ describe('dunning writes in PostgreSQL', () => {
     expect(await owner()).toMatchObject({ subscription_status: 'active', payment_failed_at: null });
     expect(state.sent).toBe(0);
   });
-  it('preserves a newer same-status failure using the real timestamp trigger', async () => {
+  it('preserves a newer same-status failure even with identical updated_at', async () => {
+    // Two writes can share a transaction clock or timestamp precision. Fix the
+    // trigger value so this regression never depends on test execution speed.
+    await pg.exec(`CREATE OR REPLACE FUNCTION update_updated_at() RETURNS trigger AS $$
+      BEGIN NEW.updated_at = '2026-11-29T10:00:00Z'; RETURN NEW; END;
+    $$ LANGUAGE plpgsql;`);
     await pg.query("UPDATE beauticians SET subscription_status='past_due', payment_failed_at='2026-11-28T12:00:00Z'");
-    state.beforeInvoice = () => pg.query("UPDATE beauticians SET payment_failed_at='2026-11-29T12:00:00Z'");
+    const original = await owner();
+    state.beforeInvoice = async () => {
+      await pg.query("UPDATE beauticians SET payment_failed_at='2026-11-29T12:00:00Z'");
+      expect((await owner()).updated_at).toBe(original.updated_at);
+    };
     await expect(handleInvoicePaid(invoice, { strict: true })).rejects.toThrow('changed while processing');
-    expect(await owner()).toMatchObject({ subscription_status: 'past_due', payment_failed_at: '2026-11-29T12:00:00+00:00' });
+    expect(await owner()).toMatchObject({ subscription_status: 'past_due', payment_failed_at: '2026-11-29T12:00:00+00:00', updated_at: original.updated_at });
   });
   it('does not overwrite a cancellation that commits while checking a failure', async () => {
     state.beforeFailure = () => pg.query("UPDATE beauticians SET subscription_status='cancelled', subscription_stripe_id=NULL");
@@ -107,5 +116,14 @@ describe('dunning writes in PostgreSQL', () => {
     expect((await owner()).subscription_status).toBe('past_due');
     await handleInvoicePaid(invoice, { strict: true });
     expect((await owner()).subscription_status).toBe('active');
+  });
+  it.each(['failure', 'recovery'])('omits a grace-column comparison if the column disappears before the %s write', async kind => {
+    await pg.query("UPDATE beauticians SET subscription_status='past_due', payment_failed_at='2026-11-28T12:00:00Z'");
+    const dropMarker = () => pg.exec('ALTER TABLE beauticians DROP COLUMN payment_failed_at');
+    if (kind === 'failure') state.beforeFailure = dropMarker;
+    else state.beforeInvoice = dropMarker;
+    const result = await (kind === 'failure' ? handleInvoicePaymentFailed : handleInvoicePaid)(invoice, { strict: true });
+    expect(result.marker).toEqual({ written: false, missing: true });
+    expect((await owner()).subscription_status).toBe(kind === 'failure' ? 'past_due' : 'active');
   });
 });
