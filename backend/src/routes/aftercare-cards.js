@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { supabase } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 import { aftercareCardSchema } from '../lib/aftercare-cards.js';
@@ -45,7 +46,7 @@ async function save(req, res, editing) {
       if (result.error?.code === '23505') {
         const prior = await supabase.from('aftercare_cards').select('*').eq('id', values.id).eq('beautician_id', req.beautician.id).maybeSingle();
         if (!prior.error && prior.data) {
-          const same = Object.entries(values).every(([key, value]) => JSON.stringify(prior.data[key]) === JSON.stringify(value));
+          const same = Object.entries(values).every(([key, value]) => isDeepStrictEqual(prior.data[key], value));
           if (same) return res.json({ card: prior.data });
           return res.status(409).json({ error: 'This card was already saved. Refresh and edit it to keep your latest changes.' });
         }
