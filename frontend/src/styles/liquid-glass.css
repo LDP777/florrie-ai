@@ -26,7 +26,8 @@
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .fl-app-dock {
-    background: linear-gradient(160deg, rgba(255, 255, 255, .92), rgba(255, 248, 245, .84));
+    /* The .90 tint keeps the small labels above AA even over a black photo. */
+    background: linear-gradient(160deg, rgba(255, 255, 255, .92), rgba(255, 248, 245, .90));
     -webkit-backdrop-filter: blur(22px) saturate(1.35);
     backdrop-filter: blur(22px) saturate(1.35);
   }
