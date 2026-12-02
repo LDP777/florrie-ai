@@ -1,7 +1,6 @@
 {
   "note": "Colour pairs below WCAG AA that predate check-swatches. New ones fail CI; this list may only shrink.",
   "known": [
-    "pages/ClientTags.jsx #fffcf9 on #f44336",
     "pages/Onboarding.jsx #ffffff on #25d366",
     "pages/WhatsAppConfig.jsx #fff on #25d366"
   ]

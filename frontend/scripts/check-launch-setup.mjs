@@ -6,9 +6,9 @@ import { launch } from './lib/browser.mjs';
 const root = new URL('../', import.meta.url).pathname;
 const store = `
 const initial = {id:'salon-fixture',first_name:'',business_name:'',timezone:'Europe/London'};
-window.fixture={profile:JSON.parse(sessionStorage.getItem('setup-profile')||JSON.stringify(initial)),rows:JSON.parse(sessionStorage.getItem('setup-rows')||'[]'),writes:[],failProfile:false,loseTreatmentResponse:false,authCalls:[]};
-const persist=()=>{sessionStorage.setItem('setup-profile',JSON.stringify(window.fixture.profile));sessionStorage.setItem('setup-rows',JSON.stringify(window.fixture.rows));};
-export const supabase={auth:{getSession:async()=>({data:{session:{access_token:'fixture',user:{id:'salon-fixture'}}}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),signUp:async p=>{window.fixture.authCalls.push(['signup',p]);return {data:{user:{id:'new-user'},session:null}};},resetPasswordForEmail:async(...p)=>{window.fixture.authCalls.push(['reset',...p]);return {};},updateUser:async p=>{window.fixture.authCalls.push(['update',p]);return {data:{user:{id:'salon-fixture'}},error:null};},signOut:async()=>{window.fixture.authCalls.push(['signout']);return {error:null};}},from:table=>{const b={select:()=>b,eq:()=>b,abortSignal:()=>b,then:r=>Promise.resolve({count:window.fixture.rows.length,error:null}).then(r),upsert:async rows=>{window.fixture.writes.push({table,rows});for(const row of rows){const old=window.fixture.rows.find(r=>r.id===row.id);if(old)Object.assign(old,row);else window.fixture.rows.push(row);}persist();if(window.fixture.loseTreatmentResponse){window.fixture.loseTreatmentResponse=false;throw Error('Synthetic lost response');}return {error:null};}};return b;}};
+window.fixture={profile:JSON.parse(sessionStorage.getItem('setup-profile')||JSON.stringify(initial)),rows:JSON.parse(sessionStorage.getItem('setup-rows')||'[]'),writes:[],failProfile:false,loseTreatmentResponse:false,authCalls:[],hiddenTools:JSON.parse(sessionStorage.getItem('setup-hidden-tools')||'[]')};
+const persist=()=>{sessionStorage.setItem('setup-profile',JSON.stringify(window.fixture.profile));sessionStorage.setItem('setup-rows',JSON.stringify(window.fixture.rows));sessionStorage.setItem('setup-hidden-tools',JSON.stringify(window.fixture.hiddenTools));};
+export const supabase={auth:{getSession:async()=>({data:{session:{access_token:'fixture',user:{id:'salon-fixture'}}}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),signUp:async p=>{window.fixture.authCalls.push(['signup',p]);return {data:{user:{id:'new-user'},session:null}};},resetPasswordForEmail:async(...p)=>{window.fixture.authCalls.push(['reset',...p]);return {};},updateUser:async p=>{window.fixture.authCalls.push(['update',p]);return {data:{user:{id:'salon-fixture'}},error:null};},signOut:async()=>{window.fixture.authCalls.push(['signout']);return {error:null};}},from:table=>{if(table==='more_tool_preferences'){let changes;const q={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:{hidden_tools:window.fixture.hiddenTools},error:null}),upsert:row=>{changes=row;return q;},single:async()=>{window.fixture.writes.push({table,changes});window.fixture.hiddenTools=[...changes.hidden_tools];persist();return {data:{hidden_tools:window.fixture.hiddenTools},error:null};}};return q;}const b={select:()=>b,eq:()=>b,abortSignal:()=>b,then:r=>Promise.resolve({count:window.fixture.rows.length,error:null}).then(r),upsert:async rows=>{window.fixture.writes.push({table,rows});for(const row of rows){const old=window.fixture.rows.find(r=>r.id===row.id);if(old)Object.assign(old,row);else window.fixture.rows.push(row);}persist();if(window.fixture.loseTreatmentResponse){window.fixture.loseTreatmentResponse=false;throw Error('Synthetic lost response');}return {error:null};}};return b;}};
 export const useBeautician=()=>({beautician:window.fixture.profile,loading:false,refresh:async()=>{}});
 export const updateRow=async(table,id,changes)=>{if(window.fixture.failProfile)throw Error('Synthetic failed save');window.fixture.writes.push({table,changes});Object.assign(window.fixture.profile,changes);persist();return window.fixture.profile;};
 `;
@@ -238,21 +238,31 @@ try {
  console.log('PASS: reply summary is read-only; proactive default preserves channel and per-message choices');
  await page.goto(`${origin}/more`);
  await page.getByRole('heading',{name:'More',exact:true}).waitFor();
- assert.equal(await page.getByRole('button',{name:/Team & locations/}).count(),0);
- await page.getByRole('button',{name:'Working with a team? Show team tools',exact:true}).click();
  await page.getByRole('button',{name:/Team & locations/}).click();
  await page.getByRole('link',{name:/Team members/}).waitFor();
  assert.equal(await page.getByRole('link',{name:/Team performance/}).count(),0);
- await page.getByRole('button',{name:'Hide team tools',exact:true}).click();
+ assert.equal(await page.evaluate(()=>window.fixture.writes.length),0,'Browsing More never changes settings');
+ await page.getByRole('button',{name:'Customise',exact:true}).click();
+ await page.getByRole('switch',{name:'Keep Team members in my tools',exact:true}).uncheck();
+ await page.getByRole('button',{name:'Done',exact:true}).click();
+ assert.equal(await page.locator('.more-category-grid').getByRole('link',{name:/Team members/}).count(),0);
+ await page.locator('.more-other summary').click();
+ await page.locator('.more-other').getByRole('link',{name:/Team members/}).waitFor();
  await page.getByRole('searchbox',{name:'Search More tools'}).fill('staff');
  await page.getByRole('link',{name:/Team members/}).waitFor();
  await page.getByRole('searchbox',{name:'Search More tools'}).fill('whatsapp');
  await page.getByRole('link',{name:/Message connections/}).waitFor();
  assert.equal(await page.getByRole('link',{name:/WhatsApp.*Business messaging/}).count(),0);
- assert.equal(await page.evaluate(()=>window.fixture.writes.length),0);
+ assert.deepEqual(await page.evaluate(()=>window.fixture.writes),[{table:'more_tool_preferences',changes:{beautician_id:'salon-fixture',hidden_tools:['/team']}}]);
  await page.goto(`${origin}/more?group=team`);
+ await page.getByRole('link',{name:/Shared salon/}).waitFor();
+ await page.getByRole('button',{name:'Customise',exact:true}).click();
+ const teamChoice=page.getByRole('switch',{name:'Keep Team members in my tools',exact:true});
+ assert.equal(await teamChoice.isChecked(),false,'The saved navigation choice survives reload');
+ await teamChoice.check();await page.getByRole('button',{name:'Done',exact:true}).click();
  await page.getByRole('link',{name:/Team members/}).waitFor();
- console.log('PASS: More keeps team tools optional and searchable; WhatsApp discovery leads to Connections');
+ assert.deepEqual(await page.evaluate(()=>window.fixture.writes),[{table:'more_tool_preferences',changes:{beautician_id:'salon-fixture',hidden_tools:[]}}]);
+ console.log('PASS: More choices persist without changing business settings; hidden team tools remain available and searchable; WhatsApp leads to Connections');
  for (const [callback,section,title] of [
   ['ig=success&ig_detail=fixture-detail','connections','Connected apps'],
   ['gcal=error','calendar','Calendar sync'],

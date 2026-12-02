@@ -5,6 +5,10 @@ import { join, extname } from 'node:path';
 import http from 'node:http';
 import { launch } from './lib/browser.mjs';
 import { fetchStubSource, sessionSeedSource, bundleSupabaseUrl } from './lib/fixtures.mjs';
+import { getVisibleCategories } from '../src/pages/more-catalog.js';
+const catalog = getVisibleCategories(false);
+const toolPaths = catalog.flatMap(group => group.items.map(item => item.path)).sort();
+const teamTools = catalog.find(group => group.id === 'team').items;
 const dist = new URL('../dist', import.meta.url).pathname;
 const server = http.createServer((req, res) => {
   let file = join(dist, (req.url || '/').split('?')[0]);
@@ -25,9 +29,15 @@ try {
     await ctx.addInitScript(() => {
       const base = window.fetch;
       const json = (value, status = 200) => Promise.resolve(new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } }));
-      window.__studio = { plans: [], saves: [], failSave: true, posts: [], reviewDrafts: [], failReviewSave: true };
+      window.__studio = { plans: [], saves: [], failSave: true, posts: [], reviewDrafts: [], failReviewSave: true, hiddenTools: [], preferenceWrites: [] };
       window.fetch = (input, opts = {}) => {
         const url = String(input), method = opts.method || 'GET', fixture = window.__studio;
+        if (url.includes('/rest/v1/more_tool_preferences')) {
+          if (method === 'POST') {
+            const body = JSON.parse(opts.body); fixture.preferenceWrites.push(body); fixture.hiddenTools = [...body.hidden_tools];
+          }
+          return json({ hidden_tools: fixture.hiddenTools });
+        }
         if (url.includes('/api/google-reviews/status')) return json({available:false,connected:false});
         if (url.includes('/api/content/review-draft')) {
           const body=JSON.parse(opts.body);fixture.reviewDrafts.push(body);
@@ -70,15 +80,34 @@ try {
         await page.locator('.more-tool').filter({hasText:'Reviews & feedback'}).waitFor();
         await page.getByLabel('Clear search').click();
         await page.getByRole('button',{name:'Expand all',exact:true}).click();
-        assert.equal(await page.locator('.more-tool:visible').count(),41,'solo salons see the consolidated tools and update history');
+        const visibleToolPaths=()=>page.locator('.more-tool:visible').evaluateAll(links=>links.map(link=>link.getAttribute('href')).sort());
+        assert.deepEqual(await visibleToolPaths(),toolPaths,'Every current tool has one working catalogue link');
         await page.locator('.more-tool').filter({hasText:'What’s new'}).waitFor();
         await page.locator('.more-tool').filter({hasText:'Message connections'}).waitFor();
         assert.equal(await page.locator('.more-tool:visible').filter({hasText:'Staff performance'}).count(),0);
-        await page.getByRole('button',{name:'Working with a team? Show team tools',exact:true}).click();
-        await page.getByRole('button',{name:'Expand all',exact:true}).click();
-        assert.equal(await page.locator('.more-tool:visible').count(),44,'team tools remain available on request');
-        await page.getByRole('button',{name:'Hide team tools',exact:true}).click();
-        assert.equal(await page.locator('.more-tool:visible').count(),41);
+        assert.equal(await page.getByRole('link',{name:/Shared salon/}).getAttribute('href'),'/salon');
+        await page.getByRole('button',{name:'Customise',exact:true}).click();
+        for (const tool of teamTools) {
+          const name=`Keep ${tool.label} in my tools`;
+          await page.getByRole('switch',{name,exact:true}).click();
+          await page.getByRole('switch',{name,exact:true,checked:false}).waitFor();
+        }
+        await page.getByRole('button',{name:'Done',exact:true}).click();
+        const teamPaths=teamTools.map(tool=>tool.path);
+        assert.deepEqual(await visibleToolPaths(),toolPaths.filter(path=>!teamPaths.includes(path)),'Hidden team tools leave the main list');
+        assert.deepEqual(await page.evaluate(()=>window.__studio.hiddenTools),teamPaths);
+        await page.locator('.more-other summary').click();
+        assert.deepEqual(await visibleToolPaths(),toolPaths,'Hidden tools remain available in Other tools');
+        await page.getByRole('button',{name:'Customise',exact:true}).click();
+        for (const tool of teamTools) {
+          const name=`Keep ${tool.label} in my tools`;
+          await page.getByRole('switch',{name,exact:true}).click();
+          await page.getByRole('switch',{name,exact:true,checked:true}).waitFor();
+        }
+        await page.getByRole('button',{name:'Done',exact:true}).click();
+        assert.deepEqual(await visibleToolPaths(),toolPaths,'Showing team tools restores the full list');
+        assert.deepEqual(await page.evaluate(()=>window.__studio.saves),[],'Navigation choices do not change business settings');
+        assert.equal(await page.evaluate(()=>window.__studio.preferenceWrites.length),teamTools.length*2);
         await page.getByRole('button',{name:'Collapse all',exact:true}).click();
       }
       if (route === 'voice') {

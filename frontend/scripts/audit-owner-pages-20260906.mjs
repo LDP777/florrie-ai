@@ -21,21 +21,23 @@ try {
     await ctx.addInitScript(sessionSeedSource(bundleSupabaseUrl(dist)));
     await ctx.addInitScript(mode => {
       const base = window.fetch;
-      window.__rejected = []; window.__allowWrite = false; window.__saved = [];
+      window.__rejected = []; window.__allowWrite = false; window.__saved = []; window.__cardAttempts = [];
       const json = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
       window.fetch = (input, opts = {}) => {
         const url = String(input);
-        const isCard = url.includes('/rest/v1/aftercare_cards');
+        const isCard = url.includes('/api/aftercare-cards');
         const isHours = url.includes('/rest/v1/hours_exceptions');
         const isClient = url.includes('/rest/v1/clients');
         if ((isCard && opts.method === 'POST') || (isClient && opts.method === 'PATCH') || (isHours && ['POST', 'DELETE'].includes(opts.method))) {
-          if (!window.__allowWrite) { window.__rejected.push(url); return json({ message: 'Synthetic rejected write' }, 500); }
+          if (isCard) window.__cardAttempts.push(JSON.parse(opts.body));
+          if (!window.__allowWrite) { window.__rejected.push(url); return json(isCard ? { error: 'Could not save this care card.' } : { message: 'Synthetic rejected write' }, 500); }
           if (opts.method === 'DELETE') { const deleted = window.__saved.map(row => ({ id: row.id })); window.__saved = []; return json(deleted); }
           const row = { id: isClient ? 'audit-client' : 'audit-saved', ...JSON.parse(opts.body) };
           window.__saved.push(row);
-          return json(row);
+          return json(isCard ? { card: row } : row);
         }
-        if (isHours || isCard) return json(window.__saved);
+        if (isCard) return json({ cards: window.__saved, deliveries: [] });
+        if (isHours) return json(window.__saved);
         if (mode === 'price-list' && url.includes('/rest/v1/treatments')) return json([
           { id: 'audit1', name: 'Audit fractional brow', category: 'brows', price_cents: 1250, duration_minutes: 30 },
           { id: 'audit2', name: 'Audit imported lash', category: 'Lashes', price_cents: 2000, duration_minutes: 30 },
@@ -62,7 +64,11 @@ try {
       await page.getByRole('button', { name: 'Save Card', exact: true }).click();
       await page.getByText('Audit care card', { exact: true }).waitFor();
       assert.equal(await page.evaluate(() => window.__saved[0].auto_send), false);
-      await page.getByText('Automatic sending is not connected', { exact: false }).waitFor();
+      assert.equal(await page.evaluate(() => window.__saved[0].treatment_id), null);
+      assert.equal(await page.getByRole('switch', { name: 'Automatically email Audit care card', exact: true }).getAttribute('aria-checked'), 'false');
+      assert.equal(await page.evaluate(() => window.__rejected.length), 1);
+      assert.equal(await page.evaluate(() => window.__saved.length), 1);
+      assert.equal(await page.evaluate(() => window.__cardAttempts.length === 2 && window.__cardAttempts[0].id === window.__cardAttempts[1].id), true, 'Retry retains the original request ID');
       assert.equal(await page.getByRole('button', { name: 'Enable', exact: true }).count(), 0);
       console.log('PASS: aftercare rejects without losing input; retry saves guidance without activating sending');
     } else if (mode === 'price-list') {
@@ -111,20 +117,22 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, `${mode} must fit mobile width`);
     await ctx.close();
   }
-  for (const [route, table, message] of [
-    ['/hours?tab=off', 'hours_exceptions', 'Could not load your availability.'],
-    ['/aftercare', 'aftercare_cards', 'Could not load your care cards.'],
+  for (const [route, requestPath, message] of [
+    ['/hours?tab=off', '/rest/v1/hours_exceptions', 'Could not load your availability.'],
+    ['/aftercare', '/api/aftercare-cards', 'Could not load your care cards.'],
   ]) {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
     await ctx.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
     await ctx.addInitScript(fetchStubSource());
     await ctx.addInitScript(sessionSeedSource(bundleSupabaseUrl(dist)));
-    await ctx.addInitScript(table => {
+    await ctx.addInitScript(requestPath => {
       const base = window.fetch; window.__failRead = true;
-      window.fetch = (input, opts) => window.__failRead && String(input).includes(`/rest/v1/${table}`)
-        ? Promise.resolve(new Response(JSON.stringify({ message: 'Synthetic read failure' }), { status: 500, headers: { 'content-type': 'application/json' } }))
-        : base(input, opts);
-    }, table);
+      window.fetch = (input, opts) => {
+        if (String(input).includes(requestPath) && window.__failRead) return Promise.resolve(new Response(JSON.stringify({ error: 'Synthetic read failure', message: 'Synthetic read failure' }), { status: 500, headers: { 'content-type': 'application/json' } }));
+        if (String(input).includes('/api/aftercare-cards')) return Promise.resolve(new Response(JSON.stringify({ cards: [], deliveries: [] }), { status: 200, headers: { 'content-type': 'application/json' } }));
+        return base(input, opts);
+      };
+    }, requestPath);
     const page = await ctx.newPage();
     await page.goto(`http://127.0.0.1:${server.address().port}${route}`);
     await page.getByText(message, { exact: false }).waitFor();
