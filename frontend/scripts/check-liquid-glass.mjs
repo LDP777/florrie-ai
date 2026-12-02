@@ -23,6 +23,31 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const engine = process.env.GLASS_BROWSER || 'chromium';
 const browser = engine === 'webkit' ? await webkit.launch() : await launch();
 const errors = [];
+async function waitForDockLens(page, label) {
+  try {
+    await page.waitForFunction(() => {
+      const lens = document.querySelector('.fl-dock-lens').getBoundingClientRect();
+      const selected = document.querySelector('.fl-app-dock [aria-current="page"]').getBoundingClientRect();
+      return Math.abs(lens.x + lens.width / 2 - selected.x - selected.width / 2) < 1.5;
+    });
+  } catch (error) {
+    const geometry = await page.evaluate(() => {
+      const dock = document.querySelector('.fl-app-dock');
+      return {
+        index: dock.style.getPropertyValue('--dock-index'),
+        elements: [dock, dock.querySelector('.fl-dock-lens'), ...dock.querySelectorAll('button')].map(el => ({
+          name: el.getAttribute('aria-label') || el.className,
+          bounds: el.getBoundingClientRect().toJSON(),
+          width: getComputedStyle(el).width,
+          transform: getComputedStyle(el).transform,
+          boxSizing: getComputedStyle(el).boxSizing,
+        })),
+      };
+    });
+    console.error(`Dock alignment failed: ${label}`, JSON.stringify(geometry));
+    throw error;
+  }
+}
 try {
   for (const width of [320, 390, 1024]) {
     const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: true });
@@ -120,21 +145,13 @@ try {
       await page.waitForURL(`**${path}`);
       const selected = dock.getByRole('button', { name, exact: true });
       await expect(selected).toHaveAttribute('aria-current', 'page');
-      await page.waitForFunction(() => {
-        const lens = document.querySelector('.fl-dock-lens').getBoundingClientRect();
-        const selected = document.querySelector('.fl-app-dock [aria-current="page"]').getBoundingClientRect();
-        return Math.abs(lens.x + lens.width / 2 - selected.x - selected.width / 2) < 1.5;
-      });
+      await waitForDockLens(page, `${engine} ${width}px ${name}`);
     }
     await page.goBack();
     await page.waitForURL('**/content');
     await expect(dock.getByRole('button', { name: 'Content', exact: true })).toHaveAttribute('aria-current', 'page');
     if (screenshots) {
-      await page.waitForFunction(() => {
-        const lens = document.querySelector('.fl-dock-lens').getBoundingClientRect();
-        const selected = document.querySelector('.fl-app-dock [aria-current="page"]').getBoundingClientRect();
-        return Math.abs(lens.x + lens.width / 2 - selected.x - selected.width / 2) < 1.5;
-      });
+      await waitForDockLens(page, `${engine} ${width}px Back to Content`);
       await dock.screenshot({ path: join(screenshots, `dock-${engine}-${width}.png`) });
       await page.screenshot({ path: join(screenshots, `content-${engine}-${width}.png`) });
     }
