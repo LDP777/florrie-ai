@@ -2,6 +2,32 @@
 // Dates are release dates, not commit-author dates. See docs/app-updates.md.
 export const APP_UPDATES = [
   {
+    date: '2026-12-02',
+    changes: [
+      {
+        id: 'your-more-tools',
+        title: 'Keep your favourite tools close',
+        description: 'Customise More with simple switches. Tools you use less stay in Other tools and search, and everything keeps running.',
+        to: '/more', linkLabel: 'Customise More',
+        commits: ['d9c4815'],
+      },
+      {
+        id: 'gift-voucher-credit',
+        title: 'Use part of a gift voucher',
+        description: 'Use the amount you need and keep the rest for another visit. Voucher balances and limited-use discount codes have stronger checks when a booking changes.',
+        to: '/vouchers', linkLabel: 'Open vouchers',
+        commits: ['d9c4815'],
+      },
+      {
+        id: 'more-tools-reliability',
+        title: 'Smoother everyday tools',
+        description: 'Save care cards and expense budgets, and see corrected cash-up totals. Older photo and notes links now open the tools you already use.',
+        to: '/more', linkLabel: 'Explore your tools',
+        commits: ['d9c4815'],
+      },
+    ],
+  },
+  {
     date: '2026-12-01',
     changes: [
       {
