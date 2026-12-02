@@ -43,7 +43,17 @@ const fixture = calendarFixtureSource(bundleSupabaseUrl(dist), 'populated') + `
   const deposits=['held','awaiting','applied','refunded','forfeited'].map((status,i)=>({id:'deposit-'+i,status,client:'Priya Secretson',treatment:'Lash lift & tint',amount:[1299,1799,3199,4499,5199][i],takenDate:'2026-08-07',appointmentDate:'2026-08-08',appointmentTime:'11:00',method:'card'}));
   const cancellations=[{...appointment,id:'cancel-unpaid',starts_at:'2026-08-07T11:00:00Z',status:'cancelled',cancellation_reason:'auto_cancelled_unpaid',deposit_paid:false,price_cents:5199,deposit_cents:1799},{...appointment,id:'cancel-paid',starts_at:'2026-08-07T14:00:00Z',status:'no_show',cancellation_reason:'SENSITIVE-NOTE',deposit_paid:true,price_cents:7499,deposit_cents:3199}];
   window.privacyFixture={client,message,appointment,writes:[],reads:[],flash:[],responseClient:JSON.stringify(client)};
-  const inspectFrame=()=>{if(localStorage.getItem('florrie:hide-client-details:v1')==='true' && /Priya|Secretson|privateclient@example\\.test|SENSITIVE-/.test(document.body?.innerText||'')) privacyFixture.flash.push(document.body.innerText);requestAnimationFrame(inspectFrame);};requestAnimationFrame(inspectFrame);
+  // Storage is shared before the browser delivers its asynchronous event to
+  // this tab. Start measuring on local intent/event receipt, not another tab's
+  // write; keep measuring before React has had a chance to commit concealment.
+  const privacyKey='florrie:hide-client-details:v1';
+  window.addEventListener('storage',event=>{if(privacyFixture.holdStorage&&event.key===privacyKey){event.stopImmediatePropagation();privacyFixture.storageHeld=true;}},true);
+  let expectedHidden=localStorage.getItem(privacyKey)==='true';
+  let privacySignal={source:'initial',at:performance.now()};
+  const expectPrivacy=(hidden,source)=>{expectedHidden=hidden;privacySignal={source,at:performance.now()};};
+  window.addEventListener('storage',event=>{if(event.key===privacyKey||event.key===null)expectPrivacy(localStorage.getItem(privacyKey)==='true','storage');});
+  document.addEventListener('click',event=>{const toggle=event.target.closest?.('.client-privacy-toggle');if(toggle)expectPrivacy(toggle.getAttribute('aria-pressed')!=='true','click');},true);
+  const inspectFrame=()=>{if(expectedHidden && /Priya|Secretson|privateclient@example\\.test|SENSITIVE-/.test(document.body?.innerText||'')) privacyFixture.flash.push({text:document.body.innerText,signal:privacySignal,observedAt:performance.now()});requestAnimationFrame(inspectFrame);};requestAnimationFrame(inspectFrame);
   const json = (body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
   window.fetch=async(input,opts={})=>{
     const u=new URL(typeof input==='string'?input:input.url,location.href),method=(opts.method||'GET').toUpperCase(),p=u.pathname;
@@ -253,7 +263,15 @@ try {
   // profile is open, without clicking through its overlay to the shell eye.
   const privacyTab=await context.newPage();await privacyTab.goto(origin+'/clients');
   const otherEye=privacyTab.getByRole('button',{name:'Hide client details',exact:true}).first();await otherEye.waitFor();
-  await otherEye.click();await page.waitForFunction(()=>document.querySelector('.client-privacy-toggle')?.getAttribute('aria-pressed')==='true');
+  // Prove that a delayed inter-tab notification is not mistaken for a failure
+  // to conceal after this document receives the instruction.
+  await page.evaluate(()=>{privacyFixture.holdStorage=true;});
+  await otherEye.click();await page.waitForFunction(()=>privacyFixture.storageHeld===true);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await eye().getAttribute('aria-pressed'),'false','This tab has not received the held storage event yet');
+  assert.deepEqual(await page.evaluate(()=>privacyFixture.flash),[],'Another tab changing storage cannot arm this tab before event receipt');
+  await page.evaluate(()=>{privacyFixture.holdStorage=false;window.dispatchEvent(new StorageEvent('storage',{key:'florrie:hide-client-details:v1'}));});
+  await page.waitForFunction(()=>document.querySelector('.client-privacy-toggle')?.getAttribute('aria-pressed')==='true');
   await noPII('Open client history concealed across tabs');
   assert.equal(await profile.getByRole('heading',{name:'Appointment history',exact:true}).count(),0);
   await otherEye.click();await page.waitForFunction(()=>document.querySelector('.client-privacy-toggle')?.getAttribute('aria-pressed')==='false');
