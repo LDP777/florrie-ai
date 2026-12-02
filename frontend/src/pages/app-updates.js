@@ -5,6 +5,20 @@ export const APP_UPDATES = [
     date: '2026-12-02',
     changes: [
       {
+        id: 'page-tool-switches',
+        title: 'Your tool switches, easier to find',
+        description: 'Use the switch at the top of an optional tool to keep it in Your tools. Switched-off tools stay available in Other tools and keep running.',
+        to: '/more', linkLabel: 'Choose your tools',
+        commits: ['2357e30'],
+      },
+      {
+        id: 'simpler-florrie-knowledge',
+        title: 'A clearer place to teach Florrie',
+        description: 'Search your saved answers, review suggestions from your replies, or try a client question. Open an answer to edit it or pause it.',
+        to: '/knowledge', linkLabel: 'Open Florrie’s knowledge',
+        commits: ['2357e30'],
+      },
+      {
         id: 'glass-navigation-and-switches',
         title: 'Smoother navigation and switches',
         description: 'A soft glass highlight follows you between pages. More has new switches for keeping your favourite tools close.',
