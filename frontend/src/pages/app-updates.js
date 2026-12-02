@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-12-02',
     changes: [
       {
+        id: 'glass-navigation-and-switches',
+        title: 'Smoother navigation and switches',
+        description: 'A soft glass highlight follows you between pages. More has new switches for keeping your favourite tools close.',
+        to: '/more', linkLabel: 'Open More',
+        commits: ['c29531d'],
+      },
+      {
         id: 'online-gift-vouchers',
         title: 'Sell gift vouchers online',
         description: 'Turn on online sales and share your voucher link. Customers pay by card and choose who receives the voucher email.',
