@@ -9,6 +9,7 @@ export const APP_UPDATES = [
         title: 'Glass that moves with you',
         description: 'The tab highlight and tool switches now swell into clear glass as they move. Your fonts and familiar controls stay the same.',
         to: '/more', linkLabel: 'Open More',
+        commits: ['57545d0'],
       },
       {
         id: 'page-tool-switches',
