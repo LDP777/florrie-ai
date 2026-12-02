@@ -78,7 +78,7 @@ try {
       const base = window.fetch;
       window.__budgetFailure = true;
       window.__expenseReads = 0;
-      const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+      const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', ...(Array.isArray(data) ? { 'Content-Range': `0-${Math.max(0, data.length - 1)}/${data.length}` } : {}) } });
       window.fetch = (url, opts) => {
         if (String(url).includes('/rest/v1/expense_budgets')) {
           if (!window.__budgetFailure) return Promise.resolve(json([{ id: 'demo-budget', category: 'products', monthly_limit_cents: 10000 }]));
@@ -124,8 +124,8 @@ try {
   await ctx.addInitScript(() => {
     const base = window.fetch;
     window.fetch = (url, opts) => {
-      if (String(url).includes('/rest/v1/gift_vouchers') && opts?.method === 'POST') {
-        return Promise.resolve(new Response(JSON.stringify({ message: 'Synthetic write failure' }), { status: 500, headers: { 'Content-Type': 'application/json' } }));
+      if (String(url).includes('/api/features/gift-vouchers') && opts?.method === 'POST') {
+        return Promise.resolve(new Response(JSON.stringify({ error: 'Could not create this voucher. Your details are still here.' }), { status: 503, headers: { 'Content-Type': 'application/json' } }));
       }
       return base(url, opts);
     };
