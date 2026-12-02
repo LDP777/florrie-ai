@@ -210,6 +210,11 @@ export function createVoucherCommerce({ store, stripe, send = sendEmail, now = (
     if (!order.refund_fee_payload) {
       const charge = await stripe.charges.retrieve(order.stripe_charge_id);
       const feeId = providerId(charge.application_fee);
+      const expectedFee = charge.application_fee_amount;
+      if (expectedFee !== null && (!Number.isSafeInteger(expectedFee) || expectedFee < 0 || expectedFee > order.amount_cents)) throw new Error('Voucher application fee amount is unavailable');
+      // Stripe can expose the requested amount before creating the fee object.
+      // Keep the saved refund pending until its fee return can also be planned.
+      if (!feeId && expectedFee > 0) throw new Error('Voucher application fee is not ready');
       if (feeId) {
         const fee = await stripe.applicationFees.retrieve(feeId);
         if (providerId(fee.account) !== order.stripe_account_id || fee.currency !== 'gbp' || !Number.isSafeInteger(fee.amount)
@@ -218,6 +223,8 @@ export function createVoucherCommerce({ store, stripe, send = sendEmail, now = (
         // retaining the Stripe processing estimate, which Stripe does not return.
         const amount = Math.max(0, fee.amount - estimateStripeFee(order.amount_cents) - fee.amount_refunded);
         order = await store.patch(order.id, { refund_fee_payload: { fee_id: feeId, amount }, refund_fee_status: amount ? 'pending' : 'not_needed' });
+      } else {
+        order = await store.patch(order.id, { refund_fee_payload: { fee_id: null, amount: 0 }, refund_fee_status: 'not_needed' });
       }
     }
     let refund = order.refund_id ? await stripe.refunds.retrieve(order.refund_id) : null;

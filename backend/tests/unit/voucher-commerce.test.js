@@ -14,7 +14,7 @@ function fixture() {
   const owner = { id: ownerId, booking_slug: 'fictional-salon', business_name: 'Fictional Salon', stripe_account_id: 'acct_artist', stripe_onboarding_complete: true };
   const shop = { enabled: true, expires_months: 6 };
   const treatment = { id: treatmentId, price_cents: 6500, name: 'Fictional treatment' };
-  const charge = { id: 'ch_voucher', payment_intent: 'pi_voucher', amount: 5000, amount_refunded: 0, paid: true, currency: 'gbp', application_fee: 'fee_voucher', created: Math.floor(time / 1000) };
+  const charge = { id: 'ch_voucher', payment_intent: 'pi_voucher', amount: 5000, amount_refunded: 0, paid: true, currency: 'gbp', application_fee: 'fee_voucher', application_fee_amount: 170, created: Math.floor(time / 1000) };
   const intent = { id: 'pi_voucher', metadata: { type: 'gift_voucher', voucher_order_id: orderId, beautician_id: ownerId }, status: 'succeeded', amount_received: 5000, amount: 5000, currency: 'gbp', latest_charge: charge, transfer_data: { destination: 'acct_artist' } };
   const session = { id: 'cs_voucher', status: 'open', mode: 'payment', payment_status: 'unpaid', currency: 'gbp', amount_total: 5000, client_reference_id: orderId, metadata: { ...intent.metadata }, payment_intent: intent, url: 'https://checkout.stripe.com/fixture' };
   const deliveries = [], receipts = new Map();
@@ -213,6 +213,30 @@ describe('provider proof, delivery and refunds', () => {
     await f.service.process();
     expect(f.order.refund_fee_status).toBe('complete');
     expect(f.stripe.refunds.create).toHaveBeenCalledOnce(); expect(f.stripe.applicationFees.createRefund).toHaveBeenCalledOnce();
+  });
+  it('keeps an immediate refund pending while Stripe creates the expected fee, then reverses once', async () => {
+    const f = fixture(); await f.pay(); f.charge.application_fee = null;
+    expect((await f.service.refund(orderId, ownerId)).status).toBe('refund_pending');
+    expect(f.voucher.status).toBe('cancelled'); expect(f.order.refund_fee_payload).toBeUndefined();
+    expect(f.stripe.refunds.create).not.toHaveBeenCalled(); expect(f.stripe.applicationFees.retrieve).not.toHaveBeenCalled();
+    await expect(f.service.process()).rejects.toThrow('need retry');
+    expect(f.stripe.refunds.create).not.toHaveBeenCalled();
+    f.charge.application_fee = 'fee_voucher';
+    await f.service.process(); await f.service.process();
+    expect(f.order.status).toBe('refunded'); expect(f.order.refund_fee_status).toBe('complete');
+    expect(f.stripe.refunds.create).toHaveBeenCalledOnce(); expect(f.stripe.applicationFees.createRefund).toHaveBeenCalledOnce();
+  });
+  it.each([0, null])('preserves a provider-confirmed zero-fee refund when the requested fee is %s', async expectedFee => {
+    const f = fixture(); await f.pay(); f.charge.application_fee = null; f.charge.application_fee_amount = expectedFee;
+    expect((await f.service.refund(orderId, ownerId)).status).toBe('refunded');
+    expect(f.order.refund_fee_payload).toEqual({ fee_id: null, amount: 0 }); expect(f.order.refund_fee_status).toBe('not_needed');
+    expect(f.stripe.applicationFees.retrieve).not.toHaveBeenCalled(); expect(f.stripe.applicationFees.createRefund).not.toHaveBeenCalled();
+    expect(f.stripe.refunds.create).toHaveBeenCalledOnce();
+  });
+  it('does not infer a zero fee from an omitted provider amount', async () => {
+    const f = fixture(); await f.pay(); f.charge.application_fee = null; delete f.charge.application_fee_amount;
+    expect((await f.service.refund(orderId, ownerId)).status).toBe('refund_pending');
+    expect(f.stripe.refunds.create).not.toHaveBeenCalled(); expect(f.order.refund_fee_payload).toBeUndefined();
   });
   it('escapes recipient text and includes the booking link without buyer bearer tokens', async () => {
     const f = fixture(); await f.pay();
