@@ -16,6 +16,7 @@
     "build": "npm run check:native-auth && npm run check:today-load && npm run check:icons && npm run check:icon-usage && npm run check:chrome && npm run check:primitives && npm run check:tap && npm run check:dedupe && npm run check:brand && npm run check:em-dash && npm run check:render && vite build",
     "preview": "vite preview",
     "test:e2e": "playwright test",
+    "check:founder": "node --test src/lib/founder-dashboard.test.mjs && node scripts/check-founder-dashboard.mjs && node scripts/check-salon-invite-login.mjs",
     "test:e2e:booking": "playwright test --project=booking",
     "check:booking:self-service": "node scripts/check-client-policy.mjs && node scripts/check-booking-self-service.mjs && node scripts/check-cancellation-payments.mjs",
     "test:e2e:ui": "playwright test --ui",

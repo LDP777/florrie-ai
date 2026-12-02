@@ -1,0 +1,179 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
+import { reconcileTransactions } from '../../src/lib/money-reporting.js';
+
+const migration = readFileSync(new URL('../../../supabase/migrations/20261202033037_founder_analytics_aggregates_v1.sql', import.meta.url), 'utf8');
+const schema = readFileSync(new URL('../fixtures/founder-analytics-schema.sql', import.meta.url), 'utf8');
+const auth = ['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333','44444444-4444-4444-8444-444444444444'];
+const salon = ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','cccccccc-cccc-4ccc-8ccc-cccccccccccc','dddddddd-dddd-4ddd-8ddd-dddddddddddd'];
+const start = '2026-12-01T00:00:00Z', end = '2026-12-02T12:00:00Z';
+let db;
+beforeAll(async () => { db = new PGlite(); await db.exec(schema); await db.exec(migration); }, 20000);
+afterAll(async () => { await db?.close(); });
+beforeEach(async () => {
+  await db.exec('BEGIN');
+  for (let i=0;i<4;i++) await db.query('INSERT INTO auth.users(id,email,created_at,last_sign_in_at,encrypted_password) VALUES($1,$2,$3,$4,$5)', [auth[i],`owner${i}@example.test`,'2026-11-01T00:00:00Z',end,'PRIVATE_PASSWORD']);
+  for (let i=0;i<3;i++) await db.query(`INSERT INTO beauticians(id,auth_id,first_name,business_name,created_at,owner_access_approved,currency,subscription_status,subscription_plan,onboarding_completed_at,working_hours)
+    VALUES($1,$2,$3,$4,$5,$6,'gbp','active','florrie','2026-11-01T00:00:00Z','{"mon":{"start":"09:00","end":"17:00"}}')`,[salon[i],auth[i],`Owner ${i}`,`Business ${i}`,'2026-11-01T00:00:00Z',i!==2]);
+  await db.query('INSERT INTO founder_account_labels(auth_user_id,kind) VALUES($1,$2)',[auth[1],'internal']);
+});
+afterEach(async () => { await db.exec('ROLLBACK'); });
+const snapshot = (internal=false, id=null) => db.query('SELECT founder_analytics_snapshot($1,$2,$3,$4,$5) AS data',[start,end,end,internal,id]).then(r=>r.rows[0].data);
+const directory = (opts={}) => db.query('SELECT founder_analytics_accounts($1,$2,$3,$4,$5,$6,$7,$8,$9) AS data',[start,end,end,opts.internal??false,opts.search??'',opts.status??'all',opts.page??1,opts.limit??25,opts.id??null]).then(r=>r.rows[0].data);
+const insert = async (table,row) => db.query(`INSERT INTO ${table}(${Object.keys(row).join(',')}) VALUES(${Object.keys(row).map((_,i)=>`$${i+1}`).join(',')})`,Object.values(row));
+async function roleQuery(role,sql,params=[]) {
+  await db.exec('SAVEPOINT role_query');
+  try { await db.exec(`SET LOCAL ROLE ${role}`); return await db.query(sql,params); }
+  finally { await db.exec('ROLLBACK TO SAVEPOINT role_query; RELEASE SAVEPOINT role_query'); }
+}
+
+describe('complete founder aggregates in PostgreSQL', () => {
+  it('counts Auth identities, unassigned/pending accounts and explicit internal exclusions separately', async () => {
+    const result=await snapshot();
+    expect(result.accounts).toMatchObject({total:3,approved:1,pending_approval:1,unassigned:1,onboarded:1,recorded_active:0});
+    expect(result.excluded_internal).toBe(1);
+    expect((await snapshot(true)).accounts).toMatchObject({total:4,approved:2,pending_approval:1,unassigned:1});
+    expect(result.billing_refs).toEqual([]); // An active local plan alone cannot establish a paying customer.
+    expect((await directory()).items.map(i=>i.account_type).sort()).toEqual(['artist','pending','unassigned']);
+    await db.query('UPDATE auth.users SET deleted_at=$1 WHERE id=$2',[end,auth[3]]);
+    expect((await snapshot()).accounts.total).toBe(2);
+  });
+  it('uses the actual onboarding completion timestamp rather than the legacy onboarded flag',async()=>{
+    await db.query('UPDATE beauticians SET onboarded=true,onboarding_completed_at=NULL WHERE id=$1',[salon[0]]);
+    expect((await snapshot()).accounts.onboarded).toBe(0);
+    expect((await directory({id:auth[0]})).items[0].onboarding_complete).toBe(false);
+  });
+  it('retains billing candidates regardless of approval and does not hide a missing customer reference', async () => {
+    await db.query("UPDATE beauticians SET subscription_stripe_id='sub_missing_customer' WHERE id=$1",[salon[2]]);
+    const result=await snapshot();
+    expect(result.billing_refs).toEqual([{auth_id:auth[2],salon_id:salon[2],customer_id:null,subscription_id:'sub_missing_customer'}]);
+    expect(result.accounts.approved).toBe(1);
+  });
+  it('aggregates every matching row beyond 1,000 while counting distinct approved artists', async () => {
+    await db.query(`INSERT INTO messages(beautician_id,created_at,direction,send_status,content)
+      SELECT $1,$2,'outbound','sent','PRIVATE_MESSAGE_BODY' FROM generate_series(1,1505)`,[salon[0],start]);
+    await insert('messages',{beautician_id:salon[1],created_at:start,direction:'outbound',send_status:'sent'});
+    await insert('messages',{beautician_id:salon[2],created_at:start,direction:'outbound',send_status:'sent'});
+    const result=await snapshot();
+    expect(result.metrics.find(m=>m.key==='messages_sent')).toMatchObject({value:1505,previous:0});
+    expect(result.features.find(f=>f.key==='messaging')).toMatchObject({events:1505,accounts:1});
+    expect(result.accounts.recorded_active).toBe(1);
+    expect(result.daily[0]).toMatchObject({messages_sent:1505,active_accounts:1});
+    expect(JSON.stringify(result)).not.toContain('PRIVATE_MESSAGE_BODY');
+    expect((await snapshot(true)).metrics.find(m=>m.key==='messages_sent').value).toBe(1506);
+    expect((await snapshot(false,auth[2])).metrics.find(m=>m.key==='messages_sent').value).toBe(1);
+  });
+  it('uses equal elapsed prior boundaries, excludes heartbeats and separates unknown outgoing status', async () => {
+    for (const at of ['2026-11-29T11:59:59Z','2026-11-29T12:00:00Z','2026-11-30T23:59:59Z',start,'2026-12-02T11:59:59Z',end]) await insert('ai_actions',{beautician_id:salon[0],created_at:at,details:{}});
+    for (const heartbeat of [true,'true','anything',false,'false']) await insert('ai_actions',{beautician_id:salon[0],created_at:start,details:{heartbeat}});
+    for (const send_status of [null,'queued','sent','delivered','read','failed']) await insert('messages',{beautician_id:salon[0],created_at:start,direction:'outbound',send_status});
+    await insert('messages',{beautician_id:salon[0],created_at:start,direction:'inbound',is_junk:true});
+    const result=await snapshot();const metric=key=>result.metrics.find(m=>m.key===key);
+    expect(metric('ai_actions')).toMatchObject({value:4,previous:2});
+    expect(metric('messages_sent').value).toBe(3);expect(metric('messages_failed').value).toBe(1);expect(metric('messages_unconfirmed').value).toBe(2);
+    expect(metric('messages_received')).toBeUndefined();
+    expect(result.daily).toHaveLength(2);
+  });
+  it('reports current setup, connection attention and safe queue/job metadata without credentials or errors', async () => {
+    await db.query(`UPDATE beauticians SET stripe_onboarding_complete=true,stripe_account_id='acct_private',instagram_page_id='page_private',instagram_page_token='PRIVATE_TOKEN',instagram_token_expires_at=now()-interval '1 day',whatsapp_pending_activation=true WHERE id=$1`,[salon[0]]);
+    await insert('treatments',{beautician_id:salon[0],is_active:true,booking_enabled:true,price_cents:2000,duration_minutes:30});
+    await insert('outbound_sends',{beautician_id:salon[0],created_at:start,status:'pending'});
+    await insert('outbound_sends',{beautician_id:salon[1],created_at:start,status:'pending'});
+    await insert('job_runs',{job_name:'safe-job',last_started_at:start,last_success_at:'2026-11-30T00:00:00Z',consecutive_failures:2,last_error:'PRIVATE_PROVIDER_ERROR'});
+    const result=await snapshot();
+    expect(result.configuration).toMatchObject({hours:1,bookable:1,stripe:1,instagram:0,instagram_attention:1,whatsapp_attention:1});
+    expect(result.queues.find(q=>q.key==='owner_review').count).toBe(1);
+    expect(result.jobs[0]).toMatchObject({key:'safe-job',status:'failed',consecutive_failures:2});
+    expect(JSON.stringify(result)).not.toMatch(/PRIVATE_TOKEN|PRIVATE_PROVIDER_ERROR|acct_private|page_private/);
+    expect((await snapshot(false,auth[0])).jobs).toEqual([]);
+  });
+  it('uses fully elapsed seven-day cohort windows and never labels incomplete periods as zero retention', async () => {
+    await db.query('UPDATE beauticians SET created_at=$1 WHERE id=$2',['2026-12-01T00:00:00Z',salon[0]]);
+    await insert('ai_actions',{beautician_id:salon[0],created_at:start,details:{}});
+    const result=await snapshot();
+    expect(result.cohorts).toHaveLength(1);
+    expect(result.cohorts[0]).toMatchObject({cohort:'2026-11-30',accounts:1});
+    expect(result.cohorts[0].periods.every(p=>p.eligible===0&&p.active===0&&p.percentage===null)).toBe(true);
+    await db.query('UPDATE beauticians SET created_at=$1 WHERE id=$2',['2026-11-24T00:00:00Z',salon[0]]);
+    await insert('ai_actions',{beautician_id:salon[0],created_at:'2026-11-25T00:00:00Z',details:{}});
+    const mature=(await snapshot()).cohorts[0];
+    expect(mature.periods[0]).toMatchObject({period:0,eligible:1,active:1,percentage:100});
+    expect(mature.periods[1]).toMatchObject({period:1,eligible:0,active:0,percentage:null});
+  });
+  it('paginates the full Auth inventory stably and applies literal search and approved-activity filters', async () => {
+    await db.query(`INSERT INTO auth.users(id,email,created_at) SELECT md5(n::text)::uuid,'bulk'||n||'@example.test','2026-12-01T00:00:00Z' FROM generate_series(1,1100) n`);
+    const first=await directory({limit:100}),second=await directory({limit:100,page:2});
+    expect(first.total).toBe(1103);expect(first.items).toHaveLength(100);
+    expect(new Set([...first.items,...second.items].map(i=>i.auth_id)).size).toBe(200);
+    expect((await directory({search:'%'})).total).toBe(0);
+    expect((await directory({search:'OWNER0'})).total).toBe(1);
+    expect((await directory({status:'unassigned'})).total).toBe(1101);
+    expect((await directory({status:'active'})).total).toBe(0);
+    await insert('messages',{beautician_id:salon[0],created_at:start,direction:'inbound'});
+    await insert('messages',{beautician_id:salon[2],created_at:start,direction:'inbound'});
+    expect((await directory({status:'active'})).items.map(i=>i.auth_id)).toEqual([auth[0]]);
+    expect((await directory({status:'inactive'})).total).toBe(0);
+    expect((await directory({id:auth[2]})).items[0].counts.messages).toBe(1);
+    await insert('messages',{beautician_id:salon[0],created_at:'2020-01-01T00:00:00Z',direction:'inbound'});
+    await db.query('DELETE FROM messages WHERE beautician_id=$1 AND created_at>=$2',[salon[0],start]);
+    const historical=(await directory({id:auth[0]})).items[0];
+    expect(historical.counts.messages).toBe(0);
+    expect(Date.parse(historical.last_recorded_activity_at)).toBe(Date.parse('2020-01-01T00:00:00Z'));
+  });
+  it('returns allowlisted directory/account metadata and records no customer content', async () => {
+    await insert('clients',{beautician_id:salon[0],created_at:start,notes:'PRIVATE_CLIENT_NOTES'});
+    const rows=await directory();const account=rows.items.find(i=>i.auth_id===auth[0]);
+    expect(Object.keys(account).sort()).toEqual(['auth_id','salon_id','business_name','owner_name','email','created_at','last_sign_in_at','account_type','is_internal','subscription_status','plan','onboarding_complete','last_recorded_activity_at','counts'].sort());
+    expect(account.counts.clients).toBe(1);
+    expect(JSON.stringify([rows,await snapshot(false,auth[0])])).not.toMatch(/PRIVATE_CLIENT_NOTES|PRIVATE_PASSWORD/);
+  });
+  it('allows only service-role execution and adds no password or general Auth read grant', async () => {
+    for(const role of ['anon','authenticated']) for(const sql of [
+      'SELECT * FROM founder_analytics_scope()',"SELECT * FROM founder_analytics_events('2026-12-01','2026-12-02')",
+      "SELECT founder_analytics_last_activity('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','2026-12-02')",
+      "SELECT founder_analytics_snapshot('2026-12-01','2026-12-02','2026-12-02')","SELECT founder_analytics_accounts('2026-12-01','2026-12-02','2026-12-02')"])
+      await expect(roleQuery(role,sql)).rejects.toMatchObject({code:'42501'});
+    const result=await roleQuery('service_role','SELECT founder_analytics_snapshot($1,$2,$3) AS data',[start,end,end]);
+    expect(result.rows[0].data.accounts.total).toBe(3);
+    await expect(roleQuery('service_role','SELECT encrypted_password FROM auth.users')).rejects.toMatchObject({code:'42501'});
+    const functions=(await db.query("SELECT prosecdef,proconfig FROM pg_proc WHERE proname LIKE 'founder_analytics_%'")).rows;
+    expect(functions).toHaveLength(5);expect(functions.every(f=>!f.prosecdef&&f.proconfig.includes('search_path=""'))).toBe(true);
+  });
+});
+
+describe('salon Money parity against canonical full-history reconciliation', () => {
+  it('preserves signed refunds and excludes assumed, duplicate and conflicting receipts across date boundaries', async () => {
+    await db.query(`INSERT INTO beauticians(id,auth_id,created_at,owner_access_approved,currency) VALUES($1,$2,'2026-11-01',true,'usd')`,[salon[3],auth[3]]);
+    const rows=[];const add=(patch={})=>{const row={id:randomUUID(),beautician_id:salon[0],appointment_id:null,stripe_payment_intent_id:null,amount_cents:1000,type:'payment',status:'completed',created_at:'2026-12-01T09:00:00Z',payment_method:'cash',...patch};rows.push(row);return row;};
+    add({amount_cents:1200}); // Explicit manual receipt.
+    add({amount_cents:9999,payment_method:null}); // Assumed completion is not income.
+    add({amount_cents:8999,payment_method:'',type:'full_payment'});
+    add({amount_cents:7999,status:'pending',payment_method:'completion_unpaid'});
+    add({amount_cents:6999,type:'expense'});add({amount_cents:5999,status:'failed'});add({amount_cents:4999,created_at:'2026-12-03T00:00:00Z'});
+    add({amount_cents:1800,stripe_payment_intent_id:'pi_cross_range',created_at:'2026-11-30T08:00:00Z'});
+    add({amount_cents:1800,stripe_payment_intent_id:'pi_cross_range'}); // Earlier retained receipt falls outside this interval.
+    add({amount_cents:2300,stripe_payment_intent_id:'pi_duplicate'});add({amount_cents:2300,stripe_payment_intent_id:'pi_duplicate',created_at:'2026-12-01T10:00:00Z'});
+    add({amount_cents:3100,stripe_payment_intent_id:'pi_conflict'});add({amount_cents:3200,stripe_payment_intent_id:'pi_conflict',created_at:'2026-11-30T10:00:00Z'});
+    add({amount_cents:4000,stripe_payment_intent_id:'pi_booking_conflict',appointment_id:randomUUID()});add({amount_cents:4000,stripe_payment_intent_id:'pi_booking_conflict',appointment_id:randomUUID()});
+    add({amount_cents:-500,type:'refund',stripe_payment_intent_id:'pi_duplicate'});add({amount_cents:-300,type:'refund',stripe_payment_intent_id:'pi_duplicate'});
+    add({amount_cents:500,type:'refund',stripe_payment_intent_id:'pi_duplicate'}); // Dispute reversal is positive.
+    add({amount_cents:-75,type:'tip'});add({amount_cents:50,type:'deposit',payment_method:null});
+    add({beautician_id:salon[3],amount_cents:300,stripe_payment_intent_id:'pi_duplicate'}); // Tenant-local identity grouping.
+    add({beautician_id:salon[1],amount_cents:99000});
+    for(const row of rows)await insert('transactions',row);
+    const expected=[salon[0],salon[3]].map((owner,i)=>{
+      const received=reconcileTransactions(rows.filter(r=>r.beautician_id===owner),new Date(end)).filter(r=>r.reporting_status==='received'&&Date.parse(r.created_at)>=Date.parse(start)&&Date.parse(r.created_at)<Date.parse(end));
+      const positive=received.filter(r=>r.amount_cents>0).reduce((sum,r)=>sum+r.amount_cents,0),negative=received.filter(r=>r.amount_cents<0).reduce((sum,r)=>sum-r.amount_cents,0);
+      return {currency:i?'USD':'GBP',recorded_income_cents:positive,refund_cents:negative,net_cents:positive-negative};
+    });
+    expect((await snapshot()).salon_volume).toEqual(expected);
+    expect(expected[0]).toMatchObject({recorded_income_cents:4050,refund_cents:875,net_cents:3175});
+  });
+  it('keeps missing owner currency unknown instead of inventing GBP', async () => {
+    await db.query('UPDATE beauticians SET currency=NULL WHERE id=$1',[salon[0]]);
+    await insert('transactions',{id:randomUUID(),beautician_id:salon[0],amount_cents:123,type:'payment',status:'completed',payment_method:'cash',created_at:start});
+    expect((await snapshot()).salon_volume[0]).toMatchObject({currency:'UNKNOWN',net_cents:123});
+  });
+});

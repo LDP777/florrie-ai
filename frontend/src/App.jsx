@@ -25,6 +25,7 @@ import { CoachProvider } from './contexts/CoachContext.jsx';
 import { isIOSNative } from './lib/platform.js';
 import { hapticTap } from './lib/native.js';
 import { startAuthStartup } from './lib/auth-startup.js';
+import { readFounderReturn, takeFounderReturn } from './lib/founder-return.js';
 import { salonInviteFromLocation, salonInvitePath, readSalonInvite } from './lib/salon-invite-return.js';
 import Button from './components/ui/Button.jsx';
 import Icon, { iconName } from './components/ui/Icon';
@@ -44,6 +45,7 @@ const ConsultationFormPublic = lazy(() => import('./pages/ConsultationFormPublic
 const ConsultationFormBuilder = lazy(() => import('./pages/ConsultationFormBuilder.jsx'));
 const Onboarding = lazy(() => import('./pages/Onboarding.jsx'));
 const Login = lazy(() => import('./pages/Login.jsx'));
+const FounderDashboard = lazy(() => import('./pages/FounderDashboard.jsx'));
 const Clients = lazy(() => import('./pages/Clients.jsx'));
 const Treatments = lazy(() => import('./pages/Treatments.jsx'));
 const Settings = lazy(() => import('./pages/Settings.jsx'));
@@ -297,12 +299,53 @@ const PUBLIC_ROUTES = [
 
 export default function App() {
   const { pathname } = useLocation();
+  const [founderReturn, setFounderReturn] = useState(null);
+  useEffect(() => {
+    setFounderReturn({ path: pathname, target: pathname === '/' || pathname === '/today' ? readFounderReturn() : null });
+  }, [pathname]);
+  if (pathname === '/' || pathname === '/today') {
+    if (founderReturn?.path !== pathname) return <PageLoader />;
+    if (founderReturn.target) return <Navigate to="/founder" replace />;
+  }
+  // Founder access is a separate server-verified role. This shell must never
+  // create a salon, start onboarding, or mount the salon's data hooks.
+  if (/^\/founder(?:\/|$)/.test(pathname)) {
+    return <FounderWorkspace />;
+  }
   if (PUBLIC_ROUTES.some(([path]) => matchPath({ path, end: true }, pathname))) {
     return <Suspense fallback={<PageLoader />}><Routes>
       {PUBLIC_ROUTES.map(([path, Page]) => <Route key={path} path={path} element={<Page />} />)}
     </Routes></Suspense>;
   }
   return <OwnerApp />;
+}
+
+function FounderWorkspace() {
+  const [authState, setAuthState] = useState({ status: 'loading', session: null, error: null });
+  const startupRef = useRef(null);
+  const { pathname } = useLocation();
+  useEffect(() => {
+    takeFounderReturn();
+    const startup = startAuthStartup({ auth: supabase?.auth, onChange: setAuthState });
+    startupRef.current = startup;
+    return () => { startup.dispose(); startupRef.current = null; };
+  }, []);
+  const canonical = pathname.replace(/\/+$/, '');
+  if (canonical !== '/founder' && canonical !== '/founder/login') return <Navigate to="/founder" replace />;
+  if (canonical !== pathname) return <Navigate to={canonical} replace />;
+  if (authState.status === 'loading') return <PageLoader />;
+  if (authState.error) return <div style={styles.loadingScreen}>
+    <h1>Couldn’t open your dashboard</h1>
+    <p role="alert">Sign-in could not be checked. Please try again.</p>
+    <Button onClick={() => startupRef.current?.retry()}>Try again</Button>
+  </div>;
+  if (pathname === '/founder/login') {
+    if (authState.session) return <Navigate to="/founder" replace />;
+    return <Suspense fallback={<PageLoader />}><Login supabase={supabase} returnTo="/founder" /></Suspense>;
+  }
+  return <ErrorBoundary><Suspense fallback={<PageLoader />}>
+    <FounderDashboard session={authState.session} />
+  </Suspense></ErrorBoundary>;
 }
 
 function OwnerApp() {

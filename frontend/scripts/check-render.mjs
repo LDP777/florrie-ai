@@ -71,6 +71,9 @@ export function run() {
 const out = await build({
   stdin: { contents: entry, resolveDir: SRC, sourcefile: 'harness.jsx', loader: 'jsx' },
   bundle: true, write: false, format: 'esm', platform: 'node',
+  // Page-owned styles are exercised in browser checks, not Node SSR. Keep
+  // importing the real page module without asking esbuild to emit CSS here.
+  loader: { '.css': 'empty' },
   jsx: 'automatic', logLevel: 'silent',
   external: ['react', 'react-dom', 'react-dom/server', 'react-router-dom'],
   define: {

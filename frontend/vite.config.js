@@ -109,6 +109,10 @@ export default defineConfig({
         // Cache API responses for 5 minutes (stale-while-revalidate)
         runtimeCaching: [
           {
+            urlPattern: /^https:\/\/[^/]+\/api\/founder(?:\/|\?|$)/i,
+            handler: 'NetworkOnly',
+          },
+          {
             urlPattern: /^https:\/\/.*\/api\/.*/i,
             handler: 'NetworkFirst',
             options: {

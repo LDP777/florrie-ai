@@ -1,4 +1,5 @@
 import { protectContentDrafts } from '../services/content-draft-privacy.js';
+import { pruneFounderAccessEvents } from '../services/founder-audit.js';
 import { processAftercareCards } from '../services/aftercare-cards.js';
 import { processGiftVoucherCommerce } from '../services/voucher-commerce.js';
 import { processMembershipBilling } from '../routes/membership-billing.js';
@@ -92,6 +93,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 export const JOBS = [
+  { name: 'founder-access-retention', description: 'remove founder access audit entries older than 90 days', intervalMs: DAY, startupDelayMs: 7 * MINUTE, handler: pruneFounderAccessEvents },
   { name: 'customer-membership-billing', description: 'reconcile customer membership payments and expired checkouts', intervalMs: 5 * MINUTE, leaseMs: 10 * MINUTE, handler: processMembershipBilling },
   { name: 'gift-voucher-commerce', description: 'confirm paid vouchers and retry their receipts', intervalMs: MINUTE, leaseMs: 5 * MINUTE, handler: processGiftVoucherCommerce },
   { name: 'aftercare-cards', description: 'email artist-approved care guidance after completed visits', intervalMs: 5 * MINUTE, handler: processAftercareCards },

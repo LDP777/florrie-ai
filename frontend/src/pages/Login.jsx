@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { rememberFounderReturn } from '../lib/founder-return.js';
 import { readOAuthProviders } from '../lib/auth-providers.js';
 import { isIOSNative } from '../lib/platform.js';
 import { NATIVE_AUTH_CALLBACK, NATIVE_RECOVERY_CALLBACK, appleNoncePair } from '../lib/native-auth.js';
@@ -44,11 +45,16 @@ const GENERIC_SIGNUP_ERROR = 'Something went wrong. Please try again.';
 const RESET_SENT_MESSAGE = "If an account exists with that email, you'll receive a password reset link shortly. Check your inbox (and spam).";
 const APPLE_NOT_CONFIGURED_MESSAGE = 'Apple sign-in could not be completed. Please try again or use email.';
 
-export default function Login({ supabase, initialMode, allowSignup = false }) {
+export default function Login({ supabase, initialMode, allowSignup = false, returnTo }) {
   const iosNative = isIOSNative();
   const canSignUp = allowSignup && !iosNative;
   const location = useLocation();
   const salonInviteReturn = salonInvitePath(location.state?.salonInvite) || readSalonInvite();
+  // A fixed app-owned return is the only alternate destination. Never accept
+  // arbitrary URLs or route strings from query parameters.
+  const founderReturn = returnTo === '/founder' ? '/founder' : null;
+  const signInDestination = founderReturn || salonInviteReturn || '/';
+  const webAuthReturn = `${window.location.origin}${founderReturn || ''}`;
   useEffect(() => {
     if (salonInviteReturn) rememberSalonInvite(salonInviteReturn);
   }, [salonInviteReturn]);
@@ -117,7 +123,7 @@ export default function Login({ supabase, initialMode, allowSignup = false }) {
           setError(GENERIC_AUTH_ERROR);
           return;
         }
-        navigate(salonInviteReturn || '/', { replace: true });
+        navigate(signInDestination, { replace: true });
 
       } else if (mode === 'signup') {
         // A URL or state change cannot enable public salon signup.
@@ -213,12 +219,13 @@ export default function Login({ supabase, initialMode, allowSignup = false }) {
   }
 
   async function handleGoogle() {
+    if (founderReturn) rememberFounderReturn();
     if (salonInviteReturn) rememberSalonInvite(salonInviteReturn);
     if (!supabase) { navigate('/'); return; }
     try {
       const { data, error: oauthErr } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: iosNative ? NATIVE_AUTH_CALLBACK : window.location.origin, skipBrowserRedirect: iosNative }
+        options: { redirectTo: iosNative ? NATIVE_AUTH_CALLBACK : webAuthReturn, skipBrowserRedirect: iosNative }
       });
       if (oauthErr) { setError(GENERIC_AUTH_ERROR); return; }
       if (iosNative) {
@@ -232,6 +239,7 @@ export default function Login({ supabase, initialMode, allowSignup = false }) {
   }
 
   async function handleApple() {
+    if (founderReturn) rememberFounderReturn();
     if (salonInviteReturn) rememberSalonInvite(salonInviteReturn);
     if (!supabase) { navigate('/'); return; }
     setError('');
@@ -279,12 +287,12 @@ export default function Login({ supabase, initialMode, allowSignup = false }) {
         rememberNativeAppleSession(data?.session, result?.response?.user);
         window.dispatchEvent(new Event(APPLE_SESSION_CHANGED));
         void captureNativeAppleToken({ auth: supabase.auth, session: data?.session, response: result?.response, nonce: nonce.raw, apiBase: API_BASE });
-        navigate(salonInviteReturn || '/', { replace: true });
+        navigate(signInDestination, { replace: true });
       } else {
         // Web path: standard OAuth redirect to Apple.
         const { error: oauthErr } = await supabase.auth.signInWithOAuth({
           provider: 'apple',
-          options: { redirectTo: window.location.origin }
+          options: { redirectTo: webAuthReturn }
         });
         if (oauthErr) {
           setInfo(APPLE_NOT_CONFIGURED_MESSAGE);
