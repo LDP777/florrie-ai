@@ -58,6 +58,7 @@ export function render() {
 const bundle = await build({
   stdin: { contents: entry, resolveDir: SRC, sourcefile: 'shoot.jsx', loader: 'jsx' },
   bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic', logLevel: 'silent',
+  outfile: 'shoot-harness.mjs',
   external: ['react', 'react-dom', 'react-dom/server', 'react-router-dom'],
   define: {
     'process.env.NODE_ENV': '"production"',
@@ -69,12 +70,12 @@ const bundle = await build({
 installDomStub();
 
 const harness = new URL('../.shoot-harness.mjs', import.meta.url).pathname;
-writeFileSync(harness, bundle.outputFiles[0].text);
+writeFileSync(harness, bundle.outputFiles.find(file => file.path.endsWith('.mjs')).text);
 let html;
 try { html = (await import(pathToFileURL(harness).href)).render(); }
 finally { try { unlinkSync(harness); } catch {} }
 
-const css = readFileSync(join(SRC, 'index.css'), 'utf8');
+const css = [readFileSync(join(SRC, 'index.css'), 'utf8'), ...bundle.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text)].join('\n');
 const indexHtml = readFileSync(new URL('../index.html', import.meta.url).pathname, 'utf8');
 // Reuse the app's own font links and :root token block so the picture uses the
 // real typefaces rather than whatever the headless browser falls back to.

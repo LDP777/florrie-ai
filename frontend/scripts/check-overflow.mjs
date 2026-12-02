@@ -57,6 +57,7 @@ export function render() {
 const bundled = await build({
   stdin: { contents: entry, resolveDir: SRC, sourcefile: 'ov.jsx', loader: 'jsx' },
   bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic', logLevel: 'silent',
+  outfile: 'overflow-harness.mjs',
   external: ['react', 'react-dom', 'react-dom/server', 'react-router-dom'],
   define: {
     'process.env.NODE_ENV': '"production"',
@@ -68,12 +69,12 @@ const bundled = await build({
 installDomStub();
 
 const harness = new URL('../.overflow-harness.mjs', import.meta.url).pathname;
-writeFileSync(harness, bundled.outputFiles[0].text);
+writeFileSync(harness, bundled.outputFiles.find(file => file.path.endsWith('.mjs')).text);
 let markup;
 try { markup = (await import(pathToFileURL(harness).href)).render(); }
 finally { try { unlinkSync(harness); } catch {} }
 
-const css = readFileSync(join(SRC, 'index.css'), 'utf8');
+const css = [readFileSync(join(SRC, 'index.css'), 'utf8'), ...bundled.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text)].join('\n');
 const indexHtml = readFileSync(new URL('../index.html', import.meta.url).pathname, 'utf8');
 const headBits = [...indexHtml.matchAll(/<link[^>]+fonts\.(googleapis|gstatic)[^>]*>/g)].map(m => m[0]).join('\n');
 const rootVars = (/<style>([\s\S]*?)<\/style>/.exec(indexHtml) || [, ''])[1];
