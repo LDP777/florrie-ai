@@ -86,7 +86,7 @@ try {
         await page.locator('.more-tool').filter({hasText:'Message connections'}).waitFor();
         assert.equal(await page.locator('.more-tool:visible').filter({hasText:'Staff performance'}).count(),0);
         assert.equal(await page.getByRole('link',{name:/Shared salon/}).getAttribute('href'),'/salon');
-        await page.getByRole('button',{name:'Customise',exact:true}).click();
+        await page.getByRole('button',{name:'Tool switches',exact:true}).click();
         for (const tool of teamTools) {
           const name=`Keep ${tool.label} in my tools`;
           await page.getByRole('switch',{name,exact:true}).click();
@@ -98,7 +98,7 @@ try {
         assert.deepEqual(await page.evaluate(()=>window.__studio.hiddenTools),teamPaths);
         await page.locator('.more-other summary').click();
         assert.deepEqual(await visibleToolPaths(),toolPaths,'Hidden tools remain available in Other tools');
-        await page.getByRole('button',{name:'Customise',exact:true}).click();
+        await page.getByRole('button',{name:'Tool switches',exact:true}).click();
         for (const tool of teamTools) {
           const name=`Keep ${tool.label} in my tools`;
           await page.getByRole('switch',{name,exact:true}).click();

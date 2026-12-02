@@ -242,7 +242,7 @@ try {
  await page.getByRole('link',{name:/Team members/}).waitFor();
  assert.equal(await page.getByRole('link',{name:/Team performance/}).count(),0);
  assert.equal(await page.evaluate(()=>window.fixture.writes.length),0,'Browsing More never changes settings');
- await page.getByRole('button',{name:'Customise',exact:true}).click();
+ await page.getByRole('button',{name:'Tool switches',exact:true}).click();
  await page.getByRole('switch',{name:'Keep Team members in my tools',exact:true}).uncheck();
  await page.getByRole('button',{name:'Done',exact:true}).click();
  assert.equal(await page.locator('.more-category-grid').getByRole('link',{name:/Team members/}).count(),0);
@@ -256,7 +256,7 @@ try {
  assert.deepEqual(await page.evaluate(()=>window.fixture.writes),[{table:'more_tool_preferences',changes:{beautician_id:'salon-fixture',hidden_tools:['/team']}}]);
  await page.goto(`${origin}/more?group=team`);
  await page.getByRole('link',{name:/Shared salon/}).waitFor();
- await page.getByRole('button',{name:'Customise',exact:true}).click();
+ await page.getByRole('button',{name:'Tool switches',exact:true}).click();
  const teamChoice=page.getByRole('switch',{name:'Keep Team members in my tools',exact:true});
  assert.equal(await teamChoice.isChecked(),false,'The saved navigation choice survives reload');
  await teamChoice.check();await page.getByRole('button',{name:'Done',exact:true}).click();

@@ -84,7 +84,7 @@ try {
     await page.goto(`${origin}/more`);
     const dock = page.getByRole('navigation', { name: 'Main navigation' });
     await dock.waitFor();
-    await page.getByRole('button', { name: 'Customise', exact: true }).click();
+    await page.getByRole('button', { name: 'Tool switches', exact: true }).click();
     const toggle = page.getByRole('switch', { name: 'Keep Vouchers in my tools', exact: true });
     await toggle.waitFor();
     await page.waitForFunction(() => !document.querySelector('[aria-label="Keep Vouchers in my tools"]').disabled);
@@ -117,7 +117,7 @@ try {
     assert.equal(await page.evaluate(() => glassFixture.writes[0].hidden_tools.includes('/vouchers')), true);
 
     // A rejected update cannot leave a decorative knob in a false saved state.
-    await page.getByRole('button', { name: 'Customise', exact: true }).click();
+    await page.getByRole('button', { name: 'Tool switches', exact: true }).click();
     await page.evaluate(() => { glassFixture.mode = 'fail'; });
     await toggle.focus();
     await toggle.press('Space');
@@ -129,6 +129,36 @@ try {
     await page.waitForFunction(() => document.querySelector('[aria-label="Keep Vouchers in my tools"]').checked);
     assert.equal(await page.evaluate(() => glassFixture.writes.length), 3);
     assert.equal(await page.evaluate(() => glassFixture.hidden.length), 0);
+
+    // The same preference is reachable at the top of its page, including when off.
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await page.getByRole('searchbox', { name: 'Search More tools' }).fill('vouchers');
+    await page.locator('.more-tool[href="/vouchers"]').click();
+    const pageToggle = page.getByRole('switch', { name: 'Keep Vouchers in my tools', exact: true });
+    await expect(pageToggle).toBeEnabled();
+    const switchBox = await pageToggle.boundingBox();
+    assert.ok(switchBox.y < 250, 'Tool switch is at the top of the page');
+    await pageToggle.click();
+    await expect(pageToggle).not.toBeChecked();
+    await page.getByText('In Other tools. Activity stays on.', { exact: true }).waitFor();
+    assert.ok(page.url().endsWith('/vouchers'), 'Switching off keeps the tool open');
+    await page.getByRole('link', { name: 'All tools', exact: true }).click();
+    await page.locator('.more-other>summary').click();
+    await page.locator('.more-other .more-tool[href="/vouchers"]').click();
+    await expect(pageToggle).toBeEnabled();
+    await expect(pageToggle).not.toBeChecked();
+    await page.evaluate(() => { glassFixture.mode = 'fail'; });
+    await pageToggle.click();
+    await page.getByRole('alert').filter({ hasText: 'Could not save that choice' }).waitFor();
+    await expect(pageToggle).not.toBeChecked();
+    await page.evaluate(() => { glassFixture.mode = 'normal'; });
+    await expect(pageToggle).toBeEnabled();
+    await pageToggle.click();
+    await expect(pageToggle).toBeChecked();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Page switch overflow at ${width}`);
+    await page.getByRole('link', { name: 'All tools', exact: true }).click();
+    await page.getByRole('button', { name: 'Tool switches', exact: true }).click();
+    await expect(toggle).toBeChecked();
 
     // Cancelling a touch must not commit an unrelated preference.
     const writes = await page.evaluate(() => glassFixture.writes.length);

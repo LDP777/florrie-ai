@@ -41,6 +41,10 @@ export default function Knowledge() {
   const [preview, setPreview] = useState(null);
   const [previewError, setPreviewError] = useState('');
   const [showPaused, setShowPaused] = useState(false);
+  const [view, setView] = useState(() => new URLSearchParams(window.location.search).has('reply') ? 'review' : 'answers');
+  const [query, setQuery] = useState('');
+  const [filterCategory, setFilterCategory] = useState('all');
+  const [pendingCount, setPendingCount] = useState(0);
   const previewRequest = useRef(null);
   const formRef = useRef(null);
 
@@ -81,10 +85,12 @@ export default function Knowledge() {
     setTesting(false); setPreview(null); setPreviewError('');
   }
   function openAdd(starter) {
+    setView('answers');
     setEditingId('new'); setCategory(starter?.category || 'faq');
     setTitle(starter?.title || ''); setContent(''); setError(null); setNotice('');
   }
   function openEdit(entry) {
+    setView('answers');
     setEditingId(entry.id); setCategory(entry.category); setTitle(entry.title); setContent(entry.content);
     setError(null); setNotice('');
   }
@@ -99,7 +105,8 @@ export default function Knowledge() {
       });
       setEntries(prev => isNew ? [body.entry, ...prev] : prev.map(e => e.id === body.entry.id ? body.entry : e));
       setEditingId(null); clearPreview();
-      setNotice(body.entry.is_active ? 'Approved answer saved. Try a client question to check the reply.' : 'Changes saved. This answer is still paused.');
+      setQuery(''); setFilterCategory('all'); setShowPaused(!body.entry.is_active);
+      setNotice(body.entry.is_active ? 'Answer saved.' : 'Changes saved. This answer is still paused.');
     } catch (err) { setError(err.message); }
     finally { setSaving(false); }
   }
@@ -139,28 +146,30 @@ export default function Knowledge() {
   if (bLoading || loading) return <PageLoader />;
   const active = entries.filter(e => e.is_active);
   const paused = entries.filter(e => !e.is_active);
-  const visible = showPaused ? paused : active;
+  const visible = (showPaused ? paused : active).filter(entry =>
+    (filterCategory === 'all' || entry.category === filterCategory) &&
+    `${entry.title} ${entry.content}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
 
   return (
     <div className="fl-knowledge">
-      <PageHeader title="Florrie’s knowledge" subtitle="Your answers. Your way of working." />
-      <div className="fl-knowledge-intro">
-        <Icon name="flower" size={23} />
-        <p>Teach Florrie the guidance you want clients to hear. Save an approved answer, then try a question to see how she uses it.</p>
-      </div>
+      <PageHeader title="Florrie’s knowledge" subtitle="The answers you want her to give." />
       {needsMigration && <p className="fl-knowledge-notice">Saved answers are not switched on for your account yet.</p>}
       {error && <div className="fl-knowledge-error" role="alert"><PrivateText>{error}</PrivateText> <button type="button" onClick={load}>Reload answers</button></div>}
       {notice && <p className="fl-knowledge-notice" role="status"><PrivateText>{notice}</PrivateText></p>}
 
       {!needsMigration && <>
-        <ReplyLearning request={authedFetch} entries={entries} onSaved={(entry, topic) => {
+        <div className="fl-knowledge-views" role="group" aria-label="Knowledge views">
+          <button type="button" aria-pressed={view === 'answers'} onClick={() => setView('answers')}>Your answers</button>
+          <button type="button" aria-pressed={view === 'review'} onClick={() => setView('review')}>To review{pendingCount > 0 && <span>{pendingCount}</span>}</button>
+          <button type="button" aria-pressed={view === 'preview'} onClick={() => setView('preview')}>Try a question</button>
+        </div>
+        <div hidden={view !== 'review'}><ReplyLearning request={authedFetch} entries={entries} onPendingChange={setPendingCount} onSaved={(entry, topic) => {
           setEntries(rows => [entry, ...rows.filter(row => row.id !== entry.id)]);
           clearPreview(); setQuestion(topic);
-        }} />
-        <section className="fl-knowledge-test" aria-labelledby="knowledge-test-heading">
-          <span className="fl-knowledge-eyebrow">A PRIVATE PRACTICE RUN</span>
+        }} /></div>
+        <section hidden={view !== 'preview'} className="fl-knowledge-test" aria-labelledby="knowledge-test-heading">
           <h2 id="knowledge-test-heading">Ask as a client</h2>
-          <p>Uses your treatment menu, booking rules and approved answers. Nothing is sent and no booking is made. Personal questions may still need a client’s history or your decision.</p>
+          <p>Try her reply using your salon information. Nothing is sent or booked.</p>
           <PrivateSection placeholder="Form details hidden"><form onSubmit={testQuestion}>
             <label htmlFor="knowledge-question">Client’s question</label>
             <PrivateText placeholder="Private field hidden"><textarea id="knowledge-question" value={question} maxLength={1000} rows={3}
@@ -180,30 +189,31 @@ export default function Knowledge() {
               return entry ? <button key={source.id} type="button" onClick={() => openEdit(entry)}><Icon name="edit" size={14} /><PrivateText>{source.title}</PrivateText></button>
                 : <span key={source.id || source.title}><PrivateText>{source.title}</PrivateText></span>;
             })}</div>
-            {!preview.canAnswer && <p className="fl-knowledge-help">Add the guidance you want Florrie to use, or leave a personal treatment decision with you. A general answer does not confirm whether treatment is suitable for a particular client.</p>}
+            {!preview.canAnswer && <p className="fl-knowledge-help">Add the missing guidance here. Decisions about an individual client’s treatment still need your judgement.</p>}
             <button type="button" className="fl-knowledge-text-button" onClick={() => openAdd({ title: question.slice(0, 120), category: 'faq' })}>Write an approved answer <Icon name="arrow-right" size={15} /></button>
           </div>}
         </section>
 
-        <section className="fl-knowledge-library" aria-labelledby="knowledge-library-heading">
-          <div className="fl-knowledge-section-head"><div><span className="fl-knowledge-eyebrow">WHAT YOU’VE TAUGHT FLORRIE</span><h2 id="knowledge-library-heading">Approved answers</h2></div><button type="button" className="fl-knowledge-add" onClick={() => openAdd()} aria-label="Add an approved answer"><Icon name="plus" size={20} /></button></div>
-          <p className="fl-knowledge-help">Existing notes live here too. Only enabled answers can inform future replies.</p>
+        <section hidden={view !== 'answers'} className="fl-knowledge-library" aria-labelledby="knowledge-library-heading">
+          <div className="fl-knowledge-section-head"><div><h2 id="knowledge-library-heading">{editingId ? editingId === 'new' ? 'Add an answer' : 'Edit answer' : 'Your answers'}</h2>{!editingId && <p className="fl-knowledge-help">{active.length} {active.length === 1 ? 'answer' : 'answers'} ready to use</p>}</div>{!editingId && <button type="button" className="fl-knowledge-add" onClick={() => openAdd()} aria-label="Add an approved answer"><Icon name="plus" size={17} />Add answer</button>}</div>
           {editingId && <PrivateSection placeholder="Form details hidden"><form ref={formRef} onSubmit={saveAnswer} className="fl-knowledge-form" aria-label="Approved answer editor">
-            <div className="fl-knowledge-section-head"><h3>{editingId === 'new' ? 'Teach a new answer' : 'Edit your answer'}</h3><button type="button" className="fl-knowledge-text-button" disabled={saving} onClick={() => setEditingId(null)}>Cancel</button></div>
-            <label htmlFor="knowledge-category">Category</label><select id="knowledge-category" value={category} onChange={e => setCategory(e.target.value)}>{CATEGORIES.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}</select>
             <label htmlFor="knowledge-title">Question or topic</label><PrivateText placeholder="Private field hidden"><input id="knowledge-title" value={title} onChange={e => setTitle(e.target.value)} maxLength={120} required placeholder="When do you release new booking dates?" /></PrivateText>
             <label htmlFor="knowledge-answer">Your approved answer or guidance</label><PrivateText placeholder="Private field hidden"><textarea id="knowledge-answer" value={content} onChange={e => setContent(e.target.value)} maxLength={5000} required rows={6} placeholder="Write the answer you want Florrie to use." /></PrivateText>
-            <p className="fl-knowledge-help">Use guidance you’ve approved for clients. Leave out individual names, private details and one-off exceptions. Saving does not change your diary, booking settings or treatment requirements.</p>
-            <button type="submit" className="fl-knowledge-primary" disabled={saving || !title.trim() || !content.trim()}>{saving ? 'Saving…' : 'Save approved answer'}</button>
+            <label htmlFor="knowledge-category">Category</label><select id="knowledge-category" value={category} onChange={e => setCategory(e.target.value)}>{CATEGORIES.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}</select>
+            <p className="fl-knowledge-help">Keep this useful for any client. Leave out private details. Booking rules still live in Settings.</p>
+            <div className="fl-knowledge-form-actions"><button type="button" className="fl-knowledge-text-button" disabled={saving} onClick={() => setEditingId(null)}>Cancel</button><button type="submit" className="fl-knowledge-primary" disabled={saving || !title.trim() || !content.trim()}>{saving ? 'Saving…' : 'Save approved answer'}</button></div>
           </form></PrivateSection>}
+          <div hidden={!!editingId}>
+          {entries.length > 0 && <div className="fl-knowledge-filters"><div className="fl-knowledge-search"><Icon name="search" size={18} /><PrivateText placeholder="Search hidden"><input type="search" aria-label="Search answers" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search answers…" /></PrivateText></div><select aria-label="Filter answers by category" value={filterCategory} onChange={e => setFilterCategory(e.target.value)}><option value="all">All topics</option>{CATEGORIES.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}</select></div>}
           {entries.length > 0 && <div className="fl-knowledge-tabs" aria-label="Answer status"><button type="button" aria-pressed={!showPaused} onClick={() => setShowPaused(false)}>Enabled <span>{active.length}</span></button><button type="button" aria-pressed={showPaused} onClick={() => setShowPaused(true)}>Paused <span>{paused.length}</span></button></div>}
           {!entries.length && !editingId && <div className="fl-knowledge-empty"><p>Start with something clients often ask.</p>{STARTERS.map(st => <button type="button" key={st.title} onClick={() => openAdd(st)}>{st.title}<Icon name="plus" size={16} /></button>)}</div>}
-          {entries.length > 0 && !visible.length && <p className="fl-knowledge-help">{showPaused ? 'No paused answers.' : 'No enabled answers. Add one, or enable a paused answer.'}</p>}
-          {visible.map(entry => <article key={entry.id} className="fl-knowledge-answer">
-            <div className="fl-knowledge-entry-meta"><span>{LABELS[entry.category] || entry.category}</span>{!entry.is_active && <span>Paused</span>}</div>
-            <h3><PrivateText placeholder="Hidden">{entry.title}</PrivateText></h3><p><PrivateText placeholder="Hidden">{entry.content}</PrivateText></p>
+          {entries.length > 0 && !visible.length && <div className="fl-knowledge-empty"><p>{query || filterCategory !== 'all' ? 'No answers match your search.' : showPaused ? 'No paused answers.' : 'No enabled answers. Add one, or enable a paused answer.'}</p>{(query || filterCategory !== 'all') && <button type="button" onClick={() => { setQuery(''); setFilterCategory('all'); }}>Clear filters</button>}</div>}
+          {visible.map(entry => <details key={entry.id} className="fl-knowledge-answer">
+            <summary><span className="fl-knowledge-answer-title"><span className="fl-knowledge-entry-meta">{LABELS[entry.category] || entry.category}{!entry.is_active && ' · Paused'}</span><strong><PrivateText placeholder="Hidden">{entry.title}</PrivateText></strong></span><Icon name="chevron-down" size={18} /></summary>
+            <p><PrivateText placeholder="Hidden">{entry.content}</PrivateText></p>
             <div className="fl-knowledge-entry-actions"><button type="button" onClick={() => openEdit(entry)}><Icon name="edit" size={15} />Edit answer</button><button type="button" disabled={!!changingId} onClick={() => toggleAnswer(entry)}>{changingId === entry.id ? 'Saving…' : entry.is_active ? 'Pause answer' : 'Enable answer'}</button></div>
-          </article>)}
+          </details>)}
+          </div>
         </section>
       </>}
     </div>

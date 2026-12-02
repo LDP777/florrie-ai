@@ -47,14 +47,15 @@ export default function More() {
       <input ref={searchInput} type="search" aria-label="Search More tools" placeholder="Search forms, payments, settings…" value={query} onChange={event => { setQuery(event.target.value); setCustomising(false); }} onKeyDown={event => { if (event.key === 'Escape') clearSearch(); }} />
       {query && <button type="button" className="more-clear" aria-label="Clear search" onClick={clearSearch}><Icon name={iconName('close')} size={18} /></button>}
     </div>
+    <div className="more-organise"><h2>{customising ? 'Choose your tools' : searching ? 'Find a tool' : 'Close to hand'}</h2><button type="button" className="more-organise-button" aria-pressed={customising} onClick={() => { setCustomising(value => !value); setQuery(''); }}><Icon name="settings" size={17} />{customising ? 'Done' : 'Tool switches'}<Icon name={customising ? 'check' : 'chevron-right'} size={16} /></button></div>
     {!searching && !customising && <>
-      <section className="more-shortcuts" aria-labelledby="more-shortcuts-title">
-        <div className="more-shortcuts-heading"><h2 id="more-shortcuts-title">Close to hand</h2></div>
+      <section className="more-shortcuts" aria-label="Close to hand">
+
         <div className="more-shortcut-grid">{featured.map(item => <Link key={item.path} to={item.path} onClick={() => recordVisit(item)} className="more-shortcut"><span className="more-shortcut-icon"><Icon name={iconName(item.matIcon)} size={22} /></span><span><strong>{item.label}</strong></span></Link>)}</div>
       </section>
       {recentTools.length > 0 && <section className="more-recents" aria-labelledby="more-recents-title"><h2 id="more-recents-title" className="more-eyebrow">Recently opened</h2><div className="more-recent-list">{recentTools.map(item => <Link key={item.path} to={item.path} onClick={() => recordVisit(item)} className="more-recent-link"><Icon name={iconName(item.matIcon)} size={16} /><span>{item.label}</span></Link>)}</div></section>}
     </>}
-    <div className="more-browse-heading"><div><h2>{customising ? 'Choose your tools' : searching ? 'Search results' : 'Your tools'}</h2><p role="status" aria-live="polite">{preferences.saving ? 'Saving…' : searching ? `${resultCount} ${resultCount === 1 ? 'tool' : 'tools'} found` : ''}</p></div><div className="more-browse-actions">{!searching && !customising && <button type="button" className="more-text-button" onClick={() => setExpanded(allExpanded ? new Set() : new Set(browseCategories.map(category => category.id)))}>{allExpanded ? 'Collapse all' : 'Expand all'}</button>}<button type="button" className="more-text-button" aria-pressed={customising} onClick={() => { setCustomising(value => !value); setQuery(''); }}>{customising ? 'Done' : 'Customise'}</button></div></div>
+    <div className="more-browse-heading" hidden={customising}><div><h2>{customising ? 'Choose your tools' : searching ? 'Search results' : 'Your tools'}</h2><p role="status" aria-live="polite">{preferences.saving ? 'Saving…' : searching ? `${resultCount} ${resultCount === 1 ? 'tool' : 'tools'} found` : ''}</p></div><div className="more-browse-actions">{!searching && !customising && <button type="button" className="more-text-button" onClick={() => setExpanded(allExpanded ? new Set() : new Set(browseCategories.map(category => category.id)))}>{allExpanded ? 'Collapse all' : 'Expand all'}</button>}</div></div>
     {customising ? <MorePreferences categories={categories} preferences={preferences} /> : <>
     {searching && resultCount === 0 ? <div className="more-empty"><Icon name={iconName('search_off')} size={30} /><h3>No tools found</h3><p>Try “consent”, “messages” or “income”.</p><button type="button" className="more-text-button" onClick={clearSearch}>Clear search</button></div> : <div className="more-category-grid">{filtered.map(category => {
       const open = searching || expanded.has(category.id);
@@ -74,6 +75,7 @@ function ToolLink({ item, plan, onVisit }) {
 const styles = `
 .more-page{max-width:1040px;margin:0 auto;padding:18px 20px var(--scroll-pad-bottom,100px);min-height:var(--shell-viewport,100vh);color:var(--text-primary,#241B17);font-family:'Plus Jakarta Sans',sans-serif}
 .more-browse-actions{display:flex;gap:14px;align-items:center}
+.more-organise{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:-8px 0 14px}.more-organise h2{font-family:var(--font-display);font-size:23px;font-weight:500;margin:0}.more-browse-heading[hidden]{display:none}.more-organise-button{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 13px;border:1px solid var(--border);border-radius:14px;background:var(--bg-card);color:var(--accent);font-size:12px!important;font-weight:650!important}
 .more-personalise-note,.more-other>p{font-size:12px;line-height:1.6;color:var(--text-secondary);margin:0 0 20px}
 .more-personalise-group{border:1px solid var(--border);background:var(--surface);border-radius:20px;padding:8px 16px;margin-bottom:14px}.more-personalise-group h3,.more-other h3{font-size:12px;font-weight:650;color:var(--text-secondary);margin:14px 0 8px}
 .more-switch-row{display:flex;align-items:center;gap:12px;min-height:66px;border-top:1px solid var(--border-light);cursor:pointer}.more-switch-label{font-size:14px;font-weight:600;flex:1;min-width:0}

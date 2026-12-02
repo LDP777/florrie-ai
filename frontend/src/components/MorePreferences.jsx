@@ -40,18 +40,22 @@ export function useMorePreferences(ownerId, categories) {
 
 export default function MorePreferences({ categories, preferences }) {
   return <section className="more-personalise" aria-label="Customise More">
-    <p className="more-personalise-note">Choose what you keep close. Other tools stay available below. Everything keeps running.</p>
+    <p className="more-personalise-note">Switch off tools you use less. They stay in Other tools and keep running.</p>
     {preferences.error && <p role="alert" className="more-personalise-note">{preferences.error} <button type="button" className="more-text-button" onClick={preferences.retry}>Reload choices</button></p>}
     {categories.map(group => {
       const items = group.items.filter(item => !ALWAYS_SHOWN.has(item.path));
       return items.length > 0 && <div key={group.id} className="more-personalise-group"><h3>{group.label}</h3>{items.map(item => {
-        const shown = !preferences.hidden.includes(item.path);
         return <label key={item.path} className="more-switch-row">
           <span className="more-shortcut-icon"><Icon name={iconName(item.matIcon)} size={20} /></span>
           <span className="more-switch-label">{item.label}</span>
-          <span className="more-switch-control"><input type="checkbox" role="switch" aria-label={`Keep ${item.label} in my tools`} aria-checked={shown} checked={shown} disabled={preferences.loading || preferences.saving} onChange={e => preferences.change(item.path, e.target.checked)} /><span className="more-switch-track" aria-hidden="true"><span /></span></span>
+          <ToolPreferenceSwitch item={item} preferences={preferences} />
         </label>;
       })}</div>;
     })}
   </section>;
+}
+
+export function ToolPreferenceSwitch({ item, preferences }) {
+  const shown = !preferences.hidden.includes(item.path);
+  return <span className="more-switch-control"><input type="checkbox" role="switch" aria-label={`Keep ${item.label} in my tools`} aria-checked={shown} checked={shown} disabled={preferences.loading || preferences.saving} onChange={e => preferences.change(item.path, e.target.checked)} /><span className="more-switch-track" aria-hidden="true"><span /></span></span>;
 }
