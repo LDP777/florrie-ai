@@ -5,6 +5,7 @@ import { AiPermissionProvider } from './contexts/AiPermissionContext.jsx';
 import AiDataPermission from './components/AiDataPermission.jsx';
 import './styles/client-privacy.css';
 import './styles/liquid-glass.css';
+import ControlGlass from './components/glass/ControlGlass';
 import { ClientPrivacyProvider, ClientPrivacyToggle, ClientPrivacyStatus, useClientPrivacy } from './contexts/ClientPrivacyContext.jsx';
 import { FlorrieOrb } from './components/ui/FlorrieEffects.jsx';
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
@@ -914,6 +915,7 @@ function BottomNav({ current, session }) {
       {rightTabs.map(tab => (
         <NavTab key={tab.path} tab={tab} onNav={() => navigate(tab.path)} />
       ))}
+      {!privateDetails && <ControlGlass kind="dock" value={activeIndex} />}
     </nav>
   );
 }
@@ -938,7 +940,7 @@ function NavTab({ tab, onNav }) {
             background: '#C2374C', color: '#fff',
             fontSize: 9, fontWeight: 700, lineHeight: '16px',
             textAlign: 'center', padding: '0 3px',
-            border: '1.5px solid #FBF6F1',
+            border: '1.5px solid #FBF6F1', zIndex: 5,
             fontFamily: 'inherit',
           }}>
             {tab.badge > 99 ? '99+' : tab.badge}

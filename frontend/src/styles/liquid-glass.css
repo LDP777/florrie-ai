@@ -1,9 +1,9 @@
-/* Liquid Glass reference: liquidglass.onemorethink.dev.
-   Live CSS surfaces keep client data in the normal privacy-aware DOM. No page
-   screenshots, texture copies, WebGL contexts or continuous animation loop. */
+/* Reference optics: liquidglass.onemorethink.dev (MIT).
+   The shared renderer only paints navigation chrome and switch tracks.
+   Page contents are never copied. Native controls remain the source of truth. */
 .fl-app-dock {
-  --dock-ink: #6e5c61;
-  --dock-accent: #92405e;
+  --dock-ink: #51464a;
+  --dock-accent: #82334f;
   position: fixed;
   bottom: calc(env(safe-area-inset-bottom, 8px) + 10px);
   left: 50%;
@@ -16,20 +16,20 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: end;
   padding: 6px 8px;
-  border: 1px solid rgba(146, 64, 94, .14);
+  border: 1px solid rgba(255, 255, 255, .88);
   border-radius: 32px;
   background: #fffaf7;
-  box-shadow: 0 8px 32px rgba(79, 35, 51, .13), 0 2px 6px rgba(79, 35, 51, .05), inset 0 1px 0 #fff;
+  box-shadow: 0 10px 30px rgba(79, 35, 51, .14), 0 1px 3px rgba(79, 35, 51, .12), inset 0 1px 1px #fff, inset 0 -1px 2px rgba(79, 35, 51, .12);
   z-index: 100;
   isolation: isolate;
   font-family: var(--font-body, 'Plus Jakarta Sans', sans-serif);
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .fl-app-dock {
-    /* The .90 tint keeps the small labels above AA even over a black photo. */
-    background: linear-gradient(160deg, rgba(255, 255, 255, .92), rgba(255, 248, 245, .90));
-    -webkit-backdrop-filter: blur(22px) saturate(1.35);
-    backdrop-filter: blur(22px) saturate(1.35);
+    /* Darker ink keeps the existing small type readable through the clearer glass. */
+    background: linear-gradient(160deg, rgba(255, 255, 255, .86), rgba(255, 248, 245, .78));
+    -webkit-backdrop-filter: blur(18px) saturate(1.65);
+    backdrop-filter: blur(18px) saturate(1.65);
   }
 }
 .fl-app-dock::before {
@@ -50,12 +50,21 @@
   left: calc(8px + var(--dock-index) * ((100% - 16px) / 5));
   width: calc((100% - 16px) / 5);
   border-radius: 25px;
-  background: linear-gradient(145deg, #f5e4eb, #fbf1f3 65%, #f2dfe7);
-  border: 1px solid rgba(146, 64, 94, .12);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, .95), inset 0 -1px 2px rgba(146, 64, 94, .06), 0 2px 5px rgba(79, 35, 51, .04);
+  background: linear-gradient(150deg, rgba(255, 255, 255, .7), rgba(239, 218, 228, .82) 52%, rgba(255, 251, 253, .58));
+  border: 1px solid rgba(255, 255, 255, .95);
+  box-shadow: inset 1px 1px 1px #fff, inset -1px -1px 2px rgba(146, 64, 94, .14), 0 2px 6px rgba(79, 35, 51, .08);
   pointer-events: none;
 }
 .fl-app-dock[data-active='false'] .fl-dock-lens { opacity: 0; }
+.fl-refracting-lens { position: absolute; z-index: 4; pointer-events: none; max-width: none; width: 0; height: 0; }
+.fl-app-dock[data-glass-ready] .fl-dock-lens { transition: none; }
+.fl-app-dock[data-glass-ready] .fl-dock-item:active { transform: none; }
+.fl-app-dock[data-glass-moving] .fl-dock-lens { opacity: 0; }
+/* Let labels, badges and the flower sit above the lens without rasterising
+   their type. The shared interaction stylesheet otherwise stacks each button. */
+.fl-app-dock > button.fl-dock-item, .fl-app-dock > button.fl-voice-petal { z-index: auto; }
+.more-switch-control[data-glass-moving] .more-switch-track > span { opacity: 0; }
+.more-switch-control[data-glass-ready] .more-switch-track > span { transition: none; }
 .fl-dock-item, .fl-app-dock .fl-voice-petal {
   position: relative;
   min-width: 0;
@@ -76,10 +85,12 @@
   -webkit-tap-highlight-color: transparent;
 }
 .fl-dock-item[aria-current='page'], .fl-voice-petal[aria-current='page'] { color: var(--dock-accent); }
-.fl-dock-label { font-size: 10px; line-height: 12px; letter-spacing: .01em; font-weight: 500; }
+.fl-dock-label { position: relative; z-index: 5; font-size: 10px; line-height: 12px; letter-spacing: .01em; font-weight: 500; }
 [aria-current='page'] > .fl-dock-label { font-weight: 650; }
 .fl-app-dock .fl-voice-petal { justify-content: flex-end; gap: 4px; }
 .fl-dock-flower {
+  position: relative;
+  z-index: 5;
   width: 48px;
   height: 48px;
   flex-shrink: 0;
@@ -152,7 +163,7 @@
   border-radius: 16px;
   background: linear-gradient(165deg, #fff 25%, #f8f2f4);
   border: 1px solid rgba(255, 255, 255, .92);
-  box-shadow: 0 2px 4px rgba(45, 22, 32, .18), inset 0 -1px 1px rgba(146, 64, 94, .08);
+  box-shadow: 0 2px 5px rgba(45, 22, 32, .22), inset 0 1px 1px #fff, inset 0 -1px 2px rgba(146, 64, 94, .14);
   transform: translateX(var(--switch-offset));
 }
 .more-personalise .more-switch-control input:checked + .more-switch-track {

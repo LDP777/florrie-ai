@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase.js';
 import Icon, { iconName } from './ui/Icon.jsx';
+import ControlGlass from './glass/ControlGlass';
 import { normaliseHiddenTools, ALWAYS_SHOWN } from '../pages/more-preferences.js';
 
 export function useMorePreferences(ownerId, categories) {
@@ -57,5 +58,5 @@ export default function MorePreferences({ categories, preferences }) {
 
 export function ToolPreferenceSwitch({ item, preferences }) {
   const shown = !preferences.hidden.includes(item.path);
-  return <span className="more-switch-control"><input type="checkbox" role="switch" aria-label={`Keep ${item.label} in my tools`} aria-checked={shown} checked={shown} disabled={preferences.loading || preferences.saving} onChange={e => preferences.change(item.path, e.target.checked)} /><span className="more-switch-track" aria-hidden="true"><span /></span></span>;
+  return <span className="more-switch-control"><input type="checkbox" role="switch" aria-label={`Keep ${item.label} in my tools`} aria-checked={shown} checked={shown} disabled={preferences.loading || preferences.saving} onChange={e => preferences.change(item.path, e.target.checked)} /><span className="more-switch-track" aria-hidden="true"><span /></span><ControlGlass kind="switch" value={shown} /></span>;
 }

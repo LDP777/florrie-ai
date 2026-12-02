@@ -5,6 +5,12 @@ export const APP_UPDATES = [
     date: '2026-12-02',
     changes: [
       {
+        id: 'refracting-glass-controls',
+        title: 'Glass that moves with you',
+        description: 'The tab highlight and tool switches now swell into clear glass as they move. Your fonts and familiar controls stay the same.',
+        to: '/more', linkLabel: 'Open More',
+      },
+      {
         id: 'page-tool-switches',
         title: 'Your tool switches, easier to find',
         description: 'Use the switch at the top of an optional tool to keep it in Your tools. Switched-off tools stay available in Other tools and keep running.',

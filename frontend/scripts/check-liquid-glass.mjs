@@ -55,6 +55,18 @@ try {
     await context.addInitScript(fetchStubSource());
     await context.addInitScript(sessionSeedSource(bundleSupabaseUrl(dist)));
     await context.addInitScript(() => {
+      // Observe the real renderer, including context loss and its idle cost.
+      window.glassGpu = { contexts: [], draws: 0 };
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+        const result = getContext.call(this, type, ...args);
+        if (type === 'webgl2' && result && !glassGpu.contexts.includes(result)) glassGpu.contexts.push(result);
+        return result;
+      };
+      if (window.WebGL2RenderingContext) {
+        const draw = WebGL2RenderingContext.prototype.drawArrays;
+        WebGL2RenderingContext.prototype.drawArrays = function(...args) { glassGpu.draws++; return draw.apply(this, args); };
+      }
       const base = window.fetch;
       window.glassFixture = { hidden: [], writes: [], mode: 'normal' };
       const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -129,6 +141,17 @@ try {
     await page.waitForFunction(() => document.querySelector('[aria-label="Keep Vouchers in my tools"]').checked);
     assert.equal(await page.evaluate(() => glassFixture.writes.length), 3);
     assert.equal(await page.evaluate(() => glassFixture.hidden.length), 0);
+    const switchControl = toggle.locator('..');
+    await expect(switchControl).toHaveAttribute('data-glass-ready', '');
+    await toggle.dispatchEvent('pointerdown', { pointerId: 26, pointerType: 'touch', button: 0 });
+    await expect(switchControl).toHaveAttribute('data-glass-moving', '');
+    if (screenshots && width === 390) {
+      await page.waitForTimeout(350); // Capture the fully open lens, not its first animation frame.
+      await page.screenshot({ path: join(screenshots, `switch-held-${engine}.png`) });
+    }
+    await toggle.dispatchEvent('pointercancel', { pointerId: 26, pointerType: 'touch' });
+    await page.waitForFunction(() => !document.querySelector('[aria-label="Keep Vouchers in my tools"]').parentElement.hasAttribute('data-glass-moving'));
+    assert.equal(await page.evaluate(() => glassFixture.writes.length), 3, 'The glass itself never writes a preference');
 
     // The same preference is reachable at the top of its page, including when off.
     await page.getByRole('button', { name: 'Done', exact: true }).click();
@@ -180,6 +203,28 @@ try {
     await page.goBack();
     await page.waitForURL('**/content');
     await expect(dock.getByRole('button', { name: 'Content', exact: true })).toHaveAttribute('aria-current', 'page');
+    await page.waitForFunction(() => !document.querySelector('.fl-app-dock').hasAttribute('data-glass-moving'));
+    // A real refracting frame must render in both engines; a CSS-only fallback
+    // cannot silently pass as the requested glass effect.
+    await expect(dock).toHaveAttribute('data-glass-ready', '');
+    assert.equal(await page.evaluate(() => glassGpu.contexts.length), 1, 'All controls share one WebGL context');
+    assert.ok(await page.evaluate(() => glassGpu.draws > 0), 'The optical engine rendered');
+    const contentButton = dock.getByRole('button', { name: 'Content', exact: true });
+    const heldBox = await contentButton.boundingBox();
+    await contentButton.dispatchEvent('pointerdown', { pointerId: 77, pointerType: 'touch', button: 0, clientX: heldBox.x + heldBox.width / 2, clientY: heldBox.y + heldBox.height / 2 });
+    await expect(dock).toHaveAttribute('data-glass-moving', '');
+    assert.ok(await dock.locator('canvas').evaluate(el => el.getContext('2d').getImageData(0, 0, el.width, el.height).data.some((value, index) => index % 4 === 3 && value > 0)), 'The lens contains rendered pixels');
+    if (screenshots && width === 390) {
+      await page.waitForTimeout(350);
+      await page.screenshot({ path: join(screenshots, `lens-held-${engine}.png`) });
+    }
+    await contentButton.dispatchEvent('pointercancel', { pointerId: 77, pointerType: 'touch' });
+    await page.waitForFunction(() => !document.querySelector('.fl-app-dock').hasAttribute('data-glass-moving'));
+    assert.ok(page.url().endsWith('/content'), 'A cancelled lens press never navigates');
+    await page.waitForTimeout(600);
+    const settledDraws = await page.evaluate(() => glassGpu.draws);
+    await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => glassGpu.draws), settledDraws, 'The GPU sleeps when the glass settles');
     if (screenshots) {
       await waitForDockLens(page, `${engine} ${width}px Back to Content`);
       await dock.screenshot({ path: join(screenshots, `dock-${engine}-${width}.png`) });
@@ -188,7 +233,7 @@ try {
     await page.getByRole('button', { name: 'Hide client details', exact: true }).click();
     await expect(dock).toHaveAttribute('data-private', 'true');
     assert.equal(await dock.evaluate(el => getComputedStyle(el).backdropFilter || getComputedStyle(el).webkitBackdropFilter), 'none');
-    assert.equal(await dock.locator('canvas').count(), 0, 'The dock retains no separate copy of page pixels');
+    assert.equal(await dock.locator('canvas').count(), 0, 'Privacy removes the dock texture entirely');
     await page.getByRole('button', { name: 'Hide client details', exact: true }).click();
     await page.emulateMedia({ reducedMotion: 'reduce' });
     assert.equal(await dock.locator('.fl-dock-lens').evaluate(el => getComputedStyle(el).transitionDuration), '0s');
@@ -201,8 +246,16 @@ try {
       assert.equal(await dock.evaluate(el => getComputedStyle(el).backdropFilter), 'none');
       assert.ok(await dock.getByRole('button', { name: 'Inbox', exact: true }).isVisible());
     }
+    await page.emulateMedia({ reducedMotion: 'no-preference', forcedColors: 'none' });
+    await expect(dock).toHaveAttribute('data-glass-ready', '');
+    await page.evaluate(() => glassGpu.contexts[0].getExtension('WEBGL_lose_context').loseContext());
+    await page.waitForFunction(() => !document.querySelector('.fl-app-dock').hasAttribute('data-glass-ready'));
+    await dock.getByRole('button', { name: 'Money', exact: true }).click();
+    await page.waitForURL('**/money');
+    await expect(dock.getByRole('button', { name: 'Money', exact: true })).toHaveAttribute('aria-current', 'page');
+    await waitForDockLens(page, `${engine} context loss fallback`);
     assert.equal(await page.evaluate(() => glassFixture.writes.length), writes, 'Navigation and privacy never change tool preferences');
-    console.log(`✓ ${engine} ${width}px: navigation, targets, confirmed saves, failure/retry, keyboard, cancellation, privacy, reduced motion and accessibility`);
+    console.log(`✓ ${engine} ${width}px: real refraction, shared GPU, idle, context loss, navigation, confirmed saves, keyboard, cancelled touch, privacy, reduced motion and accessibility`);
     await context.close();
   }
   assert.deepEqual(errors, []);
