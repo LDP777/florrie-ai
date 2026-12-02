@@ -134,6 +134,12 @@ try {
   await page.getByRole('heading', { name:'Welcome back' }).waitFor();
   await page.goto(origin+'/today?fixture=owner');
   await page.getByRole('heading', { name:'Hub', exact:true }).waitFor();
+  const ownerAuthReads = await page.evaluate(()=>fixture.authReads);
+  await page.evaluate(()=>{history.pushState(null,'','/clients');window.dispatchEvent(new PopStateEvent('popstate'));});
+  await page.getByRole('heading', { name:'Clients', exact:true }).waitFor();
+  await page.evaluate(()=>{history.pushState(null,'','/today');window.dispatchEvent(new PopStateEvent('popstate'));});
+  await page.getByRole('heading', { name:'Hub', exact:true }).waitFor();
+  assert.equal(await page.evaluate(()=>fixture.authReads),ownerAuthReads,'Returning to Today keeps the signed-in owner shell mounted');
   // A normal sign-in must load the approved profile without a reload; signing
   // into an unapproved account afterwards must never reuse that owner profile.
   await page.goto(origin+'/login');

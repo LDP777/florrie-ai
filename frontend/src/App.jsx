@@ -299,13 +299,11 @@ const PUBLIC_ROUTES = [
 
 export default function App() {
   const { pathname } = useLocation();
-  const [founderReturn, setFounderReturn] = useState(null);
-  useEffect(() => {
-    setFounderReturn({ path: pathname, target: pathname === '/' || pathname === '/today' ? readFounderReturn() : null });
-  }, [pathname]);
-  if (pathname === '/' || pathname === '/today') {
-    if (founderReturn?.path !== pathname) return <PageLoader />;
-    if (founderReturn.target) return <Navigate to="/founder" replace />;
+  // Reading this constant-only hint is synchronous and does not consume it.
+  // A temporary loader here would unmount OwnerApp on a normal trip to Today,
+  // resetting its auth/profile state and interrupting sign-in recovery.
+  if ((pathname === '/' || pathname === '/today') && readFounderReturn()) {
+    return <Navigate to="/founder" replace />;
   }
   // Founder access is a separate server-verified role. This shell must never
   // create a salon, start onboarding, or mount the salon's data hooks.
