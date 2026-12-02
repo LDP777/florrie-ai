@@ -182,11 +182,11 @@ describe('no new sender joins clients without the consent columns', () => {
     // 2400 / 2666 / 3077, then 1095 / 2032 / 2586 / 2852 / 3263.)
     // Moved on 14 November 2026 by public cancellation receipts and month
     // navigation. The five joined client-column lists remain unchanged.
-    'src/routes/booking.js:1133',
-    'src/routes/booking.js:2099',
-    'src/routes/booking.js:2621',
-    'src/routes/booking.js:2919',
-    'src/routes/booking.js:3288',
+    'src/routes/booking.js:1134',
+    'src/routes/booking.js:2100',
+    'src/routes/booking.js:2622',
+    'src/routes/booking.js:2920',
+    'src/routes/booking.js:3289',
     'src/routes/features.js:133',
     'src/routes/features.js:170',
     'src/routes/features.js:195',

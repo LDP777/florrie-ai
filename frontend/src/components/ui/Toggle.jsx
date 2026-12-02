@@ -8,8 +8,9 @@
 
 import React from 'react';
 
-const Toggle = ({ checked = false, onChange, label, disabled = false }) => {
+const Toggle = ({ checked = false, onChange, label, ariaLabel, disabled = false }) => {
   const toggleStyle = {
+    position: 'relative',
     display: 'flex',
     alignItems: 'center',
     minHeight: 44,
@@ -48,7 +49,7 @@ const Toggle = ({ checked = false, onChange, label, disabled = false }) => {
   };
 
   return (
-    <label style={toggleStyle}>
+    <label className="fl-toggle" style={toggleStyle}>
       <input
         type="checkbox"
         checked={checked}
@@ -56,10 +57,14 @@ const Toggle = ({ checked = false, onChange, label, disabled = false }) => {
         disabled={disabled}
         role="switch"
         aria-checked={checked}
+        aria-label={ariaLabel}
         style={{ position: 'absolute',
+          inset: 0,
           opacity: 0,
-          width: 0,
-          height: 0,
+          width: '100%',
+          height: '100%',
+          margin: 0,
+          zIndex: 1,
           cursor: 'inherit',
         }}
       />

@@ -246,6 +246,8 @@ router.delete('/account', accountIdentity, async (req, res) => {
     const deletion = await accountDeletion.request(req.user);
     res.status(deletion.completed ? 200 : 202).json({ success: deletion.completed, deletion });
   } catch (err) {
+    if (err?.code === 'voucher_credit_outstanding') return res.status(409).json({ code: err.code,
+      error: 'Refund or resolve your remaining online vouchers before deleting your account.' });
     logger.error({ err }, 'account deletion remains unconfirmed');
     res.status(503).json({ error: 'Could not confirm deletion progress. No completion is being claimed. Try again.' });
   }

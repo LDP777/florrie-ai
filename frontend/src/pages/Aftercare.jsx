@@ -1,19 +1,26 @@
 import { PrivateText, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import { useState, useEffect, useRef } from 'react';
-import { useBeautician, fetchRowsStrict, insertRow } from '../lib/supabase.js';
+import { useBeautician, fetchRowsStrict, supabase } from '../lib/supabase.js';
+import { moneyApi } from '../lib/money-requests.js';
+import { API_BASE } from '../lib/config.js';
 import logger from '../lib/logger.js';
 import PageLoader from '../components/PageLoader.jsx';
 import Icon, { iconName } from '../components/ui/Icon';
 import PageHeader from '../components/ui/PageHeader.jsx';
 import Button from '../components/ui/Button.jsx';
+import Toggle from '../components/ui/Toggle.jsx';
 import MoreLoadError from '../components/MoreLoadError.jsx';
-// Legacy care cards are saved guidance, not the executor's aftercare_messages.
-// Preserve existing preferences without claiming these cards schedule delivery.
+const cardPayload = card => Object.fromEntries(['treatment_name','treatment_id','icon','instructions','products','personal_note','send_after_hours','auto_send'].map(key => [key, card[key] ?? (key === 'treatment_id' ? null : undefined)]));
 
 export default function Aftercare() {
   const { hidden: clientDetailsHidden } = useClientPrivacy();
   const { beautician, loading: bLoading } = useBeautician();
   const [cards, setCards] = useState([]);
+  const [treatments, setTreatments] = useState([]);
+  const [deliveries, setDeliveries] = useState([]);
+  const [editingId, setEditingId] = useState(null);
+  const createId = useRef(null);
+  const api = (path = '', options) => moneyApi({ auth: supabase.auth, url: `${API_BASE}/api/aftercare-cards${path}`, options });
   const [tab, setTab] = useState('cards');
   const [loading, setLoading] = useState(true);
   const [selectedCard, setSelectedCard] = useState(null);
@@ -26,7 +33,7 @@ export default function Aftercare() {
 
   // New card form state
   const [newCard, setNewCard] = useState({
-    treatment_name: '', icon: 'sparkles', instructions: [{ title: '', text: '' }],
+    treatment_name: '', treatment_id: null, icon: 'sparkles', instructions: [{ title: '', text: '' }],
     products: [''], personal_note: '', send_after_hours: 1, auto_send: false,
     rebook_nudge_days: 28,
   });
@@ -38,7 +45,10 @@ export default function Aftercare() {
   async function loadData() {
     setLoading(true); setLoadError(null);
     try {
-      const rows = await fetchRowsStrict('aftercare_cards', beautician?.id, { order: 'created_at', ascending: false });
+      const [data, treatmentRows] = await Promise.all([api(), fetchRowsStrict('treatments', beautician.id, { order: 'name', ascending: true })]);
+      const rows = data.cards || [];
+      setDeliveries(data.deliveries || []);
+      setTreatments(treatmentRows.filter(t => t.is_active !== false));
       setCards(rows.map(card => ({ ...card, instructions: Array.isArray(card.instructions) ? card.instructions.filter(i => i && typeof i === 'object').map(i => ({ title: String(i.title || ''), text: String(i.text || '') })) : [], products: Array.isArray(card.products) ? card.products.filter(p => typeof p === 'string') : [] })));
     } catch (err) {
       logger.error('Aftercare load error:', err);
@@ -87,20 +97,48 @@ export default function Aftercare() {
     }
     busy.current = true; setSaving(true); setError(null);
     try {
-      const saved = await insertRow('aftercare_cards', {
-        ...newCard, beautician_id: beautician.id,
+      createId.current ||= crypto.randomUUID();
+      const result = await api(editingId ? `/${editingId}` : '', { method: editingId ? 'PATCH' : 'POST', body: JSON.stringify({
+        ...cardPayload(newCard), ...(!editingId ? { id: createId.current } : {}),
         treatment_name: newCard.treatment_name.trim(),
-        products: newCard.products.map(p => p.trim()).filter(Boolean), auto_send: false,
-      });
+        products: newCard.products.map(p => p.trim()).filter(Boolean),
+      }) });
+      const saved = result.card;
       if (!saved?.id) throw new Error('Save was not confirmed');
-      setCards(prev => [saved, ...prev]);
-      setNewCard({ treatment_name: '', icon: 'sparkles', instructions: [{ title: '', text: '' }],
+      setCards(prev => [saved, ...prev.filter(c => c.id !== saved.id)]);
+      createId.current = null; setEditingId(null);
+      setNewCard({ treatment_name: '', treatment_id: null, icon: 'sparkles', instructions: [{ title: '', text: '' }],
         products: [''], personal_note: '', send_after_hours: 1, auto_send: false, rebook_nudge_days: 28 });
       setShowCreateForm(false);
     } catch (err) {
       logger.error('Save aftercare card error:', err);
-      setError('Could not save this care card. Your instructions are still here. Try again.');
+      setError(err.message || 'Could not save this care card. Your instructions are still here. Try again.');
     } finally { busy.current = false; setSaving(false); }
+  }
+
+  function editCard(card) {
+    setEditingId(card.id); setNewCard({ ...cardPayload(card), products: card.products?.length ? card.products : [''] });
+    setShowCreateForm(true); setError(null);
+    requestAnimationFrame(() => document.getElementById('aftercare-editor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
+
+  async function toggleSending(card) {
+    if (busy.current || clientDetailsHidden) return;
+    if (!card.auto_send && !card.treatment_id) { editCard(card); setError('Choose the treatment, then switch on automatic email.'); return; }
+    busy.current = true; setSaving(true); setError(null);
+    try {
+      const { card: saved } = await api(`/${card.id}`, { method: 'PATCH', body: JSON.stringify({ ...cardPayload(card), auto_send: !card.auto_send }) });
+      setCards(prev => prev.map(c => c.id === saved.id ? saved : c));
+    } catch (err) { setError(err.message || 'Could not change automatic email. Try again.'); }
+    finally { busy.current = false; setSaving(false); }
+  }
+
+  async function removeCard(card) {
+    if (busy.current || !window.confirm('Delete this care card? Future care emails for this card will stop.')) return;
+    busy.current = true; setSaving(true); setError(null);
+    try { await api(`/${card.id}`, { method: 'DELETE' }); setCards(prev => prev.filter(c => c.id !== card.id)); }
+    catch (err) { setError(err.message || 'Could not delete this care card.'); }
+    finally { busy.current = false; setSaving(false); }
   }
 
   function openPreview(card) {
@@ -123,20 +161,29 @@ export default function Aftercare() {
       {tab === 'cards' && (
         <div>
           <div style={styles.statusBar}>
-            <span style={styles.statusText}>Automatic sending is not connected to these care cards. Save and preview your guidance here.</span>
+            <span style={styles.statusText}>Care guidance, sent by email after a visit.</span>
             <span style={styles.statusCount}>{cards.length} saved</span>
           </div>
 
-          <Button disabled={saving || loading} onClick={() => setShowCreateForm(!showCreateForm)} style={styles.createBtn}>+ New Care Card</Button>
+          <Button disabled={saving || loading} onClick={() => { setEditingId(null); createId.current = null; setNewCard({ treatment_name: '', treatment_id: null, icon: 'sparkles', instructions: [{ title: '', text: '' }], products: [''], personal_note: '', send_after_hours: 1, auto_send: false }); setShowCreateForm(true); }} style={styles.createBtn}>+ New Care Card</Button>
 
           {/* Create form */}
           {showCreateForm && (
-            <div style={styles.formCard}>
-              <h3 style={styles.formTitle}>New Care Card</h3>
+            <div id="aftercare-editor" style={{ ...styles.formCard, scrollMarginTop: 80 }}>
+              <h3 style={styles.formTitle}>{editingId ? 'Edit care card' : 'New care card'}</h3>
+
+              <div style={styles.formGroup}>
+                <label style={styles.formLabel} htmlFor="care-treatment">Treatment</label>
+                <select id="care-treatment" style={styles.formInput} disabled={saving} value={newCard.treatment_id || ''}
+                  onChange={e => { const t = treatments.find(t => t.id === e.target.value); setNewCard(p => ({ ...p, treatment_id: t?.id || null, treatment_name: t?.name || p.treatment_name, auto_send: t ? p.auto_send : false })); }}>
+                  <option value="">Saved guidance only</option>
+                  {treatments.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              </div>
 
               <div style={styles.formGroup}>
                 <label style={styles.formLabel}>Treatment name</label>
-                <PrivateText><input disabled={saving}
+                <PrivateText><input disabled={saving || !!newCard.treatment_id}
                   type="text" placeholder="e.g. Lash Lift & Tint"
                   value={newCard.treatment_name}
                   onChange={e => setNewCard(p => ({ ...p, treatment_name: e.target.value }))}
@@ -192,8 +239,7 @@ export default function Aftercare() {
               <div style={styles.formGroup}>
                 <label style={styles.formLabel}>Recommended products</label>
                 {newCard.products.map((product, idx) => (
-                  <PrivateText><input disabled={saving}
-                    key={idx}
+                  <PrivateText key={idx}><input disabled={saving}
                     type="text" placeholder="e.g. Brow oil"
                     value={product}
                     onChange={e => handleProductChange(idx, e.target.value)}
@@ -214,6 +260,20 @@ export default function Aftercare() {
                 /></PrivateText>
               </div>
 
+              <div style={styles.formGroup}>
+                <div style={{ ...styles.formLabel, display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}>
+                  <span>Email automatically</span>
+                  <Toggle checked={newCard.auto_send} disabled={saving || !newCard.treatment_id}
+                    onChange={checked => setNewCard(p => ({ ...p, auto_send: checked }))} ariaLabel="Email automatically" />
+                </div>
+                {newCard.auto_send && <>
+                  <label htmlFor="care-delay" style={styles.formLabel}>Send after the appointment</label>
+                  <select id="care-delay" style={styles.formInput} value={newCard.send_after_hours} onChange={e => setNewCard(p => ({ ...p, send_after_hours: Number(e.target.value) }))} disabled={saving}>
+                    {[0,1,2,6,12,24,48,72].map(hours => <option key={hours} value={hours}>{hours === 0 ? 'When completed' : `${hours} hour${hours === 1 ? '' : 's'} later`}</option>)}
+                  </select>
+                  <p style={styles.cardMeta}>Emails future completed visits. Replaces any earlier automatic aftercare for this treatment.</p>
+                </>}
+              </div>
               <div style={styles.formActions}>
                 <Button disabled={clientDetailsHidden || (saving)} onClick={handleSaveCard} style={styles.saveBtn}>{saving ? 'Saving…' : 'Save Card'}</Button>
                 <Button variant="quiet" disabled={saving} onClick={() => setShowCreateForm(false)} style={styles.cancelBtn}>Cancel</Button>
@@ -228,7 +288,7 @@ export default function Aftercare() {
             <div style={styles.emptyState}>
               <span style={{ fontSize: 32, display: 'block', marginBottom: 8 }}><Icon name="flower" size={32} /></span>
               <p style={styles.emptyTitle}>No care cards yet</p>
-              <p style={styles.emptyDesc}>Create an aftercare card for each treatment to keep your guidance ready to review.</p>
+              <p style={styles.emptyDesc}>Add your care instructions, choose a treatment and decide when to email them.</p>
             </div>
           ) : (
             <div style={styles.cardList}>
@@ -239,10 +299,10 @@ export default function Aftercare() {
                     <div style={styles.cardHeaderText}>
                       <span style={styles.cardName}>{card.treatment_name}</span>
                       <span style={styles.cardMeta}>
-                        {card.instructions.length} steps · Saved guidance
+                        {card.instructions.length} {card.instructions.length === 1 ? 'step' : 'steps'} · {card.auto_send ? `${card.send_after_hours}h after a visit` : 'Saved guidance'}
                       </span>
                     </div>
-                    <span style={{ ...styles.autoSendBadge, background: 'var(--bg-hover, #f3ede9)', color: 'var(--text-secondary, #574A42)' }}>Saved</span>
+                    <Toggle checked={!!card.auto_send} disabled={saving || clientDetailsHidden} onChange={() => toggleSending(card)} ariaLabel={`Automatically email ${card.treatment_name}`} />
                   </div>
 
                   {/* Instruction preview */}
@@ -268,12 +328,21 @@ export default function Aftercare() {
 
                   <div style={styles.cardActions}>
                     <button onClick={() => openPreview(card)} style={styles.previewBtn}>Preview</button>
-                    <span style={styles.cardMeta}>Sending unavailable</span>
+                    <button disabled={saving} onClick={() => editCard(card)} style={styles.previewBtn}>Edit</button>
+                    <button disabled={saving || clientDetailsHidden} onClick={() => removeCard(card)} style={styles.previewBtn}>Delete</button>
                   </div>
                 </div>
               ))}
             </div>
           )}
+          {deliveries.length > 0 && <details style={{ ...styles.formCard, marginTop: 20 }}>
+            <summary>Recent care emails</summary>
+            {deliveries.map(d => <div key={d.id} style={{ padding: '12px 0', borderBottom: '1px solid var(--border-light)' }}>
+              <strong>{cards.find(c => c.id === d.card_id)?.treatment_name || 'Care guidance'}</strong>
+              <p style={styles.cardMeta}>{new Date(d.created_at).toLocaleDateString('en-GB')} · {{ sent: 'Email accepted', pending: 'Waiting to send', sending: 'Sending', needs_review: 'Check delivery', skipped: 'Not sent' }[d.state]}</p>
+              {d.last_error && <p style={styles.cardMeta}>{d.last_error}</p>}
+            </div>)}
+          </details>}
         </div>
       )}
 
@@ -283,7 +352,7 @@ export default function Aftercare() {
           <div style={styles.previewModal} onClick={e => e.stopPropagation()}>
             <div style={styles.previewHeader}>
               <span style={{ fontSize: 14, fontWeight: 600 }}>Guidance preview</span>
-              <button onClick={() => setShowPreview(false)} style={styles.closeBtn}>×</button>
+              <button aria-label="Close preview" onClick={() => setShowPreview(false)} style={styles.closeBtn}>×</button>
             </div>
 
             {/* Phone mockup */}
@@ -298,7 +367,7 @@ export default function Aftercare() {
                   </div>
 
                   <p style={styles.phoneText}>
-                    Hey lovely! Here's your aftercare guide for today's {selectedCard.treatment_name} <Icon name={iconName(selectedCard.icon)} inline />
+                    Your care guidance from {beautician?.business_name || beautician?.first_name || 'your salon'}. <Icon name={iconName(selectedCard.icon)} inline />
                   </p>
 
                   <div style={styles.phoneCard}>

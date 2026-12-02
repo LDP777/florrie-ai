@@ -7,6 +7,8 @@ const appt='55555555-5555-4555-8555-555555555555', lease='66666666-6666-4666-866
 let db;
 const linkedMigration=readFileSync(new URL('../../../supabase/migrations/20261130002546_client_erasure_linked_material.sql',import.meta.url),'utf8');
 const migration=readFileSync(new URL('../../../supabase/migrations/20261129232649_client_erasure_derived_cleanup.sql',import.meta.url),'utf8');
+const commerceMigration=readFileSync(new URL('../../../supabase/migrations/20261202013541_client_erasure_commerce_review.sql',import.meta.url),'utf8');
+const evidenceMigration=readFileSync(new URL('../../../supabase/migrations/20261130002557_client_erasure_review_evidence.sql',import.meta.url),'utf8');
 beforeAll(async()=>{
  db=new PGlite();
  await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
@@ -48,11 +50,15 @@ beforeAll(async()=>{
  CREATE TABLE voice_notes(id uuid PRIMARY KEY,beautician_id uuid,ai_action_ids uuid[],transcript text);
  CREATE TABLE content_preparations(id uuid PRIMARY KEY,beautician_id uuid,request jsonb,details jsonb,post_ids uuid[]);
  CREATE TABLE content_team_runs(id uuid PRIMARY KEY,beautician_id uuid,source_snapshot jsonb,stages jsonb);
+ CREATE TABLE membership_billing_enrolments(id uuid PRIMARY KEY,beautician_id uuid REFERENCES beauticians(id),purchaser_name text,purchaser_email text,management_token_hash text,status text);
+ CREATE TABLE gift_voucher_orders(id uuid PRIMARY KEY,beautician_id uuid REFERENCES beauticians(id),purchaser_name text,purchaser_email text,recipient_name text,recipient_email text,token_hash text,status text);
  CREATE FUNCTION public.get_my_beautician_id() RETURNS uuid LANGUAGE sql SECURITY DEFINER AS 'SELECT NULL::uuid';
  GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
  `);
  await db.exec(migration);
  await db.exec(linkedMigration);
+ await db.exec(evidenceMigration);
+ await db.exec(commerceMigration);
 },15000);
 afterAll(async()=>{await db?.close();});
 beforeEach(async()=>{
@@ -274,4 +280,81 @@ it('protects legacy erased clients when the new source list was not populated',a
  await db.query('UPDATE client_erasure_jobs SET source_reference_ids=$1,content_post_ids=$2 WHERE id=$3',[[],[appt],job.id]);
  for(const sourceId of [client,appt])
   await expect(savepoint(()=>db.query('INSERT INTO content_preparations VALUES($1,$2,$3,$4,$5)',[lease,owner,{photo_ids:[sourceId]},{},[]]))).rejects.toMatchObject({code:'23514'});
+});
+
+const commerceItem=(type,id)=>({type,id,reason:'email_match_requires_identity_review'});
+async function commerce({o=owner,membershipEmail='client@example.test',buyerEmail='client@example.test',recipientEmail='other@example.test'}={}) {
+ await db.query('INSERT INTO membership_billing_enrolments VALUES($1,$2,$3,$4,$5,$6)',[client,o,'Private purchaser',membershipEmail,'private-management-token-hash','active']);
+ await db.query('INSERT INTO gift_voucher_orders VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[appt,o,'Private buyer',buyerEmail,'Private recipient',recipientEmail,'private-order-token-hash','paid']);
+}
+async function commerceSnapshot() {
+ return {memberships:(await db.query('SELECT * FROM membership_billing_enrolments ORDER BY id')).rows,
+  vouchers:(await db.query('SELECT * FROM gift_voucher_orders ORDER BY id')).rows};
+}
+async function finishStorage(job) {
+ await db.query('SELECT claim_client_erasure($1,$2)',[job.id,lease]);
+ await db.exec('DELETE FROM storage.objects');
+ return (await db.query('SELECT to_jsonb(finish_client_erasure_storage($1,$2,$3,$4)) AS job',[job.id,lease,[],[]])).rows[0].job;
+}
+
+describe('unlinked commerce identity review during client erasure',()=>{
+ it('captures normalized owner email matches before anonymisation, preserves contracts and holds completion for review',async()=>{
+  await commerce({membershipEmail:' CLIENT@example.TEST ',buyerEmail:'CLIENT@EXAMPLE.TEST',recipientEmail:' client@example.test '});
+  const before=await commerceSnapshot();
+  await db.exec('SET LOCAL ROLE service_role');
+  const job=await begin();
+  expect(job.review_items).toEqual([commerceItem('membership_billing',client),commerceItem('voucher_purchase',appt)]);
+  expect((await db.query('SELECT email FROM clients WHERE id=$1',[client])).rows[0].email).toBeNull();
+  expect((await begin()).review_items).toEqual(job.review_items);
+  expect(await commerceSnapshot()).toEqual(before);
+  const done=await finishStorage(job);
+  expect(done).toMatchObject({status:'needs_review',storage_verified:true,completed_at:null,completion_result:null});
+  expect(done.review_items).toEqual(job.review_items);
+  const output=JSON.stringify(done.review_items);
+  for(const secret of ['@','Private','private-management-token','private-order-token','purchaser_email','recipient_email']) expect(output).not.toContain(secret);
+ });
+ it('finds a recipient match without treating the purchaser as the erased person',async()=>{
+  await commerce({membershipEmail:'unrelated@example.test',buyerEmail:'payer@example.test',recipientEmail:'client@example.test'});
+  const before=await commerceSnapshot();const job=await begin();
+  expect(job.review_items).toEqual([commerceItem('voucher_purchase',appt)]);
+  expect(await commerceSnapshot()).toEqual(before);
+ });
+ it('never imports another artist’s same-email contracts into the review',async()=>{
+  await commerce({o:other,recipientEmail:'client@example.test'});
+  const before=await commerceSnapshot();const job=await begin();
+  expect(job.review_items).toEqual([]);expect((await finishStorage(job)).status).toBe('completed');
+  expect(await commerceSnapshot()).toEqual(before);
+ });
+ it('rejects a direct mismatched owner/client job without revealing a matching purchase',async()=>{
+  await commerce();
+  await expect(savepoint(()=>db.query('INSERT INTO client_erasure_jobs(beautician_id,client_id) VALUES($1,$2)',[other,client]))).rejects.toMatchObject({code:'P0002'});
+  expect((await db.query('SELECT * FROM client_erasure_jobs')).rows).toEqual([]);
+ });
+ it('flags shared-email ambiguity for each client while leaving the other client and purchases intact',async()=>{
+  await commerce();
+  await db.query('INSERT INTO clients(id,beautician_id,first_name,email) VALUES($1,$2,$3,$4)',[lease,owner,'Different person','client@example.test']);
+  const before=await commerceSnapshot();const first=await begin();
+  expect((await db.query('SELECT first_name,email,deleted_at FROM clients WHERE id=$1',[lease])).rows[0]).toEqual({first_name:'Different person',email:'client@example.test',deleted_at:null});
+  const second=await begin(owner,lease);
+  expect(second.id).not.toBe(first.id);expect(second.review_items).toEqual(first.review_items);
+  expect(first.review_items).toHaveLength(2);expect(await commerceSnapshot()).toEqual(before);
+ });
+ it.each([null,'','   ','different@example.test'])('does not match a missing or different email (%j)',async email=>{
+  await commerce();await db.query('UPDATE clients SET email=$1,first_name=$2 WHERE id=$3',[email,'Private purchaser',client]);
+  const job=await begin();expect(job.review_items).toEqual([]);expect((await finishStorage(job)).status).toBe('completed');
+ });
+ it('keeps existing evidence review compatible with the new item types',async()=>{
+  await commerce();const before=await commerceSnapshot();const job=await begin();await finishStorage(job);
+  const inventory=(await db.query('SELECT client_erasure_review_inventory($1,$2) AS result',[owner,job.id])).rows[0].result;
+  expect(inventory.items.map(r=>r.item)).toEqual(job.review_items);
+  let result;
+  for(const [index,item] of inventory.items.entries()) {
+   result=(await db.query('SELECT confirm_client_erasure_review($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result',
+    [owner,job.id,index,item.item_hash,'not_subject',`CASE-COMMERCE-${index}`,'test.operator',null,null])).rows[0].result;
+  }
+  expect(result).toMatchObject({status:'completed',completion_result:'erased',reviewed_items:2});
+  expect((await db.query('SELECT item_type,action FROM client_erasure_review_evidence ORDER BY item_index')).rows).toEqual([
+   {item_type:'membership_billing',action:'not_subject'},{item_type:'voucher_purchase',action:'not_subject'}]);
+  expect(await commerceSnapshot()).toEqual(before);
+ });
 });

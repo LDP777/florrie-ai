@@ -19,7 +19,7 @@ const existingDestinations = [
   '/promos', '/cancellations', '/content', '/campaigns', '/rebook', '/team', '/rota',
   '/staff-performance', '/locations', '/insights',
 ];
-const expectedDestinations = [...existingDestinations.filter(path => !['/whatsapp', '/whatsapp/templates', '/staff-performance'].includes(path)), '/connections', '/updates'];
+const expectedDestinations = [...existingDestinations.filter(path => !['/whatsapp', '/whatsapp/templates', '/staff-performance'].includes(path)), '/connections', '/updates', '/salon'];
 
 test('More consolidates connections and retains the routes for existing users', () => {
   const cataloguePaths = paths(getVisibleCategories());
@@ -43,6 +43,8 @@ test('clients can find renamed care tools using the old name or the task they ne
     ['message connections', '/connections'],
     ['gmail', '/connections'],
     ['updates', '/updates'],
+    ['independent artist', '/salon'],
+    ['shared salon', '/salon'],
   ]) assert.ok(paths(searchCategories(catalogue, query)).includes(expected), `No useful result for ${query}`);
   assert.equal(paths(searchCategories(catalogue, '   ')).length, expectedDestinations.length);
   assert.deepEqual(searchCategories(catalogue, 'nonexistent-zebra-tool'), []);

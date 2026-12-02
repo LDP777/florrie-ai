@@ -21,12 +21,14 @@ beforeEach(() => {
   };
   request = vi.fn(async () => ({ status: 200 }));
   const appleConsent = createAppleConsentService({ env, request, store: tokenStore });
-  operations = Object.fromEntries(['access','business','billing','storage','auth'].map(name => [name, vi.fn(async () => {})]));
+  operations = Object.fromEntries(['preflight','access','customerMemberships','customerVouchers','business','billing','storage','auth'].map(name => [name, vi.fn(async () => {})]));
   operations.providers = { apple: createDeletionOperations({}, { stripe: null, appleConsent }).providers.apple };
   const store = {
     find: async () => row && structuredClone(row), profile: async () => profile,
     create: async payload => { row = { id: 'deletion', status: 'pending', completed_steps: {}, ...payload }; return structuredClone(row); },
     inventory: async () => ({ profile, connections: { email: null, google_reviews: null, whatsapp: null } }),
+    membershipInventory: async () => [],
+    voucherInventory: async () => [],
     claim: async (_id, lease) => { row.lease_token = lease; return structuredClone(row); },
     get: async () => structuredClone(row),
     save: async (_id, _lease, patch) => { Object.assign(row, patch); return structuredClone(row); },

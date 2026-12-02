@@ -99,10 +99,20 @@ function usableReplyTo(value) {
  * to noreply@florrie.ai reached nobody. Optional so the sends that have no
  * salon in hand keep working; skipped when it is not a plausible address so a
  * blank column cannot make Resend reject the whole send.
+ *
+ * `attemptDeadlineAt`: optional epoch milliseconds or ISO timestamp. No
+ * provider attempt starts at or after it, including retries after a pause.
  */
-export async function sendEmail({ to, subject, html, text, attachments, replyTo, idempotencyKey, timeoutMs, headers: emailHeaders, salon }) {
+export async function sendEmail({ to, subject, html, text, attachments, replyTo, idempotencyKey, timeoutMs, attemptDeadlineAt, headers: emailHeaders, salon }) {
   if (!RESEND_API_KEY) {
     logger.debug('Resend not configured, skipping email');
+    return null;
+  }
+  const attemptDeadline = attemptDeadlineAt === undefined ? null
+    : typeof attemptDeadlineAt === 'number' ? attemptDeadlineAt
+      : typeof attemptDeadlineAt === 'string' ? Date.parse(attemptDeadlineAt) : NaN;
+  if (attemptDeadline !== null && !Number.isFinite(attemptDeadline)) {
+    logger.warn('Email attempt deadline is invalid');
     return null;
   }
   // Only a verified, active address belonging to this salon can replace From.
@@ -125,6 +135,10 @@ export async function sendEmail({ to, subject, html, text, attachments, replyTo,
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
+      if (attemptDeadline !== null && Date.now() >= attemptDeadline) {
+        logger.warn('Email attempt deadline reached');
+        return null;
+      }
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {

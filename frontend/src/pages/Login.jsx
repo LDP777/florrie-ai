@@ -8,6 +8,7 @@ import { captureNativeAppleToken } from '../lib/apple-token-capture.js';
 import { API_BASE } from '../lib/config.js';
 import { validConfirmationCode, verifySignupEmail } from '../lib/signup-confirmation.js';
 import Button from '../components/ui/Button.jsx';
+import { salonInvitePath, readSalonInvite, rememberSalonInvite } from '../lib/salon-invite-return.js';
 
 /**
  * Login / Signup / Forgot Password, single-screen auth.
@@ -47,6 +48,10 @@ export default function Login({ supabase, initialMode, allowSignup = false }) {
   const iosNative = isIOSNative();
   const canSignUp = allowSignup && !iosNative;
   const location = useLocation();
+  const salonInviteReturn = salonInvitePath(location.state?.salonInvite) || readSalonInvite();
+  useEffect(() => {
+    if (salonInviteReturn) rememberSalonInvite(salonInviteReturn);
+  }, [salonInviteReturn]);
   // Salon signup stays closed during the private beta. Public booking uses
   // a separate client identity flow and never needs a salon account.
   const requestedMode = initialMode
@@ -112,7 +117,7 @@ export default function Login({ supabase, initialMode, allowSignup = false }) {
           setError(GENERIC_AUTH_ERROR);
           return;
         }
-        navigate('/');
+        navigate(salonInviteReturn || '/', { replace: true });
 
       } else if (mode === 'signup') {
         // A URL or state change cannot enable public salon signup.
@@ -208,6 +213,7 @@ export default function Login({ supabase, initialMode, allowSignup = false }) {
   }
 
   async function handleGoogle() {
+    if (salonInviteReturn) rememberSalonInvite(salonInviteReturn);
     if (!supabase) { navigate('/'); return; }
     try {
       const { data, error: oauthErr } = await supabase.auth.signInWithOAuth({
@@ -226,6 +232,7 @@ export default function Login({ supabase, initialMode, allowSignup = false }) {
   }
 
   async function handleApple() {
+    if (salonInviteReturn) rememberSalonInvite(salonInviteReturn);
     if (!supabase) { navigate('/'); return; }
     setError('');
     setInfo('');
@@ -272,7 +279,7 @@ export default function Login({ supabase, initialMode, allowSignup = false }) {
         rememberNativeAppleSession(data?.session, result?.response?.user);
         window.dispatchEvent(new Event(APPLE_SESSION_CHANGED));
         void captureNativeAppleToken({ auth: supabase.auth, session: data?.session, response: result?.response, nonce: nonce.raw, apiBase: API_BASE });
-        navigate('/');
+        navigate(salonInviteReturn || '/', { replace: true });
       } else {
         // Web path: standard OAuth redirect to Apple.
         const { error: oauthErr } = await supabase.auth.signInWithOAuth({

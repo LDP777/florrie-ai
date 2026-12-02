@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { encrypt } from '../../src/lib/crypto.js';
 vi.mock('../../src/config.js',()=>({supabase:{}}));
-const { createAccountDeletionService, deletionSnapshot, processDeletion, CleanupReviewRequired } = await import('../../src/services/account-deletion.js');
+const { createAccountDeletionService, deletionSnapshot, deletionReferenceHashes, processDeletion, CleanupReviewRequired } = await import('../../src/services/account-deletion.js');
 const { createDeletionOperations, deleteBilling, deleteStoredObjects } = await import('../../src/services/account-deletion-operations.js');
 
 const user={id:'u1',identities:[{provider:'email'}]};
@@ -15,6 +15,8 @@ beforeEach(()=>{
   findByToken:async token=>row?.status_token_hash===createHash('sha256').update(token).digest('hex')?structuredClone(row):null,
   profile:async()=>profile,
   inventory:vi.fn(async()=>({profile,connections:{email:null,google_reviews:null,whatsapp:null}})),
+  membershipInventory:vi.fn(async()=>[]),
+  voucherInventory:vi.fn(async()=>[]),
   clearExpiredSecrets:vi.fn(async()=>({email_verifiers:0,google_nonces:0})),
   create:async payload=>{if(failCreate)throw new Error('write failed');row={id:'d1',status:'pending',completed_steps:{},manual_confirmations:{},...payload};log.push('intent');return structuredClone(row);},
   get:async()=>structuredClone(row),
@@ -22,16 +24,23 @@ beforeEach(()=>{
   save:async(_id,token,patch)=>{if(failSave(patch))throw new Error('checkpoint failed');if(row.lease_token!==token)throw new Error('claim changed');Object.assign(row,structuredClone(patch));return structuredClone(row);},
   pending:async()=>row&&row.status!=='completed'?[{id:row.id}]:[],
  };
- operations=Object.fromEntries(['access','business','billing','storage','auth'].map(name=>[name,vi.fn(async()=>{log.push(name);})]));
+ operations=Object.fromEntries(['access','customerMemberships','customerVouchers','business','billing','storage','auth'].map(name=>[name,vi.fn(async()=>{log.push(name);})]));
+ operations.preflight=vi.fn(async()=>{});
  operations.providers={google:vi.fn(async()=>log.push('google'))};
  service=createAccountDeletionService({store,operations,encode:JSON.stringify,decode:JSON.parse});
 });
 
 describe('durable account deletion',()=>{
+ it('keeps owner access open when the voucher preflight requires resolution',async()=>{
+  const error=Object.assign(new Error('Refund or resolve remaining online vouchers'),{code:'voucher_credit_outstanding',status:409});
+  operations.preflight.mockRejectedValueOnce(error);
+  await expect(service.request(user)).rejects.toBe(error);
+  expect(row).toBeNull();expect(log).toEqual([]);expect(operations.access).not.toHaveBeenCalled();
+ });
  it('saves recovery references before erasing the business and only reports complete after every cleanup step',async()=>{
   operations.business.mockImplementation(async snapshot=>{expect(JSON.parse(row.snapshot_encrypted).stripe_customer_id).toBe('cus_saved');expect(snapshot.subscription_stripe_id).toBe('sub_saved');log.push('business');});
   const result=await service.request(user);
-  expect(log).toEqual(['intent','access','billing','business','storage','google','auth']);
+  expect(log).toEqual(['intent','access','customerMemberships','customerVouchers','billing','business','storage','google','auth']);
   expect(result.completed).toBe(true);expect(result.status_token).toHaveLength(43);
   expect(row.snapshot_encrypted).toBeNull();expect(JSON.stringify(result)).not.toContain('private-token');
  });
@@ -89,13 +98,53 @@ describe('durable account deletion',()=>{
 });
 
 describe('connection recovery inventory',()=>{
+ it('retains voucher provider references and does not erase a pending checkout or refund',async()=>{
+  const voucher={id:'voucher-one',beautician_id:profile.id,checkout_session_id:'cs_voucher',stripe_payment_intent_id:'pi_voucher',stripe_charge_id:'ch_voucher',status:'refund_pending',outstanding_cents:0};
+  store.voucherInventory.mockResolvedValue([voucher]);
+  operations.customerVouchers.mockImplementationOnce(async snapshot=>{
+   expect(snapshot.connections.vouchers).toEqual([voucher]);
+   expect(JSON.parse(row.snapshot_encrypted).connections.vouchers).toEqual([voucher]);
+   throw new Error('Refund confirmation pending');
+  });
+  expect((await service.request(user)).pending_step).toBe('customer_vouchers');
+  expect(operations.business).not.toHaveBeenCalled();
+  for(const value of ['cs_voucher','pi_voucher','ch_voucher'])expect(row.billing_reference_hashes).toContain(createHash('sha256').update(value).digest('hex'));
+  expect((await service.request(user)).completed).toBe(true);
+  expect(operations.customerMemberships).toHaveBeenCalledTimes(1);
+ });
+ it('seals membership references before cancellation, preserves failures, and captures in-flight references on retry',async()=>{
+  const member={id:'member-one',beautician_id:profile.id,membership_id:'plan-one',stripe_account_id:'acct_member',stripe_customer_id:null,stripe_subscription_id:null,status:'checkout_pending'};
+  store.membershipInventory.mockImplementation(async()=>[structuredClone(member)]);
+  operations.customerMemberships.mockImplementationOnce(async snapshot=>{
+   expect(JSON.parse(row.snapshot_encrypted).connections.memberships).toEqual([member]);
+   expect(snapshot.connections.memberships[0].id).toBe('member-one');
+   throw new Error('In-flight checkout');
+  });
+  expect((await service.request(user)).pending_step).toBe('customer_memberships');
+  expect(operations.business).not.toHaveBeenCalled();expect(operations.auth).not.toHaveBeenCalled();
+  member.stripe_customer_id='cus_late';member.stripe_subscription_id='sub_late';member.status='active';
+  operations.customerMemberships.mockImplementationOnce(async snapshot=>{
+   expect(snapshot.connections.memberships[0].stripe_subscription_id).toBe('sub_late');
+   for(const value of ['cus_late','sub_late','acct_member'])expect(row.billing_reference_hashes).toContain(createHash('sha256').update(value).digest('hex'));
+  });
+  expect((await service.request(user)).completed).toBe(true);
+  expect(operations.customerMemberships).toHaveBeenCalledTimes(2);
+ });
+ it('does not proceed when membership inventory is unreadable or crosses tenants',async()=>{
+  store.membershipInventory.mockRejectedValueOnce(new Error('Read failed'));
+  expect((await service.request(user)).pending_step).toBe('membership_inventory_v1');
+  expect(operations.customerMemberships).not.toHaveBeenCalled();expect(operations.business).not.toHaveBeenCalled();
+  store.membershipInventory.mockResolvedValueOnce([{id:'foreign',beautician_id:'other'}]);
+  expect((await service.request(user)).status).toBe('needs_review');
+  expect(operations.business).not.toHaveBeenCalled();
+ });
  it('seals new connections after durable intent and before any erase',async()=>{
   const connections={email:{provider:'google',credentials:'email-secret',status:'connected'},google_reviews:{tokens:'review-secret'},whatsapp:{credentials:'wa-secret',mode:'embedded',phone_id:'123'}};
   store.inventory.mockImplementation(async()=>{expect(row).not.toBeNull();return {profile,connections};});
   operations.providers.google.mockRejectedValue(new CleanupReviewRequired('review'));
   operations.business.mockImplementation(async snapshot=>{
-   expect(snapshot.connections).toEqual(connections);
-   expect(JSON.parse(row.snapshot_encrypted).connections).toEqual(connections);
+   expect(snapshot.connections).toEqual({...connections,memberships:[],vouchers:[]});
+   expect(JSON.parse(row.snapshot_encrypted).connections).toEqual({...connections,memberships:[],vouchers:[]});
    expect(row.completed_steps.inventory_v2).toBe(true);
   });
   const result=await service.request(user);
@@ -134,6 +183,18 @@ describe('connection recovery inventory',()=>{
 });
 
 describe('provider and storage boundaries',()=>{
+ it('uses current online voucher balances in preflight and passes saved refs to cleanup',async()=>{
+  const voucherInventory=vi.fn(async()=>[{id:'v1',beautician_id:'b1',outstanding_cents:1200}]);
+  const closeVouchers=vi.fn(async()=>({checked:1}));
+  const ops=createDeletionOperations({}, {stripe:null,voucherInventory,closeVouchers});
+  await expect(ops.preflight(profile)).rejects.toMatchObject({code:'voucher_credit_outstanding',status:409});
+  expect(closeVouchers).not.toHaveBeenCalled();
+  voucherInventory.mockResolvedValueOnce([{id:'v1',beautician_id:'b1',outstanding_cents:0}]);
+  await expect(ops.preflight(profile)).resolves.toBeUndefined();
+  const references=[{id:'v1',beautician_id:'b1',checkout_session_id:'cs_saved'}];
+  await ops.customerVouchers({beautician_id:'b1',connections:{vouchers:references}});
+  expect(closeVouchers).toHaveBeenCalledWith('b1',references);
+ });
  it('requires a confirmed future ban before continuing cleanup',async()=>{
   const updateUserById=vi.fn().mockResolvedValueOnce({data:{user:{id:'u1'}}}).mockResolvedValueOnce({data:{user:{id:'u1',banned_until:'2126-01-01T00:00:00Z'}}});
   const operation=createDeletionOperations({auth:{admin:{updateUserById}}},{stripe:null}).access;

@@ -28,8 +28,8 @@ export const MORE_CATEGORIES = [
     { path: '/addons',         label: 'Add-ons',         matIcon: 'add_circle',           desc: 'Bolt-on extras'                },
     { path: '/price-list',     label: 'Price List',      matIcon: 'format_list_bulleted', desc: 'Printable prices and booking link'     },
     { path: '/packages',      label: 'Training courses',         matIcon: 'school',       desc: 'Sell courses and masterclasses' , keywords: 'training packages education' },
-    { path: '/memberships',    label: 'Memberships',     matIcon: 'card_membership', desc: 'Plans and member records'       },
-    { path: '/vouchers',      label: 'Vouchers',         matIcon: 'card_giftcard', desc: 'Gift vouchers'           },
+    { path: '/memberships',    label: 'Memberships',     matIcon: 'card_membership', desc: 'Client plans and recurring payments'       },
+    { path: '/vouchers',      label: 'Vouchers',         matIcon: 'card_giftcard', desc: 'Sell, send and track gift vouchers'           },
     { path: '/promos',        label: 'Promo Codes',      matIcon: 'local_offer', desc: 'Discount codes'            },
     { path: '/loyalty',        label: 'Loyalty',         matIcon: 'loyalty',         desc: 'Points and rewards',            gate: 'loyalty' },
   ] },
@@ -47,6 +47,7 @@ export const MORE_CATEGORIES = [
     { path: '/reviews',        label: 'Reviews & feedback',        matIcon: 'reviews',         desc: 'Google review link and client feedback'         , keywords: 'google feedback reputation testimonials' },
   ] },
   { id: 'team', label: 'Team & locations', desc: 'For salons working with others', matIcon: 'group', items: [
+    { path: '/salon', label: 'Shared salon', matIcon: 'group', desc: 'Invite artists and share rooms or chairs', keywords: 'independent artist salon chair room resource sharing invitation busy availability' },
     { path: '/team',              label: 'Team members',            matIcon: 'group',              desc: 'Manage staff profiles',    gate: 'team_management' , keywords: 'people staff' },
     { path: '/rota',              label: 'Staff rota',      matIcon: 'calendar_view_week', desc: 'Plan your weekly staff schedule',   gate: 'staff_rota' , keywords: 'team availability' },
     { path: '/locations',         label: 'Locations',  matIcon: 'location_city',      desc: 'Saved location names and addresses', gate: 'multi_location' , keywords: 'multi-location branch' },

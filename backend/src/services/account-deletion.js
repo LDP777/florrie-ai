@@ -21,7 +21,13 @@ export function deletionView(row) {
 }
 
 export function deletionReferenceHashes(profile) {
-  return [...new Set(['stripe_customer_id','subscription_stripe_id','stripe_account_id'].map(key => profile[key]).filter(Boolean).map(hashToken))];
+  const memberships = profile.connections?.memberships || [];
+  const vouchers = profile.connections?.vouchers || [];
+  return [...new Set([
+    ...['stripe_customer_id','subscription_stripe_id','stripe_account_id'].map(key => profile[key]),
+    ...memberships.flatMap(row => ['stripe_customer_id','stripe_subscription_id','stripe_account_id','stripe_checkout_id'].map(key => row[key])),
+    ...vouchers.flatMap(row => ['checkout_session_id','stripe_payment_intent_id','stripe_charge_id','stripe_account_id','refund_id'].map(key => row[key])),
+  ].filter(Boolean).map(hashToken))];
 }
 
 export function deletionSnapshot(profile, user, connections) {
@@ -40,6 +46,17 @@ export function createDeletionStore(db) {
     create: row => checked(db.from('account_deletions').insert(row).select().single()),
     profile: authId => checked(db.from('beauticians').select('*').eq('auth_id', authId).maybeSingle()),
     inventory: id => checked(db.rpc('account_deletion_connection_inventory', { p_deletion_id: id })),
+    membershipInventory: async ownerId => {
+      const rows = await checked(db.from('membership_billing_enrolments')
+        .select('id,beautician_id,membership_id,stripe_account_id,stripe_checkout_id,stripe_subscription_id,stripe_customer_id,status,created_at,updated_at')
+        .eq('beautician_id', ownerId).order('created_at'));
+      if (!Array.isArray(rows) || rows.length >= 1000) throw new Error('Membership recovery inventory is incomplete');
+      return rows;
+    },
+    voucherInventory: async ownerId => {
+      const { voucherDeletionInventory } = await import('./voucher-commerce.js');
+      return voucherDeletionInventory(ownerId, { db });
+    },
     clearExpiredSecrets: () => checked(db.rpc('clear_expired_connection_secrets')),
     pending: () => checked(db.from('account_deletions').select('id').neq('status','completed').order('updated_at').limit(10)),
     async claim(id, token) {
@@ -87,6 +104,36 @@ export async function processDeletion(id, { store, operations, decode = decrypt,
       row = await store.save(id, token, { snapshot_encrypted: encode(snapshot),
         billing_reference_hashes: deletionReferenceHashes(snapshot), completed_steps: { ...row.completed_steps, inventory_v2: true } });
     }
+    if (!row.completed_steps?.membership_inventory_v1 || !row.completed_steps?.customer_memberships) {
+      step = 'membership_inventory_v1';
+      const memberships = await store.membershipInventory(snapshot.beautician_id);
+      if (!Array.isArray(memberships) || memberships.some(member => member.beautician_id !== snapshot.beautician_id)) {
+        throw new CleanupReviewRequired('Membership recovery inventory is unavailable');
+      }
+      // A bounded checkout request may have acquired its provider references
+      // after the first snapshot. Seal those before retrying cancellation.
+      const merged = [...new Map([...(snapshot.connections?.memberships || []), ...memberships].map(member => [member.id, member])).values()];
+      snapshot = { ...snapshot, connections: { ...snapshot.connections, memberships: merged } };
+      row = await store.save(id, token, { snapshot_encrypted: encode(snapshot),
+        billing_reference_hashes: [...new Set([...(row.billing_reference_hashes || []), ...deletionReferenceHashes(snapshot)])],
+        completed_steps: { ...row.completed_steps, membership_inventory_v1: true } });
+    }
+    if (!row.completed_steps?.voucher_inventory_v1 || !row.completed_steps?.customer_vouchers) {
+      step = 'voucher_inventory_v1';
+      const vouchers = await store.voucherInventory(snapshot.beautician_id);
+      if (!Array.isArray(vouchers) || vouchers.some(voucher => voucher.beautician_id !== snapshot.beautician_id)) {
+        throw new CleanupReviewRequired('Voucher recovery inventory is unavailable');
+      }
+      const merged = [...new Map([...(snapshot.connections?.vouchers || []), ...vouchers].map(voucher => [voucher.id, voucher])).values()];
+      snapshot = { ...snapshot, connections: { ...snapshot.connections, vouchers: merged } };
+      row = await store.save(id, token, { snapshot_encrypted: encode(snapshot),
+        billing_reference_hashes: [...new Set([...(row.billing_reference_hashes || []), ...deletionReferenceHashes(snapshot)])],
+        completed_steps: { ...row.completed_steps, voucher_inventory_v1: true } });
+    }
+    // Customer subscriptions must stop before the business row can cascade.
+    // The encrypted snapshot retains provider references if cancellation fails.
+    await run('customer_memberships', operations.customerMemberships);
+    await run('customer_vouchers', operations.customerVouchers);
     const providerFailures = [];
     try { await run('billing', operations.billing); }
     catch (error) { providerFailures.push({ step: 'billing', error }); }
@@ -134,6 +181,9 @@ export function createAccountDeletionService({ store, operations, encode = encry
       if (!row) {
         const profile = await store.profile(user.id);
         if (!profile) throw new Error('Account profile is unavailable');
+        // Leave the artist signed in if an obligation needs their attention.
+        // This check precedes the durable intent, whose trigger freezes access.
+        await operations.preflight(profile);
         const statusToken = randomBytes(32).toString('base64url');
         const payload = { auth_id: user.id, beautician_id: profile.id, status_token_hash: hashToken(statusToken), billing_reference_hashes: deletionReferenceHashes(profile), snapshot_encrypted: encode({ ...deletionSnapshot(profile,user), status_token: statusToken }) };
         try { row = await store.create(payload); }

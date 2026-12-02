@@ -32,3 +32,4 @@
 @media(max-width:760px){.fl-input-frame input,.fl-input-frame textarea{font-size:16px!important}}
 
 .fl-liquid-indicator *, .fl-effect-overlay *{pointer-events:none!important}
+.fl-toggle input:focus-visible + div{outline:2px solid var(--accent);outline-offset:4px}

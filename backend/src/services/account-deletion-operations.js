@@ -2,8 +2,12 @@ import Stripe from 'stripe';
 import { createHash } from 'node:crypto';
 import { decrypt, isEncrypted } from '../lib/crypto.js';
 import { createAppleConsentService } from './apple-consent.js';
+import { createMembershipBillingService } from '../lib/membership-billing.js';
 export class CleanupReviewRequired extends Error {
   constructor(message) { super(message); this.name = 'CleanupReviewRequired'; }
+}
+export class DeletionActionRequired extends Error {
+  constructor(message, code) { super(message); this.name = 'DeletionActionRequired'; this.code = code; this.status = 409; }
 }
 
 const missingStripe = err => err?.code === 'resource_missing' && err?.statusCode === 404;
@@ -75,9 +79,19 @@ export async function deleteStoredObjects(snapshot, db) {
 
 export function createDeletionOperations(db, { stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null, request = (...args) => fetch(...args), env = process.env,
   appleConsent = createAppleConsentService({ db, env, request }),
+  membershipBilling = createMembershipBillingService({ db, stripe, frontendUrl: env.FRONTEND_URL }),
+  voucherInventory = async ownerId => (await import('./voucher-commerce.js')).voucherDeletionInventory(ownerId, { db }),
+  closeVouchers = async (ownerId, references) => (await import('./voucher-commerce.js')).closeOwnerVoucherCheckouts(ownerId, references),
 } = {}) {
   const manual = (provider, present) => async snapshot => { if (present(snapshot)) throw new CleanupReviewRequired(`${provider} access must be revoked and confirmed`); };
   return {
+    preflight: async profile => {
+      const vouchers = await voucherInventory(profile.id);
+      if (!Array.isArray(vouchers) || vouchers.some(row => row.beautician_id !== profile.id)) throw new Error('Voucher deletion preflight is incomplete');
+      if (vouchers.some(row => row.outstanding_cents > 0)) {
+        throw new DeletionActionRequired('Refund or resolve your remaining online vouchers before deleting your account.', 'voucher_credit_outstanding');
+      }
+    },
     access: async snapshot => {
       const { data, error } = await db.auth.admin.updateUserById(snapshot.auth_id, { ban_duration: '876000h' });
       if (missingAuth(error)) return;
@@ -86,6 +100,14 @@ export function createDeletionOperations(db, { stripe = process.env.STRIPE_SECRE
     },
     business: async (_snapshot, job) => { await checked(db.rpc('erase_deletion_business',{ p_deletion_id: job.id })); },
     billing: snapshot => deleteBilling(snapshot,stripe),
+    customerMemberships: snapshot => membershipBilling.cancelOwnerImmediately(snapshot.beautician_id, snapshot.connections?.memberships || []),
+    customerVouchers: async snapshot => {
+      try { return await closeVouchers(snapshot.beautician_id, snapshot.connections?.vouchers || []); }
+      catch (error) {
+        if (error?.code === 'voucher_credit_outstanding') throw new CleanupReviewRequired('Online voucher credit needs resolution before deletion');
+        throw error;
+      }
+    },
     storage: snapshot => deleteStoredObjects(snapshot,db),
     providers: {
       google: snapshot => revokeGoogle(snapshot.google_calendar_tokens, { request, connected: snapshot.google_calendar_connected }),

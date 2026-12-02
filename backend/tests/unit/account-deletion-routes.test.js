@@ -31,6 +31,12 @@ describe('truthful account endpoints',()=>{
   fake.request.mockRejectedValue(new Error('checkpoint failed'));
   expect((await call('/account',{method:'DELETE',body:'{"confirm":"DELETE"}'})).status).toBe(503);
  });
+ it('shows actionable voucher obligations before any deletion request is saved',async()=>{
+  fake.request.mockRejectedValueOnce(Object.assign(new Error('Voucher credit'),{code:'voucher_credit_outstanding'}));
+  const response=await call('/account',{method:'DELETE',body:'{"confirm":"DELETE"}'});
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({code:'voucher_credit_outstanding',error:'Refund or resolve your remaining online vouchers before deleting your account.'});
+ });
  it('existing deletion blocks profile recreation before any profile lookup',async()=>{
   fake.status.mockResolvedValue({id:'d1',completed:false,status:'pending'});
   const response=await call('/ensure-profile',{method:'POST'});

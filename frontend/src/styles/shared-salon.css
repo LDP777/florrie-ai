@@ -1,0 +1,45 @@
+.shared-salon-page { max-width: 800px; margin: 0 auto; padding: 8px 16px calc(100px + env(safe-area-inset-bottom, 0px)); color: var(--text-primary); }
+.shared-salon-page a { color: var(--accent); }
+.salon-intro { font-size: 14px; line-height: 1.6; margin: 0 0 20px; color: var(--text-secondary); }
+.salon-section { padding: 20px; margin: 16px 0; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-card); }
+.salon-section h2, .salon-heading h2 { font-family: 'Playfair Display', Georgia, serif; font-size: 22px; font-weight: 600; margin: 0 0 12px; }
+.salon-section h3 { font-size: 17px; margin: 0 0 12px; }
+.salon-section h4 { font-size: 14px; margin: 12px 0; }
+.salon-section p { line-height: 1.6; }
+.salon-help, .salon-heading p, .salon-person p { font-size: 13px; color: var(--text-secondary); line-height: 1.55; margin: 5px 0 12px; }
+.salon-toolbar, .salon-heading, .salon-person, .salon-booking { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.salon-toolbar { margin: 18px 0; flex-wrap: wrap; }
+.salon-toolbar .salon-field { flex: 1 1 180px; margin: 0; }
+.salon-heading { margin-top: 24px; align-items: flex-start; }
+.salon-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.salon-tabs, .salon-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.salon-tabs { margin: 8px 0 20px; }
+.salon-field { display: flex; flex-direction: column; gap: 6px; margin: 0 0 16px; min-width: 0; font-size: 13px; font-weight: 600; }
+.salon-field input, .salon-field select, .salon-field textarea { box-sizing: border-box; min-width: 0; width: 100%; min-height: 44px; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font: inherit; font-size: 16px; font-weight: 400; background: var(--bg); color: var(--text-primary); }
+.salon-field input:focus-visible, .salon-field select:focus-visible, .salon-field textarea:focus-visible, .salon-check input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.salon-field textarea { resize: vertical; }
+.salon-form-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 12px; }
+.salon-check { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.5; margin: 16px 0; padding: 10px 0; cursor: pointer; }
+.salon-check input { width: 22px; height: 22px; margin: 0; flex-shrink: 0; accent-color: var(--accent); }
+.salon-check small { display: block; color: var(--text-secondary); font-size: 12px; margin-top: 5px; }
+.salon-resource, .salon-artist-times { border-top: 1px solid var(--border); padding: 8px 0 16px; }
+.salon-resource h4 { display: flex; gap: 12px; flex-wrap: wrap; }
+.salon-resource h4 > span { color: var(--text-secondary); font-size: 12px; font-weight: 400; text-transform: capitalize; }
+.salon-booking { border-left: 3px solid var(--accent); padding: 10px 0 10px 12px; margin: 8px 0; background: var(--bg); border-radius: 0 8px 8px 0; }
+.salon-booking strong, .salon-booking span { display: block; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.salon-booking > div, .salon-person > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.salon-booking span { color: var(--text-secondary); }
+.salon-person { padding: 12px 0; border-top: 1px solid var(--border); }
+.salon-person strong { font-size: 14px; }
+.salon-person p { margin-bottom: 0; }
+.salon-reserve { border-top: 1px solid var(--border); padding-top: 10px; }
+.salon-times { display: flex; flex-wrap: wrap; gap: 8px; }
+.salon-times span { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; background: var(--bg); }
+.salon-alert, .salon-notice { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font-size: 14px; line-height: 1.55; }
+.salon-alert { color: var(--danger, #bb2323); background: var(--danger-bg); }
+.salon-notice { color: var(--success, #386F52); background: var(--success-bg); }
+.salon-invitation { border-color: var(--accent); }
+.salon-copy { margin-top: 18px; padding: 14px; background: var(--bg); border-radius: 12px; }
+.salon-copy input { font-size: 12px; }
+.salon-footer { font-size: 12px; line-height: 1.6; color: var(--text-secondary); margin-top: 24px; }
+@media (max-width: 400px) { .shared-salon-page { padding-left: 12px; padding-right: 12px; } .salon-section { padding: 16px; } .salon-tabs { gap: 6px; } .salon-tabs .fl-btn { padding-inline: 10px; font-size: 12px; } }

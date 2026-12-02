@@ -113,7 +113,7 @@ vi.mock('../../src/middleware/auth.js', () => ({
     next();
   },
 }));
-vi.mock('../../src/services/notifications.js', () => ({ notifyBookingConfirmed: async () => ({}) }));
+vi.mock('../../src/services/notifications.js', () => ({ notifyBookingConfirmed: async () => ({}), sendEmail: async () => { throw new Error('Unexpected email during payment test'); } }));
 vi.mock('../../src/services/push-notifications.js', () => ({ pushBookingConfirmed: async () => {} }));
 vi.mock('../../src/services/stripe-cleanup.js', () => ({ cleanupStripeEvents: async () => ({ deleted: 0 }) }));
 vi.mock('../../src/services/policy-fees.js', () => ({ chargePolicyFee: async () => ({}) }));

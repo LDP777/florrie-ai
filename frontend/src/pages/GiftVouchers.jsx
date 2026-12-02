@@ -13,6 +13,7 @@ import ErrorCard from '../components/ErrorCard.jsx';
 import Icon from '../components/ui/Icon';
 import PageHeader from '../components/ui/PageHeader.jsx';
 import Button from '../components/ui/Button.jsx';
+import VoucherOnlineSales from '../components/VoucherOnlineSales.jsx';
 
 /**
  * Gift Vouchers - Create, send & redeem digital gift vouchers.
@@ -140,7 +141,7 @@ export default function GiftVouchers() {
 
   return (
     <div style={styles.page}>
-      <PageHeader title="Gift Vouchers" subtitle="Create and redeem gift vouchers" />
+      <PageHeader title="Gift Vouchers" subtitle="Sell, create and redeem gift vouchers" />
       {error && <ErrorCard message={error} onDismiss={() => setError(null)} />}
 
       {notice && <p role="status" style={styles.emptyDesc}>{notice}</p>}
@@ -173,7 +174,7 @@ export default function GiftVouchers() {
 
       {/* Tabs */}
       <div style={styles.tabs}>
-        {['active', 'create', 'history'].map(t => (
+        {['active', 'create', 'online', 'history'].map(t => (
           <button
             key={t}
             onClick={() => setTab(t)}
@@ -182,10 +183,12 @@ export default function GiftVouchers() {
               color: tab === t ? 'var(--accent, #92405e)' : 'var(--text-muted, #6B5D54)',
             }}
           >
-            {t === 'active' ? `Active (${active.length})` : t === 'create' ? 'Create' : 'History'}
+            {t === 'active' ? `Active (${active.length})` : t === 'create' ? 'Create' : t === 'online' ? 'Online sales' : 'History'}
           </button>
         ))}
       </div>
+
+      {tab === 'online' && <VoucherOnlineSales vouchers={vouchers} onChanged={loadData} />}
 
       {/* === ACTIVE TAB === */}
       {tab === 'active' && (

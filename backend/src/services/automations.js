@@ -255,10 +255,17 @@ export async function processAftercareFollowups() {
   }
   if (!templates?.length) return { sent: 0, total: 0 };
 
+  // Enabling a care card retires matching legacy templates in the database.
+  // Recheck a template from this batch before using it: a worker may resume
+  // after the owner enabled a card or switched that legacy template off.
   let sent = 0;
   let total = 0;
 
   for (const tpl of templates) {
+    const { data: activeCard, error: cardError } = await supabase.from('aftercare_cards').select('id')
+      .eq('beautician_id', tpl.beautician_id).eq('treatment_id', tpl.treatment_id).eq('auto_send', true).maybeSingle();
+    if (cardError) throw cardError;
+    if (activeCard) continue;
     if (!tpl.message) continue; // nothing to say
     // Find completed appointments for this treatment where aftercare is due.
     // Default 24h matches the column default, so a template saved without one
@@ -316,6 +323,10 @@ export async function processAftercareFollowups() {
       if (existing?.length) continue;
 
       try {
+        const { data: currentTemplates, error: templateError } = await supabase.from('aftercare_messages').select('id')
+          .eq('id', tpl.id).eq('beautician_id', tpl.beautician_id).eq('is_active', true).limit(1);
+        if (templateError) throw templateError;
+        if (!currentTemplates?.length) continue;
         const { delivered, decision, reason } = await gatedSend({
           beautician: tpl.beauticians,
           client: appt.clients,

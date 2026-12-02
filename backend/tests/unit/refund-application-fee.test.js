@@ -82,7 +82,7 @@ vi.mock('@sentry/node', () => ({ captureMessage() {}, captureException() {}, set
 vi.mock('../../src/middleware/auth.js', () => ({
   requireAuth: (req, _res, next) => { req.beautician = { id: 'biz-1' }; next(); },
 }));
-vi.mock('../../src/services/notifications.js', () => ({ notifyBookingConfirmed: async () => ({}) }));
+vi.mock('../../src/services/notifications.js', () => ({ notifyBookingConfirmed: async () => ({}), sendEmail: async () => { throw new Error('Unexpected email during payment test'); } }));
 vi.mock('../../src/services/push-notifications.js', () => ({ pushBookingConfirmed: async () => {} }));
 vi.mock('../../src/services/stripe-cleanup.js', () => ({ cleanupStripeEvents: async () => ({}) }));
 vi.mock('../../src/services/policy-fees.js', () => ({ chargePolicyFee: async () => ({}) }));

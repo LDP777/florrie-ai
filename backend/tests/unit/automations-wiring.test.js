@@ -35,12 +35,13 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 const db = {
-  aftercare_messages: [], aftercare_sends: [], appointments: [],
+  aftercare_messages: [], aftercare_cards: [], aftercare_sends: [], appointments: [],
   rebook_reminders: [], follow_up_sequences: [], follow_up_enrollments: [],
   clients: [], beauticians: [],
 };
 const writes = [];
 let failSequenceRead = false;
+let afterRead = () => {};
 
 // aftercare_messages as 007_all_features.sql actually defines it. `message_text`
 // and `timing_days`, which the old code read, are in no migration, so anything
@@ -66,7 +67,9 @@ function builder(table) {
       writes.push({ table, op: 'update', payload: pending.payload, ids: hit.map(r => r.id) });
       return { data: hit, error: null };
     }
-    return { data: rows(), error: null };
+    const data = rows();
+    afterRead(table);
+    return { data, error: null };
   };
   const b = {
     select() { return b; },
@@ -129,6 +132,7 @@ const client = { id: 'c1', first_name: 'Shauna', phone: '+447700900007', email: 
 const minsAgo = m => new Date(Date.now() - m * 60_000).toISOString();
 
 beforeEach(() => {
+  afterRead = () => {};
   for (const t of Object.keys(db)) db[t] = [];
   writes.length = 0;
   gateCalls.length = 0;
@@ -202,6 +206,26 @@ describe('aftercare follow-ups', () => {
     const result = await automations.processAftercareFollowups();
     expect(result.sent).toBe(1);
     expect(gateCalls[0].body).toContain('keep them dry');
+  });
+
+  it('does not send the legacy message when this treatment has an automatic care card', async () => {
+    db.aftercare_cards.push({ id: 'card1', beautician_id: 'b1', treatment_id: 't1', auto_send: true });
+    expect((await automations.processAftercareFollowups()).sent).toBe(0);
+    expect(gateCalls).toHaveLength(0);
+  });
+
+  it('keeps the old message when another artist has a care card', async () => {
+    db.aftercare_cards.push({ id: 'card1', beautician_id: 'b2', treatment_id: 't1', auto_send: true });
+    expect((await automations.processAftercareFollowups()).sent).toBe(1);
+  });
+
+  it('drops an already loaded legacy batch if a card retires its template before sending', async () => {
+    afterRead = table => {
+      if (table === 'aftercare_sends') db.aftercare_messages[0].is_active = false;
+    };
+    expect((await automations.processAftercareFollowups()).sent).toBe(0);
+    expect(gateCalls).toHaveLength(0); expect(sentSms).toHaveLength(0);
+    expect(db.aftercare_sends).toHaveLength(0);
   });
 
   it('names only real columns of aftercare_messages', () => {

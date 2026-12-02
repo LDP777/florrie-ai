@@ -88,6 +88,10 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
         working-directory: frontend
       - run: node frontend/scripts/check-ai-permission.mjs
+      - run: npm run check:more-commerce --workspace frontend
+      - run: node frontend/scripts/check-voucher-commerce.mjs
+        env:
+          BROWSER: webkit
       - run: node frontend/scripts/check-native-auth-ui.mjs
       - run: npm run check:voice:browser --workspace frontend
       - run: node scripts/check-password-recovery.mjs

@@ -1,5 +1,6 @@
 import UnavailableTool from './components/UnavailableTool.jsx';
 import './styles/ai-permission.css';
+import './styles/shared-salon.css';
 import { AiPermissionProvider } from './contexts/AiPermissionContext.jsx';
 import AiDataPermission from './components/AiDataPermission.jsx';
 import './styles/client-privacy.css';
@@ -24,6 +25,7 @@ import { CoachProvider } from './contexts/CoachContext.jsx';
 import { isIOSNative } from './lib/platform.js';
 import { hapticTap } from './lib/native.js';
 import { startAuthStartup } from './lib/auth-startup.js';
+import { salonInviteFromLocation, salonInvitePath, readSalonInvite } from './lib/salon-invite-return.js';
 import Button from './components/ui/Button.jsx';
 import Icon, { iconName } from './components/ui/Icon';
 
@@ -47,6 +49,9 @@ const Treatments = lazy(() => import('./pages/Treatments.jsx'));
 const Settings = lazy(() => import('./pages/Settings.jsx'));
 const SetupHub = lazy(() => import('./pages/SetupHub.jsx'));
 const Team = lazy(() => import('./pages/Team.jsx'));
+const SharedSalon = lazy(() => import('./pages/SharedSalon.jsx'));
+const PublicMembership = lazy(() => import('./pages/PublicMembership.jsx'));
+const GiftVoucherShop = lazy(() => import('./pages/GiftVoucherShop.jsx'));
 const Insights = lazy(() => import('./pages/Insights.jsx'));
 const Analytics = lazy(() => import('./pages/Analytics.jsx'));
 // Waitlist removed , use WaitlistPro (/waitlist-pro) instead
@@ -280,6 +285,9 @@ const PUBLIC_ROUTES = [
   ['/training/:slug', TrainingCatalogue],
   ['/training/:slug/:courseId', TrainingBooking],
   ['/form/:token', ConsultationFormPublic],
+  ['/memberships/manage', PublicMembership],
+  ['/memberships/:planId', PublicMembership],
+  ['/gift-vouchers/:slug', GiftVoucherShop],
   ['/privacy', PrivacyPolicy],
   ['/support', Support],
   ['/terms', TermsPage],
@@ -432,6 +440,8 @@ function OwnerApp() {
   }
 
   if (!session) {
+    const salonInvite = salonInviteFromLocation(location);
+    if (salonInvite) return <Navigate to="/login" state={{ salonInvite }} replace />;
     // All unauthenticated root hits → static landing.html (faster load, better SEO, single source of truth)
     if (isLandingRoute) {
       // Native app has no marketing site bundled -> go straight to login.
@@ -488,6 +498,13 @@ function OwnerApp() {
         />
       </Suspense>
     );
+  }
+
+  // OAuth returns to the app root (or Today in the native shell). Restore only
+  // an explicitly saved salon invitation after account/onboarding checks.
+  const salonInviteReturn = salonInvitePath(location.state?.salonInvite) || readSalonInvite();
+  if (salonInviteReturn && ['/', '/today', '/login'].includes(location.pathname)) {
+    return <Navigate to={salonInviteReturn} replace />;
   }
 
   // Authenticated app
@@ -597,6 +614,7 @@ function OwnerApp() {
             <Route path="/settings" element={<Settings supabase={supabase} onLogout={async () => { if (supabase) await supabase.auth.signOut(); setSession(null); }} />} />
             <Route path="/setup" element={<SetupHub />} />
             <Route path="/team" element={<PlanGate feature="team_management"><Team /></PlanGate>} />
+            <Route path="/salon" element={<SharedSalon />} />
             <Route path="/insights" element={<Insights />} />
             <Route path="/analytics" element={<Analytics />} />
             <Route path="/waitlist" element={<Navigate to="/waitlist-pro" replace />} />

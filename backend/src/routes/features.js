@@ -833,9 +833,9 @@ router.patch('/gift-vouchers/:id', requireAuth, async (req, res) => {
   // Never accept an arbitrary client/appointment from the service-key caller.
   if (!await requireOwned(req, res, [{ table: 'clients', id: req.body.used_by_client_id }, { table: 'appointments', id: req.body.appointment_id }])) return;
   if (req.body.action === 'cancel') {
-    const { data, error } = await supabase.from('gift_vouchers').update({ status: 'cancelled' }).eq('id', req.params.id).eq('beautician_id', req.beautician.id).eq('status', 'active').select().maybeSingle();
+    const { data, error } = await supabase.from('gift_vouchers').update({ status: 'cancelled' }).eq('id', req.params.id).eq('beautician_id', req.beautician.id).is('purchase_order_id', null).eq('status', 'active').select().maybeSingle();
     if (error) return res.status(503).json({ error: 'Could not cancel this voucher.' });
-    if (!data) return res.status(409).json({ error: 'This voucher has changed. Refresh and try again.' });
+    if (!data) return res.status(409).json({ error: 'Online vouchers must be refunded from Online sales. Otherwise, refresh this voucher and try again.' });
     return res.json({ giftVoucher: data });
   }
   const { amount_cents, expected_remaining_cents, request_id } = req.body;
@@ -850,9 +850,9 @@ router.patch('/gift-vouchers/:id', requireAuth, async (req, res) => {
 
 // Keep the voucher record and its balance history when cancelling.
 router.delete('/gift-vouchers/:id', requireAuth, async (req, res) => {
-  const { data, error } = await supabase.from('gift_vouchers').update({ status: 'cancelled' }).eq('id', req.params.id).eq('beautician_id', req.beautician.id).eq('status', 'active').select('id').maybeSingle();
+  const { data, error } = await supabase.from('gift_vouchers').update({ status: 'cancelled' }).eq('id', req.params.id).eq('beautician_id', req.beautician.id).is('purchase_order_id', null).eq('status', 'active').select('id').maybeSingle();
   if (error) return res.status(503).json({ error: 'Could not cancel this voucher.' });
-  if (!data) return res.status(404).json({ error: 'Active voucher not found.' });
+  if (!data) return res.status(409).json({ error: 'Online vouchers must be refunded from Online sales. Otherwise, refresh this voucher and try again.' });
   res.json({ success: true });
 });
 

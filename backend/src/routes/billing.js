@@ -6,6 +6,7 @@ import { supabase } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 import logger from '../lib/logger.js';
 import { verifyWebhook } from '../lib/stripe-webhook-secret.js';
+import { handleMembershipBillingEvent } from './membership-billing.js';
 import { internalStatusFor, isCardlessDraft } from '../lib/subscription-status.js';
 import { teamSeatQuantity } from '../lib/team-seats.js';
 import { handleDunningEvent } from '../services/dunning.js';
@@ -522,6 +523,7 @@ export async function handleBillingEvent(event, res) {
   let claim;
   try {
     if (await discardDeletedAccountEvent(event)) return res.json({ received: true, account_deleted: true });
+    if (await handleMembershipBillingEvent(event)) return res.json({ received: true });
     claim = await claimBillingEvent(event);
     if (claim.duplicate) return res.json({ received: true, duplicate: true });
   } catch (error) {

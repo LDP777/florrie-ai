@@ -1,0 +1,132 @@
+import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
+
+const db = new PGlite();
+await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
+CREATE SCHEMA auth; CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+CREATE TABLE beauticians(id uuid PRIMARY KEY,auth_id uuid,booking_policy jsonb);
+CREATE TABLE account_deletions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),beautician_id uuid);
+CREATE TABLE treatments(id uuid PRIMARY KEY,beautician_id uuid);
+CREATE TABLE clients(id uuid PRIMARY KEY,beautician_id uuid);
+CREATE TABLE appointments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),beautician_id uuid,client_id uuid,treatment_id uuid,status text,price_cents integer,discount_cents integer,discount_meta jsonb,deposit_paid boolean,deposit_status text,deposit_amount_cents integer,deposit_cents integer,payment_type text,late_cancel_charged boolean,policy_snapshot jsonb);
+CREATE TABLE transactions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),beautician_id uuid REFERENCES beauticians ON DELETE CASCADE,appointment_id uuid,amount_cents integer NOT NULL,type text,status text,stripe_payment_intent_id text,stripe_charge_id text,payment_method text,description text,created_at timestamptz DEFAULT now(),tax_year text);
+CREATE UNIQUE INDEX receipt ON transactions(stripe_payment_intent_id) WHERE type='payment';
+CREATE TABLE gift_vouchers(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),beautician_id uuid REFERENCES beauticians ON DELETE CASCADE,code text,amount_cents integer,remaining_cents integer,purchaser_name text,purchaser_email text,recipient_name text,recipient_email text,message text,status text,purchased_at timestamptz,expires_at timestamptz,redeemed_at timestamptz);
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+`);
+for (const file of ['20261201232341_voucher_balance_integrity.sql', '20261202005346_gift_voucher_commerce.sql']) await db.exec(await readFile(new URL(`../../supabase/migrations/${file}`, import.meta.url), 'utf8'));
+const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+await db.query('INSERT INTO beauticians(id,auth_id) VALUES($1,$1),($2,$2)', [id(1), id(2)]);
+const row = async (table, key) => (await db.query(`SELECT * FROM ${table} WHERE id=$1`, [key])).rows[0];
+async function order(n, amount = 5000, owner = id(1), sameEmail = false) {
+  await db.query(`INSERT INTO gift_voucher_orders(id,beautician_id,token_hash,input_hash,booking_slug,business_name,stripe_account_id,type,amount_cents,expires_months,purchaser_name,purchaser_email,recipient_name,recipient_email,checkout_payload)
+   VALUES($1,$2,repeat('a',64),repeat('b',64),'fictional-salon','Fictional Salon','acct_test','amount',$3,6,'Buyer','buyer@example.test','Recipient',$4,'{}')`, [id(n), owner, amount, sameEmail ? 'buyer@example.test' : 'recipient@example.test']);
+  await db.query('SELECT * FROM attach_gift_voucher_checkout($1,$2,$3)', [id(n), `cs_${n}`, 'https://checkout.stripe.com/test']);
+}
+const settle = (n, refund = 0, amount = 5000, owner = id(1)) => db.query('SELECT * FROM settle_gift_voucher_order($1,$2,$3,$4,$5,$6,$7,$8)', [id(n), owner, `cs_${n}`, `pi_${n}`, `ch_${n}`, amount, refund, new Date().toISOString()]);
+const balance = async n => row('gift_vouchers', (await row('gift_voucher_orders', id(n))).voucher_id);
+const refund = (n, owner = id(1)) => db.query('SELECT * FROM prepare_gift_voucher_refund($1,$2)', [id(n), owner]);
+const redeem = async (n, amount, request) => db.query('SELECT * FROM redeem_gift_voucher($1,$2,$3,$4,$5)', [id(1), (await balance(n)).id, amount, (await balance(n)).remaining_cents, id(request)]);
+
+await order(10);
+assert.equal((await row('gift_voucher_orders', id(10))).checkout_payload, null, 'attached checkouts discard the bearer return URL');
+for (const args of [[10, 0, 1], [10, 0, 5000, id(2)]]) await assert.rejects(settle(...args), /mismatch/);
+await assert.rejects(db.query('SELECT * FROM attach_gift_voucher_checkout($1,$2,$3)', [id(10), 'cs_other', null]), /mismatch/);
+assert.equal((await db.query('SELECT count(*)::int n FROM gift_vouchers')).rows[0].n, 0);
+await Promise.all([settle(10), settle(10), settle(10)]);
+assert.equal((await db.query("SELECT count(*)::int n FROM transactions WHERE stripe_payment_intent_id='pi_10'")).rows[0].n, 1);
+assert.equal((await db.query('SELECT count(*)::int n FROM gift_vouchers')).rows[0].n, 1);
+assert.equal((await db.query('SELECT count(*)::int n FROM gift_voucher_deliveries WHERE order_id=$1', [id(10)])).rows[0].n, 2);
+await assert.rejects(db.query('DELETE FROM beauticians WHERE id=$1', [id(1)]), /gift_voucher_credit_outstanding/);
+
+await assert.rejects(refund(10, id(2)), /not found/);
+await redeem(10, 1000, 101);
+await assert.rejects(refund(10), /completely unused/);
+await settle(10, 500); await settle(10, 200); await settle(10, 500);
+assert.equal((await balance(10)).remaining_cents, 3500);
+assert.equal((await row('gift_voucher_orders', id(10))).refunded_cents, 500);
+assert.equal((await db.query("SELECT sum(amount_cents)::int total FROM transactions WHERE stripe_payment_intent_id='pi_10'")).rows[0].total, 4500);
+
+await order(11); await settle(11); await Promise.all([refund(11), refund(11)]);
+assert.equal((await balance(11)).status, 'cancelled');
+await assert.rejects(redeem(11, 1000, 102), /changed/);
+await settle(11, 5000); await settle(11, 5000);
+assert.equal((await row('gift_voucher_orders', id(11))).status, 'refunded');
+assert.equal((await balance(11)).remaining_cents, 0);
+assert.equal((await db.query("SELECT count(*)::int n,sum(amount_cents)::int total FROM transactions WHERE stripe_payment_intent_id='pi_11'")).rows[0].n, 2);
+assert.equal((await db.query("SELECT sum(amount_cents)::int total FROM transactions WHERE stripe_payment_intent_id='pi_11'")).rows[0].total, 0);
+assert.equal((await db.query("SELECT count(*)::int n FROM gift_voucher_deliveries WHERE order_id=$1 AND status='skipped'", [id(11)])).rows[0].n, 2);
+
+await order(12); await settle(12, 5000);
+assert.equal((await balance(12)).status, 'cancelled', 'a refund that arrives before checkout creates no spendable voucher');
+await order(13, 4321);
+await db.exec('ALTER TABLE transactions ADD CONSTRAINT simulate_ledger_failure CHECK(amount_cents<>4321)');
+await assert.rejects(settle(13, 0, 4321), /simulate_ledger_failure/);
+assert.equal((await row('gift_voucher_orders', id(13))).voucher_id, null, 'issuance rolls back with money insert');
+assert.equal((await db.query('SELECT count(*)::int n FROM gift_voucher_deliveries WHERE order_id=$1', [id(13)])).rows[0].n, 0);
+await db.exec('ALTER TABLE transactions DROP CONSTRAINT simulate_ledger_failure');
+
+await order(14, 5000, id(1), true); await settle(14);
+const deliveries = (await db.query('SELECT * FROM gift_voucher_deliveries WHERE order_id=$1', [id(14)])).rows;
+assert.equal(deliveries.length, 1, 'the same buyer/recipient address gets one email');
+const deliveryId = deliveries[0].id;
+const claims = await Promise.all([db.query('SELECT * FROM claim_gift_voucher_delivery($1,$2)', [deliveryId, id(501)]), db.query('SELECT * FROM claim_gift_voucher_delivery($1,$2)', [deliveryId, id(502)])]);
+assert.equal(claims.reduce((n, r) => n + r.rows.length, 0), 1, 'workers claim a delivery once');
+const claimed = claims.flatMap(r => r.rows)[0], payload = { mail: { to: 'recipient@example.test', text: 'Fictional voucher' }, balance_cents: 5000 };
+await assert.rejects(db.query('SELECT * FROM begin_gift_voucher_delivery($1,$2,$3)', [deliveryId, id(999), payload]), /lease expired/);
+await db.query("UPDATE gift_voucher_deliveries SET lease_until=now()-interval '1 second' WHERE id=$1", [deliveryId]);
+await assert.rejects(db.query('SELECT * FROM begin_gift_voucher_delivery($1,$2,$3)', [deliveryId, claimed.lease_token, payload]), /lease expired/);
+await db.query("UPDATE gift_voucher_deliveries SET lease_until=now()+interval '2 minutes' WHERE id=$1", [deliveryId]);
+await db.query('SELECT * FROM begin_gift_voucher_delivery($1,$2,$3)', [deliveryId, claimed.lease_token, payload]);
+await db.query('SELECT * FROM begin_gift_voucher_delivery($1,$2,$3)', [deliveryId, claimed.lease_token, { ...payload, mail: { text: 'Changed' } }]);
+assert.deepEqual((await row('gift_voucher_deliveries', deliveryId)).payload, payload, 'begin freezes email data across retry');
+await assert.rejects(db.query('SELECT retry_gift_voucher_delivery($1,$2,true)', [id(14), id(1)]), /progress/);
+await db.query("UPDATE gift_voucher_deliveries SET lease_until=now()-interval '1 second',first_attempt_at=now()-interval '24 hours' WHERE id=$1", [deliveryId]);
+assert.equal((await db.query('SELECT * FROM claim_gift_voucher_delivery($1,$2)', [deliveryId, id(503)])).rows.length, 0);
+assert.equal((await row('gift_voucher_deliveries', deliveryId)).status, 'needs_review');
+await assert.rejects(db.query('SELECT retry_gift_voucher_delivery($1,$2,false)', [id(14), id(1)]), /Confirm/);
+await assert.rejects(db.query('SELECT retry_gift_voucher_delivery($1,$2,true)', [id(14), id(2)]), /unavailable/);
+await db.query('SELECT retry_gift_voucher_delivery($1,$2,true)', [id(14), id(1)]);
+assert.equal((await row('gift_voucher_deliveries', deliveryId)).generation, 1);
+assert.equal((await row('gift_voucher_deliveries', deliveryId)).first_attempt_at, null);
+const reClaim = (await db.query('SELECT * FROM claim_gift_voucher_delivery($1,$2)', [deliveryId, id(504)])).rows[0];
+await db.query("UPDATE gift_voucher_deliveries SET first_attempt_at=now()-interval '24 hours' WHERE id=$1", [deliveryId]);
+assert.equal((await db.query('SELECT * FROM begin_gift_voucher_delivery($1,$2,$3)', [deliveryId, reClaim.lease_token, payload])).rows.length, 0, 'begin refuses a retry ageing beyond the provider window after claim');
+assert.equal((await row('gift_voucher_deliveries', deliveryId)).status, 'needs_review');
+await db.query('SELECT retry_gift_voucher_delivery($1,$2,true)', [id(14), id(1)]);
+const oldDelivery = (await db.query('SELECT id FROM gift_voucher_deliveries WHERE order_id=$1 LIMIT 1', [id(11)])).rows[0].id;
+await db.query("UPDATE gift_voucher_deliveries SET status='sent',payload=$2,first_attempt_at=now()-interval '91 days' WHERE id=$1", [oldDelivery, payload]);
+await db.query("UPDATE gift_voucher_deliveries SET payload=NULL WHERE status IN ('sent','skipped','needs_review') AND first_attempt_at<now()-interval '90 days'");
+assert.equal((await row('gift_voucher_deliveries', oldDelivery)).payload, null);
+assert.equal((await row('gift_voucher_deliveries', oldDelivery)).status, 'sent');
+assert.equal((await db.query('SELECT * FROM claim_gift_voucher_delivery($1,$2)', [oldDelivery, id(505)])).rows.length, 0, 'pruning email content preserves delivery dedupe');
+
+for (const role of ['anon', 'authenticated']) {
+  await db.exec(`SET ROLE ${role}`);
+  for (const table of ['gift_voucher_shops', 'gift_voucher_orders', 'gift_voucher_deliveries']) await assert.rejects(db.query(`SELECT * FROM ${table}`), /permission denied/);
+  await assert.rejects(settle(10), /permission denied/);
+  await assert.rejects(refund(10), /permission denied/);
+  await assert.rejects(db.query("UPDATE gift_vouchers SET remaining_cents=5000,status='active'"), /permission denied/);
+  await assert.rejects(db.query("INSERT INTO gift_vouchers(beautician_id,code,amount_cents,remaining_cents) VALUES($1,'forged',5000,5000)", [id(1)]), /permission denied/);
+  await db.exec('RESET ROLE');
+}
+await order(15);
+await db.query('SELECT * FROM settle_gift_voucher_order($1,$2,$3,$4,$5,5000,0,$6)', [id(15), id(1), 'cs_15', 'pi_15', 'ch_15', '2026-04-05T23:30:00Z']);
+const sale = (await db.query("SELECT * FROM transactions WHERE stripe_payment_intent_id='pi_15'")).rows[0];
+assert.equal(sale.created_at.toISOString(), '2026-04-05T23:30:00.000Z', 'delayed webhook preserves the provider payment time');
+assert.equal(sale.tax_year, '2026-27', 'UK 6 April tax boundary uses local time');
+await order(20, 5000, id(2)); await settle(20, 0, 5000, id(2));
+await assert.rejects(db.query('DELETE FROM beauticians WHERE id=$1', [id(1)]), /gift_voucher_recovery_pending/);
+await db.query('INSERT INTO account_deletions(beautician_id) VALUES($1)', [id(1)]);
+await assert.rejects(order(30), /gift_voucher_account_closing/);
+const pendingDelivery = (await db.query('SELECT id FROM gift_voucher_deliveries WHERE order_id=$1', [id(14)])).rows[0];
+assert.equal((await db.query('SELECT * FROM claim_gift_voucher_delivery($1,$2)', [pendingDelivery.id, id(700)])).rows.length, 0);
+assert.equal((await row('gift_voucher_deliveries', pendingDelivery.id)).status, 'skipped', 'account closure stops queued customer email');
+await settle(10, 5000); await settle(14, 5000); await settle(15, 5000);
+await db.query("UPDATE gift_voucher_orders SET status='expired' WHERE id=$1", [id(13)]);
+await db.query('DELETE FROM beauticians WHERE id=$1', [id(1)]);
+assert.equal((await db.query('SELECT count(*)::int n FROM gift_voucher_orders')).rows[0].n, 1);
+assert.equal((await db.query('SELECT count(*)::int n FROM gift_vouchers')).rows[0].n, 1);
+await db.close();
+console.log('PASS: voucher ownership, atomic issuance/ledger/outbox, webhook replay, payment mismatch, refund/redeem exclusion, partial and early refunds, delivery leases/window, explicit resend, API grants and deletion isolation');

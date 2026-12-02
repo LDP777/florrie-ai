@@ -1,4 +1,7 @@
 import { protectContentDrafts } from '../services/content-draft-privacy.js';
+import { processAftercareCards } from '../services/aftercare-cards.js';
+import { processGiftVoucherCommerce } from '../services/voucher-commerce.js';
+import { processMembershipBilling } from '../routes/membership-billing.js';
 import { processReviewRequests, scheduleCompletedReviewVisits } from '../services/review-requests.js';
 import { processWhatsAppBusinessApp } from '../services/whatsapp-business-app.js';
 import { processConnectedEmails } from '../services/email-connections.js';
@@ -89,6 +92,9 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 export const JOBS = [
+  { name: 'customer-membership-billing', description: 'reconcile customer membership payments and expired checkouts', intervalMs: 5 * MINUTE, leaseMs: 10 * MINUTE, handler: processMembershipBilling },
+  { name: 'gift-voucher-commerce', description: 'confirm paid vouchers and retry their receipts', intervalMs: MINUTE, leaseMs: 5 * MINUTE, handler: processGiftVoucherCommerce },
+  { name: 'aftercare-cards', description: 'email artist-approved care guidance after completed visits', intervalMs: 5 * MINUTE, handler: processAftercareCards },
   { name: 'content-draft-privacy', description: 'move unpublished Content images to verified private storage', intervalMs: HOUR, startupDelayMs: 3 * MINUTE, leaseMs: 10 * MINUTE, handler: protectContentDrafts },
   { name: 'billing-notices', description: 'check upcoming Stripe charges and retry billing notices', intervalMs: HOUR, startupDelayMs: 2 * MINUTE, leaseMs: 15 * MINUTE, handler: processBillingNotices },
   { name: 'content-v2-opportunities', description: 'prepare the next week and new permitted opportunities after the owner has started Content', intervalMs: HOUR, leaseMs: 10 * MINUTE, startupDelayMs: 2 * MINUTE, handler: prepareContentOpportunities },

@@ -1,5 +1,6 @@
 import { treatmentBalanceBeforeDeposit } from '../lib/money-guards.js';
 import { voucherAppliesTo } from '../lib/gift-vouchers.js';
+import { findVerifiedBillingMembership } from './membership-billing.js';
 import { loadDateHours, hoursForDate } from '../lib/date-working-hours.js';
 import { effectiveHours } from '../lib/effective-hours.js';
 import { readCancellationPaymentReceipt, collectedFeeText } from '../services/cancellation-payment-status.js';
@@ -3392,7 +3393,7 @@ router.get('/:slug/consultation-form/:formId', async (req, res) => {
  * Returns membership info so the booking page can show a "Member" badge and notify the beautician.
  */
 router.post('/:slug/check-member', requireBookingIdentity, async (req, res) => {
-  const { email } = req.body;
+  const email = req.bookingIdentity.email;
 
   const { data: beautician } = await supabase
     .from('beauticians')
@@ -3401,6 +3402,13 @@ router.post('/:slug/check-member', requireBookingIdentity, async (req, res) => {
     .single();
 
   if (!beautician) return res.json({ is_member: false });
+
+  try {
+    const paidMembership = await findVerifiedBillingMembership({ beauticianId: beautician.id, email });
+    if (paidMembership) return res.json({ is_member: true, plan_name: paidMembership.name });
+  } catch {
+    return res.status(503).json({ error: 'Membership could not be checked. Please try again.' });
+  }
 
   const { data: client, error: identityError } = await supabase.from('clients')
     .select('id, first_name').eq('beautician_id', beautician.id)

@@ -34,6 +34,8 @@ import { internalStatusFor, isCardlessDraft } from '../lib/subscription-status.j
 import { subscriptionPeriodEnd } from '../lib/stripe-billing-period.js';
 import { handleDunningEvent } from '../services/dunning.js';
 import { teamSeatQuantity } from '../lib/team-seats.js';
+import { handleGiftVoucherEvent } from '../services/voucher-commerce.js';
+import { handleMembershipBillingEvent } from './membership-billing.js';
 
 const router = Router();
 const stripe = process.env.STRIPE_SECRET_KEY
@@ -171,10 +173,11 @@ router.get('/connect/status', requireAuth, requireStripe, async (req, res) => {
 
     // Sync our DB if the status has changed
     if (complete !== req.beautician.stripe_onboarding_complete) {
-      await supabase
+      const { error: syncError } = await supabase
         .from('beauticians')
         .update({ stripe_onboarding_complete: complete })
         .eq('id', req.beautician.id);
+      if (syncError) throw syncError;
     }
 
     res.json({
@@ -188,10 +191,11 @@ router.get('/connect/status', requireAuth, requireStripe, async (req, res) => {
     // Stale or test-mode account ID — clear it so they can re-onboard with the live key
     if (err?.raw?.code === 'account_invalid' || err?.statusCode === 404 || err?.message?.includes('No such account')) {
       logger.warn({ accountId }, 'Stripe account not found — clearing stale account ID');
-      await supabase
+      const { error: clearError } = await supabase
         .from('beauticians')
         .update({ stripe_account_id: null, stripe_onboarding_complete: false })
-        .eq('id', req.beautician.id);
+        .eq('id', req.beautician.id).eq('stripe_account_id', accountId);
+      if (clearError) return res.status(409).json({ error: 'This payment account still has customer commitments. Resolve them before changing the connection.' });
       return res.json({ connected: false, onboarding_complete: false, stale: true });
     }
     logger.error({ err }, 'Stripe status error');
@@ -1343,6 +1347,17 @@ router.post('/webhook', async (req, res) => {
     if (await discardDeletedAccountEvent(event)) return res.json({ received: true, account_deleted: true });
   } catch (error) {
     logger.error({ eventId: event.id }, 'Account deletion guard unavailable');
+    return res.status(503).json({ received: true, processed: false });
+  }
+
+  // Customer purchases have their own durable claims and must never update
+  // the artist's Florrie subscription through the platform billing handler.
+  try {
+    if (await handleGiftVoucherEvent(event) || await handleMembershipBillingEvent(event)) {
+      return res.json({ received: true });
+    }
+  } catch (error) {
+    logger.error({ eventId: event.id, code: error?.code }, 'Customer purchase event needs retry');
     return res.status(503).json({ received: true, processed: false });
   }
 
