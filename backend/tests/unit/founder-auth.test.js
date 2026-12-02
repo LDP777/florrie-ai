@@ -66,7 +66,7 @@ describe('private founder authorization', () => {
     const f = fixture(); const result = await f.call({ claims });
     expect(result.res.statusCode).toBe(401); expect(f.audit).not.toHaveBeenCalled();
   });
-  it.each([{ status: 401 }, { status: 403 }, { status: 400, code: 'bad_jwt' }, { code: 'user_not_found' }])('returns 401 for authoritative invalid Auth responses: %j', async error => {
+  it.each([{ status: 401 }, { status: 403 }, { status: 400, code: 'bad_jwt' }, { code: 'user_not_found' }, { status: 400, name: 'AuthSessionMissingError' }])('returns 401 for authoritative invalid Auth responses: %j', async error => {
     const f = fixture(); f.auth.getUser.mockResolvedValue({ data: {}, error });
     expect((await f.call()).res.statusCode).toBe(401); expect(f.audit).not.toHaveBeenCalled();
   });

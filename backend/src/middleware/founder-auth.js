@@ -33,7 +33,9 @@ export function createFounderAuth({ auth = supabaseAnon.auth, audit = createFoun
       try {
         // Deliberately bypass req.user, salon middleware and every auth cache.
         const { data, error } = await auth.getUser(token);
-        if (error) return error.status === 401 || error.status === 403 || INVALID_AUTH_CODES.has(error.code) ? denied() : unavailable();
+        // Supabase also represents a revoked session as this SDK error with
+        // status 400 and no code. It is a sign-in failure, not an Auth outage.
+        if (error) return error.status === 401 || error.status === 403 || error.name === 'AuthSessionMissingError' || INVALID_AUTH_CODES.has(error.code) ? denied() : unavailable();
         const user = data?.user;
         if (!user || !isFounderUuid(user.id)) return denied();
         const sessionId = verifiedSession(token, user.id, now);
