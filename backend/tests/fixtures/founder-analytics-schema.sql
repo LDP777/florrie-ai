@@ -1,8 +1,8 @@
 -- Minimal schemas mirror the production column types used by the aggregate migration.
 CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
 CREATE SCHEMA auth; GRANT USAGE ON SCHEMA public,auth TO anon,authenticated,service_role;
-CREATE TABLE auth.users(id uuid PRIMARY KEY,email varchar,created_at timestamptz,last_sign_in_at timestamptz,deleted_at timestamptz,encrypted_password text);
-CREATE TABLE public.founder_account_labels(auth_user_id uuid PRIMARY KEY REFERENCES auth.users(id),kind text CHECK(kind IN('internal','customer')),updated_at timestamptz DEFAULT now());
+CREATE TABLE auth.users(id uuid PRIMARY KEY,email varchar,created_at timestamptz,last_sign_in_at timestamptz,deleted_at timestamptz,encrypted_password text,banned_until timestamptz,raw_user_meta_data jsonb DEFAULT '{}');
+CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid REFERENCES auth.users(id),not_after timestamptz);
 CREATE TABLE public.beauticians(id uuid,auth_id uuid,first_name text,last_name text,business_name text,created_at timestamp with time zone,owner_access_approved boolean,subscription_status text,subscription_plan text,onboarded boolean,onboarding_completed_at timestamp with time zone,currency text,stripe_customer_id text,subscription_stripe_id text,working_hours jsonb,booking_slug text,stripe_onboarding_complete boolean,stripe_account_id text,whatsapp_connected boolean,whatsapp_phone_id text,twilio_wa_sender text,whatsapp_pending_activation boolean,whatsapp_retry_exhausted boolean,instagram_page_id text,instagram_page_token text,instagram_token_expires_at timestamp with time zone,google_calendar_connected boolean,sms_enabled boolean,auto_reply_enabled boolean,UNIQUE(auth_id));
 CREATE TABLE public.clients(id uuid,beautician_id uuid,created_at timestamp with time zone,deleted_at timestamp with time zone,notes text);
 CREATE TABLE public.treatments(id uuid,beautician_id uuid,is_active boolean,booking_enabled boolean,price_cents integer,duration_minutes integer);
@@ -31,4 +31,8 @@ CREATE TABLE public.gift_voucher_deliveries(id uuid,order_id uuid,created_at tim
 CREATE TABLE public.job_runs(job_name text,last_started_at timestamp with time zone,last_success_at timestamp with time zone,consecutive_failures integer,last_error text);
 CREATE TABLE public.transactions(id uuid,beautician_id uuid,appointment_id uuid,stripe_payment_intent_id text,amount_cents integer,type text,status text,created_at timestamp with time zone,payment_method text);
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO service_role;
-ALTER TABLE public.founder_account_labels ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE public.waitlist_signups(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),email text,name text,source text,signed_up_at timestamptz,marketing_consent_at timestamptz,unsubscribed_at timestamptz,is_test boolean NOT NULL DEFAULT false,welcome_status text,welcome_sent_at timestamptz,unsubscribe_token uuid DEFAULT gen_random_uuid(),welcome_claim uuid);
+CREATE TABLE public.signup_waitlist(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),email text,source text,created_at timestamptz);
+ALTER TABLE public.waitlist_signups ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.signup_waitlist ENABLE ROW LEVEL SECURITY;

@@ -150,9 +150,30 @@ export function createFounderAnalyticsService({ db, stripe = null, now = () => n
     return { generated: current.toISOString(), range: founderRange(options,current), internal: options.includeInternal === true };
   }
   const params = (ctx, authId = null) => ({ p_start: ctx.range.start_at,p_end:ctx.range.end_at,p_now:ctx.generated,p_include_internal:ctx.internal,p_auth_id:authId });
+  function waitlistSummary(value) {
+    const keys = ['total','active','unsubscribed','no_consent','new','previous_new'];
+    if (!value || keys.some(key => !Number.isSafeInteger(value[key]) || value[key] < 0)
+      || value.total !== value.active + value.unsubscribed + value.no_consent) throw new FounderAnalyticsError('Waitlist counts could not be verified.');
+    return Object.fromEntries(keys.map(key => [key,value[key]]));
+  }
+  async function waitlist(options={}) {
+    const ctx=context(options), exporting=options.export===true;
+    const page=exporting?1:Number(options.page??1), limit=exporting?10000:Number(options.limit??25);
+    const status=options.status??'active', search=options.search??'';
+    if (!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(limit)||limit<1||limit>(exporting?10000:100)
+      ||typeof search!=='string'||search.length>160||!['all','active','unsubscribed','no_consent'].includes(status)) throw new FounderAnalyticsError('Choose valid waitlist filters.',400,'invalid_filter');
+    const {p_auth_id,...args}=params(ctx);
+    const result=await rpc('founder_launch_waitlist',{...args,p_search:search.trim(),p_status:status,p_page:page,p_limit:limit});
+    if (!Array.isArray(result.items)||!Number.isSafeInteger(result.total)||result.total<0) throw new FounderAnalyticsError('The waitlist returned an incomplete result.');
+    if (exporting&&result.total>10000) throw new FounderAnalyticsError('Narrow the export filters.',413,'export_too_large');
+    const fields=['id','email','name','source','signed_up_at','marketing_consent_at','unsubscribed_at','is_test','welcome_status','welcome_sent_at','origin','status'];
+    if(result.items.some(row=>!row||typeof row.email!=='string'||!['active','unsubscribed','no_consent'].includes(row.status))) throw new FounderAnalyticsError('The waitlist returned an incomplete row.');
+    return {generated_at:ctx.generated,range:ctx.range,summary:waitlistSummary(result.summary),
+      items:result.items.map(row=>Object.fromEntries(fields.map(key=>[key,row[key]??null]))),total:result.total,page,limit};
+  }
   function presentation(raw,ctx) {
     const count = value => Number.isSafeInteger(value) && value >= 0;
-    const accountFields = ['total','approved','unassigned','pending_approval','new','previous_new','recorded_active','previous_recorded_active','onboarded'];
+    const accountFields = ['artists','booking_clients','incomplete','total','approved','unassigned','pending_approval','new','previous_new','recorded_active','previous_recorded_active','onboarded'];
     const sourceArrays = ['metrics','features','daily','cohorts','salon_volume','queues','jobs','billing_refs','activity'];
     const configurationKeys = [...new Set([...setup.map(([key])=>key),...connections.flatMap(([key])=>[key,...['whatsapp','instagram','email'].includes(key)?[`${key}_attention`]:[]])])];
     if (!raw.accounts || accountFields.some(key=>!count(raw.accounts[key])) || sourceArrays.some(key=>!Array.isArray(raw[key]))
@@ -162,8 +183,8 @@ export function createFounderAnalyticsService({ db, stripe = null, now = () => n
       throw new FounderAnalyticsError('Founder analytics returned an incomplete snapshot.');
     const metrics = FOUNDER_METRICS.map(definition => { const value=raw.metrics.find(row=>row.key===definition.key); return {key:definition.key,label:definition.label,value:value?.value??0,previous:value?.previous??0,unit:'count',description:definition.description}; });
     const featureDefinitions=[...new Map(FOUNDER_METRICS.map(metric=>[metric.feature,{key:metric.feature,label:metric.featureLabel}])).values()];
-    const result={generated_at:ctx.generated,range:ctx.range,scope:{include_internal:ctx.internal,excluded_internal:ctx.internal?0:raw.excluded_internal,
-      note:`${ctx.internal?'Internal accounts are included.':'Only explicit internal labels are excluded.'} ${raw.unlabelled} account(s) have no founder classification.`},accounts:raw.accounts,metrics,daily:raw.daily,
+    const result={generated_at:ctx.generated,range:ctx.range,waitlist:waitlistSummary(raw.waitlist),scope:{include_internal:ctx.internal,excluded_internal:ctx.internal?0:raw.excluded_internal,
+      note:ctx.internal?'Internal and test records are included.':'Internal and test records are excluded.'},accounts:raw.accounts,metrics,daily:raw.daily,
       onboarding:setup.map(([key,label])=>({key,label,count:raw.configuration?.[key]??0,denominator:raw.eligible_profiles,filter:{status:'approved'}})),
       features:featureDefinitions.map(def=>{const value=array(raw.features).find(row=>row.key===def.key);return {...def,accounts:value?.accounts??0,events:value?.events??0,description:'Distinct profiles with recorded activity in this feature during the selected interval. Records may be automated or client initiated.'};}),
       connections:connections.map(([key,label,description])=>({key,label,connected:raw.configuration?.[key]??0,attention:raw.configuration?.[`${key}_attention`]??0,eligible:raw.eligible_profiles,description})),
@@ -200,8 +221,8 @@ export function createFounderAnalyticsService({ db, stripe = null, now = () => n
   }
   async function directory(options,ctx,authId=null) {
     const exporting=options.export===true;const page=exporting?1:Number(options.page??1);const limit=exporting?10000:Number(options.limit??25);
-    const status=options.status??'all';const search=options.search??'';
-    if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(limit)||limit<1||limit>(exporting?10000:100)||typeof search!=='string'||search.length>200||!['all','approved','pending','unassigned','active','inactive','trial','past_due'].includes(status))throw new FounderAnalyticsError('Choose valid account filters and pagination.',400,'invalid_filter');
+    const status=options.status??'artists';const search=options.search??'';
+    if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(limit)||limit<1||limit>(exporting?10000:100)||typeof search!=='string'||search.length>200||!['all','artists','approved','pending','booking_clients','incomplete','unassigned','active','inactive','trial','past_due'].includes(status))throw new FounderAnalyticsError('Choose valid account filters and pagination.',400,'invalid_filter');
     const result=await rpc('founder_analytics_accounts',{...params(ctx,authId),p_search:search.trim(),p_status:status,p_page:page,p_limit:limit});
     if(!Array.isArray(result.items)||!Number.isSafeInteger(result.total))throw new FounderAnalyticsError('The account directory returned an incomplete result.');
     if(exporting&&result.total>10000)throw new FounderAnalyticsError('This export exceeds 10,000 accounts. Narrow the filters before exporting.',413,'export_too_large');
@@ -217,5 +238,5 @@ export function createFounderAnalyticsService({ db, stripe = null, now = () => n
       daily:result.daily,activity:array(raw.activity).slice(0,30).map(row=>({key:row.key,label:FOUNDER_METRICS.find(metric=>metric.key===row.key)?.label||'Recorded activity',count:row.count,at:row.at})),
       issues:result.operations.issues,coverage:result.coverage};
   }
-  return {snapshot,accounts,account};
+  return {snapshot,accounts,account,waitlist};
 }

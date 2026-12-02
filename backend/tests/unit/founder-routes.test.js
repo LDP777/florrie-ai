@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import express from 'express';
 import { once } from 'node:events';
-import { createFounderRouter, founderOptions, founderAccountsCsv, founderCsvCell } from '../../src/routes/founder.js';
+import { createFounderRouter, founderOptions, founderAccountsCsv, founderWaitlistCsv, founderCsvCell } from '../../src/routes/founder.js';
 
 describe('Founder query boundary', () => {
   it('accepts only bounded scalar filters and a paired date range', () => {
@@ -24,7 +24,7 @@ describe('Founder query boundary', () => {
 describe('Founder HTTP routes', () => {
   let server, base;
   const calls = [];
-  const analytics = { snapshot: vi.fn(), accounts: vi.fn(), account: vi.fn() };
+  const analytics = { snapshot: vi.fn(), accounts: vi.fn(), account: vi.fn(), waitlist: vi.fn() };
   const authorize = context => (req, res, next) => {
     calls.push(context);
     if (req.headers.authorization !== 'Bearer founder-fixture') return res.status(403).json({ error: 'denied' });
@@ -38,11 +38,11 @@ describe('Founder HTTP routes', () => {
   });
   afterAll(() => new Promise(resolve => server.close(resolve)));
   it('requires founder authorization on every data and export route', async () => {
-    for (const path of ['/access', '/dashboard', '/accounts', '/accounts-export', '/accounts/uuid']) {
+    for (const path of ['/access', '/dashboard', '/accounts', '/accounts-export', '/accounts/uuid', '/waitlist', '/waitlist-export']) {
       const result = await fetch(base + path); expect(result.status).toBe(403); expect(result.headers.get('cache-control')).toContain('no-store');
     }
     expect(analytics.snapshot).not.toHaveBeenCalled(); expect(analytics.accounts).not.toHaveBeenCalled(); expect(analytics.account).not.toHaveBeenCalled();
-    expect(calls.map(c => c.endpoint)).toEqual(['access', 'dashboard', 'accounts', 'accounts_export', 'account']);
+    expect(calls.map(c => c.endpoint)).toEqual(['access', 'dashboard', 'accounts', 'accounts_export', 'account', 'waitlist', 'waitlist_export']);
     expect(calls[3].action).toBe('export'); expect(calls[4].subject({ params: { authId: 'subject' } })).toBe('subject');
   });
   it('returns only verified email at access and no-cache headers', async () => {
@@ -67,6 +67,23 @@ describe('Founder HTTP routes', () => {
     analytics.accounts.mockResolvedValueOnce({ total: 10001, items: [] }); expect((await get('/accounts-export')).status).toBe(413);
     analytics.accounts.mockResolvedValueOnce({ total: 1, items: [{ auth_id: 'one', business_name: '=malicious' }] });
     const result = await get('/accounts-export'); expect(result.status).toBe(200); expect(result.headers.get('content-disposition')).toContain('florrie-accounts.csv'); expect(await result.text()).toContain("'=malicious");
+  });
+  it('defaults to artist profiles and consenting launch subscribers',async()=>{
+    expect(founderOptions().status).toBe('artists');
+    expect(founderOptions({},false,'waitlist').status).toBe('active');
+    expect(()=>founderOptions({status:'pending'},false,'waitlist')).toThrow();
+    analytics.waitlist.mockResolvedValueOnce({items:[],total:0});
+    expect((await get('/waitlist')).status).toBe(200);
+    expect(analytics.waitlist).toHaveBeenLastCalledWith(expect.objectContaining({status:'active',includeInternal:false}));
+  });
+  it('bounds waitlist exports and excludes private tokens from CSV',async()=>{
+    analytics.waitlist.mockResolvedValueOnce({total:1,items:[]});expect((await get('/waitlist-export')).status).toBe(503);
+    analytics.waitlist.mockResolvedValueOnce({total:10001,items:[]});expect((await get('/waitlist-export')).status).toBe(413);
+    const row={name:'=formula',email:'subscriber@example.test',status:'active',unsubscribe_token:'PRIVATE_TOKEN',welcome_claim:'PRIVATE_CLAIM'};
+    analytics.waitlist.mockResolvedValueOnce({total:1,items:[row]});
+    const result=await get('/waitlist-export');expect(result.status).toBe(200);expect(result.headers.get('cache-control')).toContain('no-store');
+    expect(await result.text()).toContain("'=formula");expect(founderWaitlistCsv([row])).not.toMatch(/PRIVATE_TOKEN|PRIVATE_CLAIM/);
+    expect(calls.at(-1)).toMatchObject({endpoint:'waitlist_export',action:'export'});
   });
   it('returns 404 for deleted or missing accounts', async () => {
     analytics.account.mockResolvedValueOnce(null); expect((await get('/accounts/uuid')).status).toBe(404);

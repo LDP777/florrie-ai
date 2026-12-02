@@ -19,7 +19,7 @@ function provider() {
   return {stripe,customer,subscription,invoice,charge,refund};
 }
 const read=(stripe,options={})=>readFounderRevenue({stripe,references,range,checkedAt:now.toISOString(),...options});
-const rawSnapshot=()=>({accounts:{total:1,approved:1,unassigned:0,pending_approval:0,new:1,previous_new:0,recorded_active:0,previous_recorded_active:0,onboarded:0},
+const rawSnapshot=()=>({waitlist:{total:0,active:0,unsubscribed:0,no_consent:0,new:0,previous_new:0},accounts:{artists:1,booking_clients:0,incomplete:0,total:1,approved:1,unassigned:0,pending_approval:0,new:1,previous_new:0,recorded_active:0,previous_recorded_active:0,onboarded:0},
   excluded_internal:4,unlabelled:1,eligible_profiles:0,configuration:{},metrics:[],features:[],daily:[],cohorts:[],salon_volume:[],queues:[],jobs:[],billing_refs:[],activity:[]});
 afterEach(()=>vi.useRealTimers());
 
@@ -124,7 +124,7 @@ describe('founder service contract and source completeness',()=>{
     const raw=rawSnapshot();const db={rpc:vi.fn(async()=>({data:raw}))};const svc=createFounderAnalyticsService({db,now:()=>now});
     const result=await svc.snapshot();expect(result.accounts.total).toBe(1);expect(result.metrics.every(m=>m.value===0&&m.previous===0)).toBe(true);
     expect(result.revenue.status).toBe('unavailable');expect(result).not.toHaveProperty('billing_refs');expect(result.coverage.find(c=>c.key==='app_usage').status).toBe('unavailable');
-    expect((await svc.snapshot({includeInternal:true})).scope.note).toContain('Internal accounts are included.');
+    expect((await svc.snapshot({includeInternal:true})).scope.note).toContain('Internal and test records are included.');
   });
   it.each(['billing_refs','configuration','queues','features','activity','eligible_profiles','accounts'])('rejects a missing required aggregate source: %s',async key=>{
     const raw=rawSnapshot();delete raw[key];const {stripe}=provider();
@@ -160,5 +160,22 @@ describe('founder service contract and source completeness',()=>{
     await expect(svc.account('not-id')).rejects.toMatchObject({status:400});await expect(svc.account(auth)).rejects.toMatchObject({status:404});
     expect(db.rpc.mock.calls[0][1].p_auth_id).toBe(auth);
     db.rpc.mockResolvedValue({error:{message:'PRIVATE_DATABASE_VALUE'}});await expect(svc.snapshot()).rejects.toMatchObject({status:503,message:'Founder analytics could not be loaded. Please try again.'});
+  });
+});
+
+
+describe('founder waitlist service boundary',()=>{
+  const summary={total:1,active:1,no_consent:0,unsubscribed:0,new:1,previous_new:0};
+  it('defaults to consented subscribers, returns no tokens, and preserves explicit zeroes',async()=>{
+    const db={rpc:vi.fn(async()=>({data:{summary,total:1,items:[{id:'launch:one',email:'artist@example.test',status:'active',unsubscribe_token:'SECRET',welcome_claim:'SECRET'}]}}))};
+    const result=await createFounderAnalyticsService({db,now:()=>now}).waitlist();
+    expect(db.rpc).toHaveBeenCalledWith('founder_launch_waitlist',expect.objectContaining({p_status:'active',p_include_internal:false,p_page:1,p_limit:25}));
+    expect(result.summary.active).toBe(1);expect(JSON.stringify(result)).not.toContain('SECRET');
+  });
+  it('does not turn unavailable or inconsistent waitlist data into zero subscribers',async()=>{
+    for(const response of [{error:{message:'private SQL'}},{data:{summary:{...summary,active:2},items:[],total:0}},{data:{summary,items:[{}],total:1}}]){
+      const svc=createFounderAnalyticsService({db:{rpc:async()=>response},now:()=>now});
+      await expect(svc.waitlist()).rejects.toMatchObject({status:503});
+    }
   });
 });

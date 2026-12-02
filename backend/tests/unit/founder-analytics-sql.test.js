@@ -5,12 +5,14 @@ import { PGlite } from '@electric-sql/pglite';
 import { reconcileTransactions } from '../../src/lib/money-reporting.js';
 
 const migration = readFileSync(new URL('../../../supabase/migrations/20261202033037_founder_analytics_aggregates_v1.sql', import.meta.url), 'utf8');
+const audienceMigration=readFileSync(new URL('../../../supabase/migrations/20261202130826_founder_audience_and_launch_waitlist.sql',import.meta.url),'utf8');
+const accessMigration=readFileSync(new URL('../../../supabase/migrations/20261202032743_founder_access_boundary.sql',import.meta.url),'utf8');
 const schema = readFileSync(new URL('../fixtures/founder-analytics-schema.sql', import.meta.url), 'utf8');
 const auth = ['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333','44444444-4444-4444-8444-444444444444'];
 const salon = ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','cccccccc-cccc-4ccc-8ccc-cccccccccccc','dddddddd-dddd-4ddd-8ddd-dddddddddddd'];
 const start = '2026-12-01T00:00:00Z', end = '2026-12-02T12:00:00Z';
 let db;
-beforeAll(async () => { db = new PGlite(); await db.exec(schema); await db.exec(migration); }, 20000);
+beforeAll(async () => { db = new PGlite(); await db.exec(schema); await db.exec(accessMigration); await db.exec(migration); await db.exec(audienceMigration); }, 20000);
 afterAll(async () => { await db?.close(); });
 beforeEach(async () => {
   await db.exec('BEGIN');
@@ -125,7 +127,7 @@ describe('complete founder aggregates in PostgreSQL', () => {
   it('returns allowlisted directory/account metadata and records no customer content', async () => {
     await insert('clients',{beautician_id:salon[0],created_at:start,notes:'PRIVATE_CLIENT_NOTES'});
     const rows=await directory();const account=rows.items.find(i=>i.auth_id===auth[0]);
-    expect(Object.keys(account).sort()).toEqual(['auth_id','salon_id','business_name','owner_name','email','created_at','last_sign_in_at','account_type','is_internal','subscription_status','plan','onboarding_complete','last_recorded_activity_at','counts'].sort());
+    expect(Object.keys(account).sort()).toEqual(['artist_registered_at','auth_id','salon_id','business_name','owner_name','email','created_at','last_sign_in_at','account_type','is_internal','subscription_status','plan','onboarding_complete','last_recorded_activity_at','counts'].sort());
     expect(account.counts.clients).toBe(1);
     expect(JSON.stringify([rows,await snapshot(false,auth[0])])).not.toMatch(/PRIVATE_CLIENT_NOTES|PRIVATE_PASSWORD/);
   });
@@ -175,5 +177,93 @@ describe('salon Money parity against canonical full-history reconciliation', () 
     await db.query('UPDATE beauticians SET currency=NULL WHERE id=$1',[salon[0]]);
     await insert('transactions',{id:randomUUID(),beautician_id:salon[0],amount_cents:123,type:'payment',status:'completed',payment_method:'cash',created_at:start});
     expect((await snapshot()).salon_volume[0]).toMatchObject({currency:'UNKNOWN',net_cents:123});
+  });
+});
+
+
+describe('artist registrations and launch subscribers are distinct audiences',()=>{
+  const waitlist=(opts={})=>db.query('SELECT founder_launch_waitlist($1,$2,$3,$4,$5,$6,$7,$8) AS data',[start,end,end,opts.internal??false,opts.search??'',opts.status??'active',opts.page??1,opts.limit??25]).then(r=>r.rows[0].data);
+  const signup=(values={})=>insert('waitlist_signups',{id:randomUUID(),email:'person@example.test',source:'landing_page',signed_up_at:start,marketing_consent_at:start,is_test:false,...values});
+  it('does not count booking OTP or empty/unknown logins as artist registrations',async()=>{
+    await db.query('UPDATE auth.users SET created_at=$1,raw_user_meta_data=$2 WHERE id=$3',[start,{account_type:'booking_client',secret:'PRIVATE_META'},auth[3]]);
+    await db.query("UPDATE beauticians SET business_name='  ',onboarding_completed_at=NULL,created_at=$1 WHERE id=$2",[start,salon[2]]);
+    const result=await snapshot();
+    expect(result.accounts).toMatchObject({artists:1,booking_clients:1,incomplete:1,pending_approval:0,new:0,previous_new:0});
+    expect(result.daily.every(row=>row.signups===0)).toBe(true);
+    expect((await directory({status:'artists'})).items.map(row=>row.auth_id)).toEqual([auth[0]]);
+    expect((await directory({status:'booking_clients'})).items.map(row=>row.auth_id)).toEqual([auth[3]]);
+    expect((await directory({status:'incomplete'})).items.map(row=>row.auth_id)).toEqual([auth[2]]);
+    expect(JSON.stringify(result)).not.toContain('PRIVATE_META');
+  });
+  it('counts a later artist setup on its profile date, even if the artist previously booked',async()=>{
+    await db.query('UPDATE auth.users SET raw_user_meta_data=$1 WHERE id=$2',[{account_type:'booking_client'},auth[0]]);
+    await db.query('UPDATE beauticians SET created_at=$1 WHERE id=$2',[start,salon[0]]);
+    await db.query('UPDATE beauticians SET created_at=$1 WHERE id=$2',['2026-11-30T12:00:00Z',salon[2]]);
+    const data=await snapshot();
+    expect(data.accounts).toMatchObject({artists:2,booking_clients:0,new:1,previous_new:1});
+    expect(data.daily.reduce((sum,row)=>sum+row.signups,0)).toBe(1);
+    expect((await directory({id:auth[0]})).items[0].artist_registered_at).toContain('2026-12-01');
+  });
+  it('ignores editable founder claims and does not broaden Auth metadata access',async()=>{
+    await db.query('UPDATE auth.users SET raw_user_meta_data=$1 WHERE id=$2',[{role:'founder',account_type:'artist',approved:true},auth[3]]);
+    expect((await directory({id:auth[3]})).items[0].account_type).toBe('unassigned');
+    for(const role of ['anon','authenticated']) for(const sql of ['SELECT * FROM founder_analytics_private.signup_kinds',"SELECT founder_launch_waitlist('2026-12-01','2026-12-02','2026-12-02')"])
+      await expect(roleQuery(role,sql)).rejects.toMatchObject({code:'42501'});
+    await expect(roleQuery('service_role','SELECT raw_user_meta_data FROM auth.users')).rejects.toMatchObject({code:'42501'});
+    expect((await roleQuery('service_role','SELECT * FROM founder_analytics_private.signup_kinds')).rows[0]).toEqual(expect.objectContaining({auth_id:expect.any(String),is_booking_client:false}));
+  });
+  it('separates consent, unsubscribes, legacy captures and test signups',async()=>{
+    await signup({name:'Launch Artist'});
+    await signup({email:'out@example.test',unsubscribed_at:end});
+    await signup({email:'unknown@example.test',marketing_consent_at:null});
+    await signup({email:'test@example.test',is_test:true});
+    await insert('signup_waitlist',{email:'legacy@example.test',created_at:start});
+    const data=await waitlist();
+    expect(data.summary).toEqual({total:4,active:1,unsubscribed:1,no_consent:2,new:4,previous_new:0});
+    expect(data.total).toBe(1);expect(data.items[0]).toMatchObject({name:'Launch Artist',status:'active'});
+    expect((await snapshot()).waitlist).toEqual(data.summary);
+    expect((await waitlist({status:'all'})).total).toBe(4);
+    expect((await waitlist({status:'no_consent'})).items.map(row=>row.email).sort()).toEqual(['legacy@example.test','unknown@example.test']);
+    expect((await waitlist({internal:true})).summary.active).toBe(2);
+    expect(JSON.stringify(data)).not.toMatch(/unsubscribe_token|welcome_claim|raw_user_meta_data/);
+  });
+  it('deduplicates normalised email and never resurrects unsubscribes or test records via legacy rows',async()=>{
+    await signup({email:' Person@Example.Test ',unsubscribed_at:end});
+    await signup({email:'person@example.test',signed_up_at:'2026-11-30T00:00:00Z'});
+    await insert('signup_waitlist',{email:'PERSON@example.test',created_at:'2026-10-01'});
+    await signup({email:'test@example.test',is_test:true});
+    await insert('signup_waitlist',{email:'TEST@example.test',created_at:start});
+    const result=await waitlist({status:'all'});
+    expect(result.summary).toMatchObject({total:1,active:0,unsubscribed:1});
+    expect(result.items[0].origin).toBe('launch');expect(result.items[0].unsubscribed_at).not.toBeNull();
+    expect((await waitlist()).items).toEqual([]);
+  });
+  it('uses half-open signup windows and keeps the all-time list visible',async()=>{
+    await signup({email:'first@example.test',signed_up_at:start});
+    await signup({email:'edge@example.test',signed_up_at:end});
+    await signup({email:'prior@example.test',signed_up_at:'2026-11-29T12:00:00Z'});
+    await signup({email:'old@example.test',signed_up_at:'2026-10-01T00:00:00Z'});
+    expect((await waitlist()).summary).toMatchObject({total:4,active:4,new:1,previous_new:1});
+  });
+  it('keeps complete counts and stable pagination beyond 1,000 signups; searches literal text',async()=>{
+    await db.query(`INSERT INTO waitlist_signups(email,name,signed_up_at,marketing_consent_at) SELECT 'artist'||n||'@example.test','Artist '||n,$1,$1 FROM generate_series(1,1005) n`,[start]);
+    await signup({email:'percent@example.test',name:'100% Artist'});
+    const first=await waitlist({limit:100}),second=await waitlist({limit:100,page:2});
+    expect(first.total).toBe(1006);expect(first.summary.active).toBe(1006);
+    expect(new Set([...first.items,...second.items].map(row=>row.id)).size).toBe(200);
+    expect((await waitlist({search:'%'})).items.map(row=>row.email)).toEqual(['percent@example.test']);
+    expect((await waitlist({limit:10000})).items).toHaveLength(1006);
+  });
+  it('authorizes and audits waitlist reads/exports only for a live founder grant',async()=>{
+    const session=randomUUID();
+    await insert('auth.sessions',{id:session,user_id:auth[0]});
+    await insert('founder_operators',{auth_user_id:auth[0],enabled:true});
+    await db.exec('SET LOCAL ROLE service_role');
+    try { for(const [action,endpoint] of [['read','waitlist'],['export','waitlist_export']]){
+      expect((await db.query('SELECT authorize_founder_access($1,$2,$3,$4) AS data',[auth[0],session,action,endpoint])).rows[0].data.status).toBe('authorized');
+    } } finally { await db.exec('RESET ROLE'); }
+    expect((await db.query('SELECT action,endpoint FROM founder_access_events ORDER BY endpoint')).rows).toEqual([{action:'read',endpoint:'waitlist'},{action:'export',endpoint:'waitlist_export'}]);
+    await db.query('UPDATE founder_operators SET enabled=false');
+    expect((await roleQuery('service_role','SELECT authorize_founder_access($1,$2,$3,$4) AS data',[auth[0],session,'read','waitlist'])).rows[0].data.status).toBe('forbidden');
   });
 });

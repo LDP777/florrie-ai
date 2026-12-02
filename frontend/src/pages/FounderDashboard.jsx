@@ -6,8 +6,8 @@ import { dateRange, validDateRange, founderQuery, formatCount, formatMoney, form
 import Button from '../components/ui/Button.jsx';
 import '../styles/founder-dashboard.css';
 
-const SECTIONS = ['Overview', 'Accounts', 'Activity', 'Revenue', 'Operations'];
-const ACCOUNT_TYPES = { artist: 'Approved artist', pending: 'Awaiting approval', unassigned: 'No salon profile' };
+const SECTIONS = ['Overview', 'Accounts', 'Waitlist', 'Activity', 'Revenue', 'Operations'];
+const ACCOUNT_TYPES = { artist: 'Approved artist', pending: 'Awaiting approval', booking_client: 'Booking client', incomplete: 'Unfinished setup', unassigned: 'Other login' };
 const ACTIVITY_NOTE = 'Recorded business activity includes automations. It does not measure app opens, time spent or whether an artist was online.';
 const known = value => typeof value === 'number' && Number.isFinite(value);
 const titleCase = value => value ? String(value).replaceAll('_', ' ') : 'Unknown';
@@ -50,7 +50,7 @@ function Coverage({ items = [], definitions = [] }) {
 function Trend({ daily = [], initial = 'active_accounts', onDay }) {
   const [metric, setMetric] = useState(initial);
   const id = useId();
-  const options = { active_accounts: 'Accounts with recorded activity', signups: 'New registrations', appointments_created: 'Bookings created', messages_sent: 'Messages sent', ai_actions: 'AI actions', content_published: 'Content published' };
+  const options = { active_accounts: 'Accounts with recorded activity', signups: 'New artist accounts', appointments_created: 'Bookings created', messages_sent: 'Messages sent', ai_actions: 'AI actions', content_published: 'Content published' };
   const points = daily.filter(row => known(row[metric]));
   const max = Math.max(1, ...points.map(row => row[metric]));
   const total = points.length ? points.reduce((sum, row) => sum + row[metric], 0) : null;
@@ -92,11 +92,11 @@ function Overview({ data, onAccounts, onSection, onDay }) {
   return <>
     <div className="founder-metrics">
       <Metric label="Approved artists" value={a.approved} note="Current account status" onClick={() => onAccounts('approved')} accent />
-      <Metric label="New registrations" value={a.new} previous={a.previous_new} note="During this period" />
-      <Metric label="Recorded activity" value={a.recorded_active} previous={a.previous_recorded_active} note="Distinct artist accounts" onClick={() => onAccounts('active')} />
+      <Metric label="New artist accounts" value={a.new} previous={a.previous_new} note="During this period" />
+      <Metric label="Launch waitlist" value={data.waitlist?.active} note="Active email subscribers" onClick={() => onSection('Waitlist')} />
       <Metric label="Florrie subscription MRR" value={formatMoney(revenue.mrr_cents, revenue.currency, { minor: true })} note="Current Stripe subscriptions" onClick={() => onSection('Revenue')} />
     </div>
-    <div className="founder-population"><p><strong>{formatCount(a.total)}</strong> registered accounts</p><Button variant="quiet" onClick={() => onAccounts('pending')}><strong>{formatCount(a.pending_approval)}</strong> awaiting approval</Button><Button variant="quiet" onClick={() => onAccounts('unassigned')}><strong>{formatCount(a.unassigned)}</strong> without a salon profile</Button><span>Current snapshot</span></div>
+    <div className="founder-population"><p><strong>{formatCount(a.artists)}</strong> artist accounts</p><Button variant="quiet" onClick={() => onAccounts('pending')}><strong>{formatCount(a.pending_approval)}</strong> awaiting approval</Button><Button variant="quiet" onClick={() => onAccounts('booking_clients')}><strong>{formatCount(a.booking_clients)}</strong> booking logins</Button><Button variant="quiet" onClick={() => onAccounts('incomplete')}><strong>{formatCount(a.incomplete)}</strong> unfinished setups</Button><span>Booking logins are not artist registrations.</span></div>
     <div className="founder-grid">
       <Panel title="A view of activity" eyebrow="Across the selected period" className="founder-span-8" action={<Button variant="quiet" onClick={() => onSection('Activity')}>Explore activity <span aria-hidden="true">↗</span></Button>}><Trend daily={data.daily} onDay={onDay} /><p className="founder-caption">{ACTIVITY_NOTE}</p></Panel>
       <Panel title="Getting started" eyebrow="Current setup" className="founder-span-4"><div className="founder-onboarding">{data.onboarding?.length ? <>{data.onboarding.slice(0, 3).map(item => <SetupCheck key={item.key} item={item} onAccounts={onAccounts} />)}{data.onboarding.length > 3 && <details className="founder-setup-more"><summary>Show {data.onboarding.length - 3} more setup checks</summary><div className="founder-onboarding">{data.onboarding.slice(3).map(item => <SetupCheck key={item.key} item={item} onAccounts={onAccounts} />)}</div></details>}</> : <Empty title="Setup data unavailable">Source coverage lists what we could check.</Empty>}</div></Panel>
@@ -154,18 +154,80 @@ function AccountDirectory({ data, loading, error, retry, search, onSearch, statu
       else setExportError(failure.message);
     } finally { if (version === exportVersion.current) setExporting(false); }
   }
-  return <Panel title="Account directory" eyebrow="Platform registrations" action={<Button variant="secondary" onClick={exportAccounts} disabled={loading || !items.length || exporting}>{exporting ? 'Preparing export…' : 'Export accounts'}</Button>}>
-    <p className="founder-caption">Artist approval, salon setup and subscription status describe different stages. Account names and emails belong to the people who registered.</p>
+  return <Panel title="Account directory" eyebrow="Artists and other logins" action={<Button variant="secondary" onClick={exportAccounts} disabled={loading || !items.length || exporting}>{exporting ? 'Preparing export…' : 'Export accounts'}</Button>}>
+    <p className="founder-caption">Artist accounts appear first. Booking clients and unfinished setups have their own filters.</p>
     {exportError && <p className="founder-source-note" role="alert">{exportError}</p>}
-    <div className="founder-directory-controls"><label className="founder-search">Search accounts<input type="search" maxLength={160} value={search} placeholder="Business, owner or email" onChange={event => onSearch(event.target.value)} /></label><label>Account filter<select value={status} onChange={event => onStatus(event.target.value)}><option value="all">All registrations</option><option value="approved">Approved artists</option><option value="pending">Awaiting approval</option><option value="unassigned">No salon profile</option><option value="active">Recorded activity in period</option><option value="inactive">No recorded activity in period</option><option value="trial">Trial subscription</option><option value="past_due">Past-due subscription</option></select></label></div>
+    <div className="founder-directory-controls"><label className="founder-search">Search accounts<input type="search" maxLength={160} value={search} placeholder="Business, owner or email" onChange={event => onSearch(event.target.value)} /></label><label>Account filter<select value={status} onChange={event => onStatus(event.target.value)}><option value="artists">Artist accounts</option><option value="all">All logins</option><option value="booking_clients">Booking clients</option><option value="incomplete">Unfinished setup</option><option value="approved">Approved artists</option><option value="pending">Awaiting approval</option><option value="unassigned">Other logins</option><option value="active">Recorded activity in period</option><option value="inactive">No recorded activity in period</option><option value="trial">Trial subscription</option><option value="past_due">Past-due subscription</option></select></label></div>
     {loading ? <Loading label="Loading accounts" /> : error ? <ErrorState error={error} retry={retry} /> : !items.length ? <Empty title="No accounts match these filters">Try a different search, account filter or internal account setting.</Empty> : <>
-      <div className="founder-table-scroll founder-directory-table"><table><caption className="founder-sr-only">Registered platform accounts</caption><thead><tr><th scope="col">Account</th><th scope="col">Account type</th><th scope="col">Subscription</th><th scope="col">Recorded activity</th><th scope="col">Registered</th></tr></thead><tbody>{items.map(item => <tr key={item.auth_id}>
+      <div className="founder-table-scroll founder-directory-table"><table><caption className="founder-sr-only">Artist accounts and other logins</caption><thead><tr><th scope="col">Account</th><th scope="col">Account type</th><th scope="col">Subscription</th><th scope="col">Recorded activity</th><th scope="col">Joined</th></tr></thead><tbody>{items.map(item => <tr key={item.auth_id}>
         <th scope="row"><Button variant="quiet" className="founder-account-link" onClick={event => onOpen(item.auth_id, event.currentTarget)}>{item.business_name || item.owner_name || item.email || 'Unnamed account'}<span aria-hidden="true">↗</span></Button><span className="founder-account-email">{item.email || 'Email unavailable'}</span>{item.is_internal && <span className="founder-internal">Internal / test</span>}</th>
-        <td data-label="Account type">{ACCOUNT_TYPES[item.account_type] || 'Unknown'}</td><td data-label="Subscription"><Status value={item.subscription_status} /><small>{item.plan || 'Plan unknown'}</small></td><td data-label="Recorded activity">{formatDate(item.last_recorded_activity_at)}</td><td data-label="Registered">{formatDate(item.created_at)}</td>
+        <td data-label="Account type">{ACCOUNT_TYPES[item.account_type] || 'Unknown'}</td><td data-label="Subscription"><Status value={item.subscription_status} /><small>{item.plan || 'Plan unknown'}</small></td><td data-label="Recorded activity">{formatDate(item.last_recorded_activity_at)}</td><td data-label="Joined">{formatDate(item.artist_registered_at || item.created_at)}</td>
       </tr>)}</tbody></table></div>
       <div className="founder-pagination"><p>{formatCount((page - 1) * data.limit + 1)}–{formatCount((page - 1) * data.limit + items.length)} of {formatCount(data.total)} accounts</p><div><Button variant="secondary" onClick={() => onPage(page - 1)} disabled={page <= 1}>Previous</Button><span>Page {page}</span><Button variant="secondary" onClick={() => onPage(page + 1)} disabled={page * data.limit >= data.total}>Next</Button></div></div><p className="founder-caption">Export includes all accounts matching these filters, across all pages.</p>
     </>}
   </Panel>;
+}
+
+const WAITLIST_STATUSES = { active: 'Subscribed', no_consent: 'Consent not recorded', unsubscribed: 'Unsubscribed' };
+function WaitlistDirectory({ request, query, refresh, onForbidden }) {
+  const [search, setSearch] = useState(''), [debounced, setDebounced] = useState('');
+  const [status, setStatus] = useState('active'), [page, setPage] = useState(1), [reload, setReload] = useState(0);
+  const [state, setState] = useState({}), [exporting, setExporting] = useState(false), [exportError, setExportError] = useState('');
+  const exportVersion = useRef(0), exportController = useRef(null);
+  const filters = `${query}&${founderQuery({ search: debounced, status })}`;
+  const key = `${filters}:${page}:${refresh}:${reload}`;
+  const data = state.key === key ? state.data : null;
+  const busy = state.key !== key || state.loading || search.trim() !== debounced;
+  useEffect(() => { const timer = setTimeout(() => setDebounced(search.trim()), 250); return () => clearTimeout(timer); }, [search]);
+  useEffect(() => { setPage(1); }, [query]);
+  useEffect(() => {
+    const controller = new AbortController(); let active = true;
+    setState({ key, loading: true });
+    request(`/waitlist?${filters}&page=${page}&limit=20`, controller.signal).then(result => {
+      if (active) setState({ key, data: result });
+    }).catch(error => {
+      if (!active) return;
+      if ([401,403].includes(error.status)) onForbidden(error);
+      else setState({ key, error: error.message });
+    });
+    return () => { active = false; controller.abort(); };
+  }, [request, filters, page, key, onForbidden]);
+  useEffect(() => {
+    exportVersion.current++; exportController.current?.abort(); setExporting(false); setExportError('');
+    return () => { exportVersion.current++; exportController.current?.abort(); };
+  }, [filters, search, refresh]);
+  async function exportWaitlist() {
+    const version = ++exportVersion.current, controller = new AbortController(); exportController.current = controller;
+    setExporting(true); setExportError('');
+    try {
+      const csv = await request(`/waitlist-export?${filters}`, controller.signal, 'csv');
+      if (version === exportVersion.current) downloadCsvText('florrie-launch-waitlist.csv', csv);
+    } catch (error) {
+      if (version !== exportVersion.current) return;
+      if ([401,403].includes(error.status)) onForbidden(error); else setExportError(error.message);
+    } finally { if (version === exportVersion.current) setExporting(false); }
+  }
+  return <>
+    <div className="founder-metrics founder-waitlist-metrics">
+      <Metric label="Active subscribers" value={data?.summary?.active} note="All time · consent recorded" onClick={() => { setStatus('active'); setPage(1); }} accent />
+      <Metric label="Joined in period" value={data?.summary?.new} previous={data?.summary?.previous_new} note="During the selected dates" />
+      <Metric label="Consent not recorded" value={data?.summary?.no_consent} note="Kept out of the subscriber list" onClick={() => { setStatus('no_consent'); setPage(1); }} />
+      <Metric label="Unsubscribed" value={data?.summary?.unsubscribed} note="Kept out of the subscriber list" onClick={() => { setStatus('unsubscribed'); setPage(1); }} />
+    </div>
+    <Panel title="Launch waitlist" eyebrow="People interested in Florrie" action={<Button variant="secondary" onClick={exportWaitlist} disabled={busy || !data?.items?.length || exporting}>{exporting ? 'Preparing export…' : 'Export list'}</Button>}>
+      <p className="founder-caption">All-time launch signups from florrie.ai. Separate from Ellie’s booking clients.</p>
+      {exportError && <p role="alert" className="founder-source-note">{exportError}</p>}
+      <div className="founder-directory-controls"><label className="founder-search">Search waitlist<input type="search" maxLength={160} value={search} placeholder="Name or email" onChange={event => { setSearch(event.target.value); setPage(1); }} /></label><label>Subscriber filter<select value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}><option value="active">Active subscribers</option><option value="all">All entries</option><option value="no_consent">Consent not recorded</option><option value="unsubscribed">Unsubscribed</option></select></label></div>
+      {busy ? <Loading label="Loading waitlist" /> : state.error ? <ErrorState error={state.error} retry={() => setReload(value => value + 1)} /> : !data?.items?.length ? <Empty title="No waitlist entries match">Try a different search or subscriber filter.</Empty> : <>
+        <div className="founder-table-scroll founder-directory-table"><table><caption className="founder-sr-only">Florrie launch waitlist</caption><thead><tr><th scope="col">Subscriber</th><th scope="col">Joined</th><th scope="col">Status</th><th scope="col">Source</th></tr></thead><tbody>{data.items.map(item => <tr key={item.id}>
+          <th scope="row">{item.name || 'Name not provided'}<span className="founder-account-email">{item.email}</span>{item.is_test && <span className="founder-internal">Test signup</span>}</th>
+          <td data-label="Joined">{formatDate(item.signed_up_at)}</td><td data-label="Status"><Status value={item.status}>{WAITLIST_STATUSES[item.status] || 'Unknown'}</Status></td><td data-label="Source">{item.origin === 'legacy' ? 'Earlier waitlist' : item.source === 'landing_page' ? 'florrie.ai' : item.source || 'Unknown'}</td>
+        </tr>)}</tbody></table></div>
+        <div className="founder-pagination"><p>{formatCount((page - 1) * data.limit + 1)}–{formatCount((page - 1) * data.limit + data.items.length)} of {formatCount(data.total)} entries</p><div><Button variant="secondary" onClick={() => setPage(page - 1)} disabled={page <= 1}>Previous</Button><span>Page {page}</span><Button variant="secondary" onClick={() => setPage(page + 1)} disabled={page * data.limit >= data.total}>Next</Button></div></div>
+      </>}
+      <p className="founder-caption">Export includes every page matching your filters.{status !== 'active' ? ' This filter includes entries that are not subscribed to marketing emails.' : ''}</p>
+    </Panel>
+  </>;
 }
 
 function AccountDrawer({ authId, request, query, onClose, onForbidden, trigger }) {
@@ -187,7 +249,7 @@ function AccountDrawer({ authId, request, query, onClose, onForbidden, trigger }
     <header><div><p className="founder-eyebrow">Account details</p><h2 id={titleId}>{account?.business_name || account?.owner_name || 'Account overview'}</h2></div><Button variant="secondary" onClick={onClose} autoFocus aria-label="Close account details">Close</Button></header>
     {state.loading ? <Loading label="Loading account details" /> : state.error ? <ErrorState error={state.error} retry={() => setReload(value => value + 1)} /> : account && <>
       <div className="founder-drawer-identity"><p>{account.email || 'Email unavailable'}</p><div><Status value={account.account_type}>{ACCOUNT_TYPES[account.account_type] || 'Unknown'}</Status>{account.is_internal && <span className="founder-internal">Internal / test</span>}</div></div>
-      <dl className="founder-account-facts"><div><dt>Account owner</dt><dd>{account.owner_name || 'Unknown'}</dd></div><div><dt>Registered</dt><dd>{formatDate(account.created_at, { time: true })} UTC</dd></div><div><dt>Last authentication sign-in</dt><dd>{formatDate(account.last_sign_in_at, { time: true })}</dd></div><div><dt>Subscription status</dt><dd>{titleCase(account.subscription_status)}</dd></div><div><dt>Plan</dt><dd>{account.plan || 'Unknown'}</dd></div><div><dt>Onboarding</dt><dd>{account.onboarding_complete === true ? 'Complete' : account.onboarding_complete === false ? 'Incomplete' : 'Unknown'}</dd></div></dl>
+      <dl className="founder-account-facts"><div><dt>Account owner</dt><dd>{account.owner_name || 'Unknown'}</dd></div><div><dt>{account.artist_registered_at ? 'Artist registered' : 'Login created'}</dt><dd>{formatDate(account.artist_registered_at || account.created_at, { time: true })} UTC</dd></div><div><dt>Last authentication sign-in</dt><dd>{formatDate(account.last_sign_in_at, { time: true })}</dd></div><div><dt>Subscription status</dt><dd>{titleCase(account.subscription_status)}</dd></div><div><dt>Plan</dt><dd>{account.plan || 'Unknown'}</dd></div><div><dt>Onboarding</dt><dd>{account.onboarding_complete === true ? 'Complete' : account.onboarding_complete === false ? 'Incomplete' : 'Unknown'}</dd></div></dl>
       <p className="founder-caption">Authentication sign-ins are not a measure of app opens.</p>
       <section><h3>Recorded business activity</h3><p className="founder-caption">{ACTIVITY_NOTE}</p><div className="founder-detail-counts">{Object.entries(account.counts || {}).map(([key, value]) => <div key={key}><span>{key === 'clients' ? 'Current client records' : `${titleCase(key)} in period`}</span><strong>{formatCount(value)}</strong></div>)}</div></section>
       {data.activity?.length > 0 && <ul className="founder-account-activity">{data.activity.map((item, index) => <li key={`${item.key}-${index}`}><span>{item.label}<small>{formatDate(item.at, { time: true })}</small></span><strong>{formatCount(item.count)}</strong></li>)}</ul>}
@@ -206,7 +268,7 @@ export default function FounderDashboard({ session: suppliedSession }) {
   const [section, setSection] = useState('Overview'), [range, setRange] = useState(() => dateRange()), [preset, setPreset] = useState('30');
   const [custom, setCustom] = useState(() => dateRange()), [dateError, setDateError] = useState(''), [includeInternal, setIncludeInternal] = useState(false);
   const [refresh, setRefresh] = useState(0), [snapshot, setSnapshot] = useState({}), [directory, setDirectory] = useState({}), [signingOut, setSigningOut] = useState(false);
-  const [search, setSearch] = useState(''), [debouncedSearch, setDebouncedSearch] = useState(''), [status, setStatus] = useState('all'), [page, setPage] = useState(1), [selected, setSelected] = useState(null);
+  const [search, setSearch] = useState(''), [debouncedSearch, setDebouncedSearch] = useState(''), [status, setStatus] = useState('artists'), [page, setPage] = useState(1), [selected, setSelected] = useState(null);
   const request = useCallback((path, signal, responseType) => readFounderJson(path, { auth: supabase?.auth, authId, apiBase: API_BASE, signal, responseType }), [authId]);
   const forbidden = useCallback(error => { setAccess({ state: 'denied', authId, error: error.message }); setSnapshot({}); setDirectory({}); setSelected(null); }, [authId]);
   const allowed = access.state === 'allowed' && access.authId === authId && Boolean(authId);
@@ -251,9 +313,9 @@ export default function FounderDashboard({ session: suppliedSession }) {
     return () => { active = false; controller.abort(); };
   }, [allowed, section, request, directoryQuery, directoryKey, forbidden]);
 
-  function openAccounts(filter = 'all') {
+  function openAccounts(filter = 'artists') {
     const candidate = typeof filter === 'string' ? filter : filter.status;
-    setStatus(['all', 'approved', 'pending', 'unassigned', 'active', 'inactive', 'trial', 'past_due'].includes(candidate) ? candidate : 'all');
+    setStatus(['all', 'artists', 'approved', 'pending', 'booking_clients', 'incomplete', 'unassigned', 'active', 'inactive', 'trial', 'past_due'].includes(candidate) ? candidate : 'artists');
     setSearch(''); setDebouncedSearch(''); setPage(1); setSection('Accounts');
   }
   function setPeriod(value) {
@@ -276,7 +338,7 @@ export default function FounderDashboard({ session: suppliedSession }) {
   }
   const onDay = date => { setRange({ from: date, to: date }); setCustom({ from: date, to: date }); setPreset('custom'); openAccounts('active'); };
   const currentStamp = section === 'Accounts' ? accounts?.generated_at : data?.generated_at;
-  const titles = { Overview: 'A clear view of Florrie.', Accounts: 'The people behind the accounts.', Activity: 'What’s happening in Florrie.', Revenue: 'The business in numbers.', Operations: 'Keep the essentials in view.' };
+  const titles = { Overview: 'A clear view of Florrie.', Accounts: 'The people behind the accounts.', Waitlist: 'Ready for Florrie.', Activity: 'What’s happening in Florrie.', Revenue: 'The business in numbers.', Operations: 'Keep the essentials in view.' };
 
   if (sessionLoading || (authId && (access.authId !== authId || access.state === 'checking'))) return <div className="founder-shell founder-gate"><p className="founder-wordmark">florrie.</p><Loading label="Checking founder access" /></div>;
   if (!allowed) return <div className="founder-shell founder-gate"><p className="founder-wordmark">florrie.</p><p className="founder-eyebrow">Private founder workspace</p><h1>{!authId ? 'Sign in to continue.' : access.state === 'error' ? 'Access check unavailable.' : 'Founder access required.'}</h1><p>{access.error || (!authId ? 'Use your authorised Florrie account to open this workspace.' : 'This account does not have permission to view founder data.')}</p>{access.state === 'error' && <Button onClick={() => setAccessAttempt(value => value + 1)}>Try again</Button>}{authId ? <Button variant="secondary" onClick={signOut} disabled={signingOut}>{signingOut ? 'Signing out…' : 'Switch account'}</Button> : <Link className="founder-text-link" to="/founder/login">Sign in</Link>}</div>;
@@ -287,14 +349,14 @@ export default function FounderDashboard({ session: suppliedSession }) {
       <div className="founder-filter-bar"><div className="founder-date-options" role="group" aria-label="Reporting period">{[['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['custom', 'Custom']].map(([value, label]) => <Button key={value} variant="quiet" aria-pressed={preset === value} onClick={() => setPeriod(value)}>{label}</Button>)}</div><label className="founder-toggle"><input type="checkbox" checked={includeInternal} onChange={event => { setIncludeInternal(event.target.checked); setPage(1); setSelected(null); }} /><span>Include internal &amp; test accounts</span></label></div>
       {preset === 'custom' && <form className="founder-custom-dates" onSubmit={applyDates}><label>From<input type="date" value={custom.from} onChange={event => setCustom(value => ({ ...value, from: event.target.value }))} /></label><label>To<input type="date" value={custom.to} onChange={event => setCustom(value => ({ ...value, to: event.target.value }))} /></label><Button type="submit" variant="secondary">Apply dates</Button>{dateError && <p role="alert">{dateError}</p>}</form>}
       <p className="founder-period-note">{formatDate(range.from)}–{formatDate(range.to)} · UTC{data?.scope?.note ? ` · ${data.scope.note}` : includeInternal ? ' · Internal accounts included' : ' · Internal accounts excluded'}<span>The period end is capped at the current check. Comparisons use the same elapsed time.</span></p>
-      {section === 'Accounts' ? <AccountDirectory data={accounts} loading={directory.key !== directoryKey || directory.loading || search.trim() !== debouncedSearch} error={directory.key === directoryKey ? directory.error : null} retry={() => setRefresh(value => value + 1)} search={search} onSearch={value => { setSearch(value); setPage(1); }} status={status} onStatus={value => { setStatus(value); setPage(1); }} page={page} onPage={setPage} onOpen={(id, trigger) => setSelected({ id, trigger })} request={request} query={founderQuery({ ...range, include_internal: includeInternal, search: debouncedSearch, status })} onForbidden={forbidden} /> : snapshot.key !== snapshotKey || snapshot.loading ? <Loading /> : snapshot.error ? <ErrorState error={snapshot.error} retry={() => setRefresh(value => value + 1)} /> : data ? <>
+      {section === 'Waitlist' ? <WaitlistDirectory key={authId} request={request} query={query} refresh={refresh} onForbidden={forbidden} /> : section === 'Accounts' ? <AccountDirectory data={accounts} loading={directory.key !== directoryKey || directory.loading || search.trim() !== debouncedSearch} error={directory.key === directoryKey ? directory.error : null} retry={() => setRefresh(value => value + 1)} search={search} onSearch={value => { setSearch(value); setPage(1); }} status={status} onStatus={value => { setStatus(value); setPage(1); }} page={page} onPage={setPage} onOpen={(id, trigger) => setSelected({ id, trigger })} request={request} query={founderQuery({ ...range, include_internal: includeInternal, search: debouncedSearch, status })} onForbidden={forbidden} /> : snapshot.key !== snapshotKey || snapshot.loading ? <Loading /> : snapshot.error ? <ErrorState error={snapshot.error} retry={() => setRefresh(value => value + 1)} /> : data ? <>
         {section === 'Overview' && <Overview data={data} onAccounts={openAccounts} onSection={setSection} onDay={onDay} />}
         {section === 'Activity' && <Activity data={data} onDay={onDay} />}
         {section === 'Revenue' && <Revenue data={data} />}
         {section === 'Operations' && <Operations data={data} onAccounts={openAccounts} />}
       </> : <Empty title="No dashboard data returned">Refresh to try again.</Empty>}
       {data && <Coverage items={data.coverage} definitions={data.definitions} />}
-      <footer className="founder-footer"><span>Florrie founder workspace</span><p>Account metadata and operational counts. No client records or message contents.</p><Button variant="quiet" onClick={signOut}>Sign out</Button></footer>
+      <footer className="founder-footer"><span>Florrie founder workspace</span><p>Private account and waitlist data. No client messages.</p><Button variant="quiet" onClick={signOut}>Sign out</Button></footer>
     </main>
     {selected && <AccountDrawer key={`${authId}:${selected.id}`} authId={selected.id} request={request} query={query} onClose={() => setSelected(null)} onForbidden={forbidden} trigger={selected.trigger} />}
   </div>;

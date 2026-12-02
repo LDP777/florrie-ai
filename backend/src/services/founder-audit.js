@@ -1,6 +1,6 @@
 import { supabase } from '../config.js';
 
-export const FOUNDER_ENDPOINT_ACTIONS = Object.freeze({ access: 'read', dashboard: 'read', accounts: 'read', account: 'read', accounts_export: 'export' });
+export const FOUNDER_ENDPOINT_ACTIONS = Object.freeze({ access: 'read', dashboard: 'read', accounts: 'read', account: 'read', accounts_export: 'export', waitlist: 'read', waitlist_export: 'export' });
 export const isFounderUuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
 export function createFounderAudit({ db = supabase } = {}) {

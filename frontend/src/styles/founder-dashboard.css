@@ -166,3 +166,5 @@
   .founder-drawer .founder-caption { font-size: 11px; }
 }
 @keyframes founder-arrive { from { opacity: .2; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+.founder-waitlist-metrics { margin-bottom: 24px; }
