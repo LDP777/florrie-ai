@@ -13,7 +13,7 @@
  * supertest — because the thing under test is entirely which counter goes up.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { apiLimiter, authLimiter, identityOf, isRead, normaliseIp } from '../../src/middleware/rate-limit.js';
+import { apiLimiter, authLimiter, authRouteLimiter, identityOf, isRead, normaliseIp } from '../../src/middleware/rate-limit.js';
 
 /** A JWT with this subject. Unsigned: the limiter never verifies, by design. */
 function tokenFor(sub) {
@@ -21,11 +21,11 @@ function tokenFor(sub) {
   return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub })}.sig`;
 }
 
-function fakeReq({ method = 'GET', ip = '1.2.3.4', sub = null, auth = null } = {}) {
+function fakeReq({ path = '', method = 'GET', ip = '1.2.3.4', sub = null, auth = null } = {}) {
   const headers = {};
   if (sub) headers.authorization = `Bearer ${tokenFor(sub)}`;
   if (auth !== null) headers.authorization = auth;
-  return { method, ip, headers, socket: { remoteAddress: ip } };
+  return { path, method, ip, headers, socket: { remoteAddress: ip } };
 }
 
 function fakeRes() {
@@ -189,5 +189,16 @@ describe('logging in stays hard to brute force', () => {
     // all day.
     const res = await hitMany(authLimiter, 11, { ip: '7.7.7.8', sub: 'whoever', method: 'POST' });
     expect(res.statusCode).toBe(429);
+  });
+});
+
+
+describe('normal account reads do not count as login attempts', () => {
+  it('allows repeated profile and AI-permission reads but still limits login', async () => {
+    for (const path of ['/me', '/ai-permission']) {
+      expect((await hitMany(authRouteLimiter, 25, { path, method: 'GET', sub: 'more-audit', ip: '8.8.8.1' })).statusCode).toBe(200);
+    }
+    expect((await hitMany(authRouteLimiter, 11, { path: '/login', method: 'POST', ip: '8.8.8.1' })).statusCode).toBe(429);
+    expect((await hit(authRouteLimiter, { path: '/ai-permission', method: 'PUT', sub: 'more-audit', ip: '8.8.8.1' })).statusCode).toBe(200);
   });
 });

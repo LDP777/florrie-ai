@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { giftVoucherSchema, giftVoucherRow } from '../lib/gift-vouchers.js';
 import { supabase } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 import logger from '../lib/logger.js';
@@ -804,87 +805,54 @@ router.get('/gift-vouchers', requireAuth, async (req, res) => {
  * POST /api/features/gift-vouchers
  */
 router.post('/gift-vouchers', requireAuth, async (req, res) => {
-  const { code, amount, recipient_name, recipient_email } = req.body;
-
-  if (!code || !amount) {
-    return res.status(400).json({ error: 'code and amount are required' });
+  const parsed = giftVoucherSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+  const input = parsed.data;
+  let treatment = null;
+  if (input.type === 'treatment') {
+    const result = await supabase.from('treatments').select('id,name,price_cents').eq('id', input.treatment_id).eq('beautician_id', req.beautician.id).eq('is_active', true).maybeSingle();
+    if (result.error) return res.status(503).json({ error: 'Could not check that treatment. Try again.' });
+    if (!result.data || !Number.isInteger(result.data.price_cents) || result.data.price_cents <= 0) return res.status(400).json({ error: 'Choose an active treatment with a price.' });
+    treatment = result.data;
   }
-
-  const { data, error } = await supabase
-    .from('gift_vouchers')
-    .insert({
-      beautician_id: req.beautician.id,
-      code,
-      amount,
-      status: 'active',
-      recipient_name: recipient_name || null,
-      recipient_email: recipient_email || null
-    })
-    .select()
-    .single();
-
-  if (error) {
-    logger.error({ err: error }, 'Database operation failed');
-    return res.status(500).json({ error: 'Something went wrong' });
+  const row = giftVoucherRow(input, req.beautician.id, treatment);
+  const { data, error } = await supabase.from('gift_vouchers').insert(row).select().single();
+  if (error?.code === '23505' && input.id) {
+    const previous = await supabase.from('gift_vouchers').select('*').eq('id', input.id).eq('beautician_id', req.beautician.id).maybeSingle();
+    const keys = ['type', 'amount_cents', 'treatment_id', 'purchaser_name', 'recipient_name', 'recipient_email', 'message'];
+    if (previous.data && keys.every(key => previous.data[key] === row[key])) return res.json({ giftVoucher: previous.data });
+    return res.status(409).json({ error: 'That voucher may already be saved. Refresh your vouchers before creating another.' });
   }
-  res.status(201).json({ giftVoucher: data });
+  if (error) { logger.error({ err: error }, 'Gift voucher creation failed'); return res.status(503).json({ error: 'Could not create this voucher. Your details are still here.' }); }
+  return res.status(201).json({ giftVoucher: data });
 });
 
-/**
- * PATCH /api/features/gift-vouchers/:id
- * Handle redeem and cancel operations
- */
 router.patch('/gift-vouchers/:id', requireAuth, async (req, res) => {
-  const { action, used_by_client_id, appointment_id } = req.body;
-
-  // Redeeming a voucher against somebody else's client or booking. The service
-  // key bypasses RLS, so this is the tenant check. Both ids are optional, so
-  // requireOwned skips whichever was not sent. 404, not 403.
-  if (!await requireOwned(req, res, [
-    { table: 'clients', id: used_by_client_id },
-    { table: 'appointments', id: appointment_id },
-  ])) return;
-
-  const updates = {};
-
-  if (action === 'redeem') {
-    updates.status = 'redeemed';
-    updates.redeemed_at = new Date().toISOString();
-    updates.used_by_client_id = used_by_client_id || null;
-    updates.appointment_id = appointment_id || null;
-  } else if (action === 'cancel') {
-    updates.status = 'cancelled';
+  if (!['redeem', 'cancel'].includes(req.body.action)) return res.status(400).json({ error: 'Choose redeem or cancel.' });
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(400).json({ error: 'Invalid voucher.' });
+  // Never accept an arbitrary client/appointment from the service-key caller.
+  if (!await requireOwned(req, res, [{ table: 'clients', id: req.body.used_by_client_id }, { table: 'appointments', id: req.body.appointment_id }])) return;
+  if (req.body.action === 'cancel') {
+    const { data, error } = await supabase.from('gift_vouchers').update({ status: 'cancelled' }).eq('id', req.params.id).eq('beautician_id', req.beautician.id).eq('status', 'active').select().maybeSingle();
+    if (error) return res.status(503).json({ error: 'Could not cancel this voucher.' });
+    if (!data) return res.status(409).json({ error: 'This voucher has changed. Refresh and try again.' });
+    return res.json({ giftVoucher: data });
   }
-
-  const { data, error } = await supabase
-    .from('gift_vouchers')
-    .update(updates)
-    .eq('id', req.params.id)
-    .eq('beautician_id', req.beautician.id)
-    .select()
-    .single();
-
+  const { amount_cents, expected_remaining_cents, request_id } = req.body;
+  if (!Number.isInteger(amount_cents) || amount_cents <= 0 || !Number.isInteger(expected_remaining_cents) || !/^[0-9a-f-]{36}$/i.test(request_id || '')) return res.status(400).json({ error: 'Enter the amount being used and refresh the voucher balance.' });
+  const { data, error } = await supabase.rpc('redeem_gift_voucher', { p_owner: req.beautician.id, p_id: req.params.id, p_amount: amount_cents, p_expected: expected_remaining_cents, p_request: request_id }).single();
   if (error) {
-    logger.error({ err: error }, 'Database operation failed');
-    return res.status(500).json({ error: 'Something went wrong' });
+    logger.warn({ err: error }, 'Voucher redemption not confirmed');
+    return res.status(error.code === 'P0001' ? 409 : 503).json({ error: error.code === 'P0001' ? 'This voucher changed, expired or has too little credit. Refresh before trying again.' : 'Redemption was not confirmed. Retry with the same amount before creating another redemption.' });
   }
-  res.json({ giftVoucher: data });
+  return res.json({ giftVoucher: data });
 });
 
-/**
- * DELETE /api/features/gift-vouchers/:id
- */
+// Keep the voucher record and its balance history when cancelling.
 router.delete('/gift-vouchers/:id', requireAuth, async (req, res) => {
-  const { error } = await supabase
-    .from('gift_vouchers')
-    .delete()
-    .eq('id', req.params.id)
-    .eq('beautician_id', req.beautician.id);
-
-  if (error) {
-    logger.error({ err: error }, 'Database operation failed');
-    return res.status(500).json({ error: 'Something went wrong' });
-  }
+  const { data, error } = await supabase.from('gift_vouchers').update({ status: 'cancelled' }).eq('id', req.params.id).eq('beautician_id', req.beautician.id).eq('status', 'active').select('id').maybeSingle();
+  if (error) return res.status(503).json({ error: 'Could not cancel this voucher.' });
+  if (!data) return res.status(404).json({ error: 'Active voucher not found.' });
   res.json({ success: true });
 });
 
@@ -2094,7 +2062,7 @@ router.get('/client-tags', requireAuth, async (req, res) => {
 router.post('/client-tags', requireAuth, async (req, res) => {
   const { tag_name, color } = req.body;
 
-  if (!tag_name) {
+  if (typeof tag_name !== 'string' || !tag_name.trim()) {
     return res.status(400).json({ error: 'tag_name is required' });
   }
 
@@ -2102,8 +2070,8 @@ router.post('/client-tags', requireAuth, async (req, res) => {
     .from('client_tags')
     .insert({
       beautician_id: req.beautician.id,
-      tag_name,
-      color: color || 'gray'
+      name: tag_name.trim(),
+      color: color || '#92405e'
     })
     .select()
     .single();
@@ -3247,18 +3215,20 @@ router.get('/team-members', requireAuth, async (req, res) => {
  * POST /api/features/team-members
  */
 router.post('/team-members', requireAuth, async (req, res) => {
-  const { name, email, role, phone } = req.body;
+  const { email, role = 'stylist', phone } = req.body;
+  const first_name = String(req.body.first_name ?? req.body.name ?? '').trim();
+  const last_name = String(req.body.last_name ?? '').trim();
 
-  if (!name || !email || !role) {
-    return res.status(400).json({ error: 'name, email, and role are required' });
+  if (!first_name || !['stylist','assistant','admin'].includes(role)) {
+    return res.status(400).json({ error: 'Add a first name and choose a staff role.' });
   }
 
   const { data, error } = await supabase
     .from('team_members')
     .insert({
       beautician_id: req.beautician.id,
-      name,
-      email,
+      first_name, last_name,
+      email: email || null,
       role,
       phone: phone || null
     })
@@ -3279,9 +3249,16 @@ router.patch('/team-members/:id', requireAuth, async (req, res) => {
   const { name, email, role, phone } = req.body;
   const updates = {};
 
-  if (name !== undefined) updates.name = name;
+  if (req.body.first_name !== undefined || name !== undefined) {
+    updates.first_name = String(req.body.first_name ?? name).trim();
+    if (!updates.first_name) return res.status(400).json({ error: 'Add a first name.' });
+  }
+  if (req.body.last_name !== undefined) updates.last_name = String(req.body.last_name).trim();
   if (email !== undefined) updates.email = email;
-  if (role !== undefined) updates.role = role;
+  if (role !== undefined) {
+    if (!['stylist','assistant','admin'].includes(role)) return res.status(400).json({ error: 'Choose a staff role.' });
+    updates.role = role;
+  }
   if (phone !== undefined) updates.phone = phone;
 
   const { data, error } = await supabase

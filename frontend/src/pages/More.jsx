@@ -6,6 +6,8 @@ import { isIOSNative } from '../lib/platform.js';
 import Icon, { iconName } from '../components/ui/Icon';
 import PageHeader from '../components/ui/PageHeader.jsx';
 import { getVisibleCategories, searchCategories, readRecentPages, RECENT_KEY } from './more-catalog.js';
+import MorePreferences, { useMorePreferences } from '../components/MorePreferences.jsx';
+import { splitTools } from './more-preferences.js';
 
 export default function More() {
   const { beautician } = useBeautician();
@@ -13,18 +15,19 @@ export default function More() {
   const categories = useMemo(() => getVisibleCategories(isIOSNative()), []);
   const [params] = useSearchParams();
   const [query, setQuery] = useState('');
-  const [teamChoice, setTeamChoice] = useState(null);
-  const showTeam = teamChoice ?? (params.get('group') === 'team' || plan === 'florrie_team');
+  const [customising, setCustomising] = useState(false);
+  const preferences = useMorePreferences(beautician?.id, categories);
+  const toolGroups = useMemo(() => splitTools(categories, preferences.hidden), [categories, preferences.hidden]);
   const [expanded, setExpanded] = useState(() => new Set([categories.some(group => group.id === params.get('group')) ? params.get('group') : null].filter(Boolean)));
   const [recents, setRecents] = useState(() => readRecentPages(categories));
   const searchInput = useRef(null);
   const searching = Boolean(query.trim());
-  const browseCategories = useMemo(() => categories.filter(category => showTeam || category.id !== 'team'), [categories, showTeam]);
+  const browseCategories = toolGroups.main;
   const filtered = useMemo(() => searchCategories(searching ? categories : browseCategories, query), [categories, browseCategories, query, searching]);
   const resultCount = filtered.reduce((count, category) => count + category.items.length, 0);
   const items = categories.flatMap(category => category.items);
-  const featured = ['/clients', '/compliance', '/consultation-forms', '/reviews', '/knowledge', '/portal'].map(path => items.find(item => item.path === path)).filter(Boolean);
-  const recentTools = recents.filter(item => !featured.some(shortcut => shortcut.path === item.path));
+  const featured = ['/clients', '/compliance', '/consultation-forms', '/reviews', '/knowledge', '/portal'].filter(path => !preferences.hidden.includes(path)).map(path => items.find(item => item.path === path)).filter(Boolean);
+  const recentTools = recents.filter(item => !preferences.hidden.includes(item.path) && !featured.some(shortcut => shortcut.path === item.path));
   const allExpanded = browseCategories.every(category => expanded.has(category.id));
 
   function recordVisit(item) {
@@ -41,22 +44,24 @@ export default function More() {
     <PageHeader title="More" action={<><Link className="more-updates" to="/updates" onClick={() => recordVisit(items.find(item => item.path === '/updates'))}>What’s new<Icon name="arrow-right" size={15} /></Link><Link className="more-settings" to="/settings" aria-label="Settings" onClick={() => recordVisit(items.find(item => item.path === '/settings'))}><Icon name={iconName('settings')} size={21} /></Link></>} />
     <div className="more-search" role="search">
       <Icon name={iconName('search')} size={21} />
-      <input ref={searchInput} type="search" aria-label="Search More tools" placeholder="Search forms, payments, settings…" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') clearSearch(); }} />
+      <input ref={searchInput} type="search" aria-label="Search More tools" placeholder="Search forms, payments, settings…" value={query} onChange={event => { setQuery(event.target.value); setCustomising(false); }} onKeyDown={event => { if (event.key === 'Escape') clearSearch(); }} />
       {query && <button type="button" className="more-clear" aria-label="Clear search" onClick={clearSearch}><Icon name={iconName('close')} size={18} /></button>}
     </div>
-    {!searching && <>
+    {!searching && !customising && <>
       <section className="more-shortcuts" aria-labelledby="more-shortcuts-title">
         <div className="more-shortcuts-heading"><h2 id="more-shortcuts-title">Close to hand</h2></div>
         <div className="more-shortcut-grid">{featured.map(item => <Link key={item.path} to={item.path} onClick={() => recordVisit(item)} className="more-shortcut"><span className="more-shortcut-icon"><Icon name={iconName(item.matIcon)} size={22} /></span><span><strong>{item.label}</strong></span></Link>)}</div>
       </section>
       {recentTools.length > 0 && <section className="more-recents" aria-labelledby="more-recents-title"><h2 id="more-recents-title" className="more-eyebrow">Recently opened</h2><div className="more-recent-list">{recentTools.map(item => <Link key={item.path} to={item.path} onClick={() => recordVisit(item)} className="more-recent-link"><Icon name={iconName(item.matIcon)} size={16} /><span>{item.label}</span></Link>)}</div></section>}
     </>}
-    <div className="more-browse-heading"><div><h2>{searching ? 'Search results' : 'All tools'}</h2><p role="status" aria-live="polite">{searching ? `${resultCount} ${resultCount === 1 ? 'tool' : 'tools'} found` : ''}</p></div>{!searching && <button type="button" className="more-text-button" onClick={() => setExpanded(allExpanded ? new Set() : new Set(browseCategories.map(category => category.id)))}>{allExpanded ? 'Collapse all' : 'Expand all'}</button>}</div>
+    <div className="more-browse-heading"><div><h2>{customising ? 'Choose your tools' : searching ? 'Search results' : 'Your tools'}</h2><p role="status" aria-live="polite">{preferences.saving ? 'Saving…' : searching ? `${resultCount} ${resultCount === 1 ? 'tool' : 'tools'} found` : ''}</p></div><div className="more-browse-actions">{!searching && !customising && <button type="button" className="more-text-button" onClick={() => setExpanded(allExpanded ? new Set() : new Set(browseCategories.map(category => category.id)))}>{allExpanded ? 'Collapse all' : 'Expand all'}</button>}<button type="button" className="more-text-button" aria-pressed={customising} onClick={() => { setCustomising(value => !value); setQuery(''); }}>{customising ? 'Done' : 'Customise'}</button></div></div>
+    {customising ? <MorePreferences categories={categories} preferences={preferences} /> : <>
     {searching && resultCount === 0 ? <div className="more-empty"><Icon name={iconName('search_off')} size={30} /><h3>No tools found</h3><p>Try “consent”, “messages” or “income”.</p><button type="button" className="more-text-button" onClick={clearSearch}>Clear search</button></div> : <div className="more-category-grid">{filtered.map(category => {
       const open = searching || expanded.has(category.id);
       return <section key={category.id} className={`more-category${open ? ' is-open' : ''}`} aria-labelledby={`more-heading-${category.id}`}><h3 id={`more-heading-${category.id}`} className="more-category-heading">{searching ? <div className="more-category-summary"><CategorySummary category={category} /></div> : <button type="button" className="more-category-toggle" aria-expanded={open} aria-controls={`more-items-${category.id}`} onClick={() => toggleCategory(category.id)}><CategorySummary category={category} /><Icon name={iconName(open ? 'expand_less' : 'expand_more')} size={21} /></button>}</h3><div id={`more-items-${category.id}`} hidden={!open} className="more-items">{category.items.map(item => <ToolLink key={item.path} item={item} plan={plan} onVisit={recordVisit} />)}</div></section>;
     })}</div>}
-    {!searching && <button type="button" className="more-text-button more-team-toggle" aria-expanded={showTeam} onClick={() => setTeamChoice(!showTeam)}>{showTeam ? 'Hide team tools' : 'Working with a team? Show team tools'}</button>}
+    {!searching && toolGroups.other.length > 0 && <details className="more-other"><summary>Other tools <span>{preferences.hidden.length}</span><Icon name="chevron-down" size={18} /></summary><p>Available whenever you need them. Your settings and activity are unchanged.</p>{toolGroups.other.map(group => <section key={group.id}><h3>{group.label}</h3>{group.items.map(item => <ToolLink key={item.path} item={item} plan={plan} onVisit={recordVisit} />)}</section>)}</details>}
+    </>}
   </div>;
 }
 function CategorySummary({ category }) {
@@ -68,7 +73,11 @@ function ToolLink({ item, plan, onVisit }) {
 }
 const styles = `
 .more-page{max-width:1040px;margin:0 auto;padding:18px 20px var(--scroll-pad-bottom,100px);min-height:var(--shell-viewport,100vh);color:var(--text-primary,#241B17);font-family:'Plus Jakarta Sans',sans-serif}
-.more-team-toggle{margin-top:16px}
+.more-browse-actions{display:flex;gap:14px;align-items:center}
+.more-personalise-note,.more-other>p{font-size:12px;line-height:1.6;color:var(--text-secondary);margin:0 0 20px}
+.more-personalise-group{border:1px solid var(--border);background:var(--surface);border-radius:20px;padding:8px 16px;margin-bottom:14px}.more-personalise-group h3,.more-other h3{font-size:12px;font-weight:650;color:var(--text-secondary);margin:14px 0 8px}
+.more-switch-row{display:flex;align-items:center;gap:12px;min-height:66px;border-top:1px solid var(--border-light);cursor:pointer}.more-switch-label{font-size:14px;font-weight:600;flex:1}.more-switch-control{position:relative;width:52px;min-height:44px;display:flex;align-items:center;flex-shrink:0}.more-switch-control input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;z-index:1;cursor:pointer}.more-switch-track{display:block;width:52px;height:32px;border-radius:18px;background:var(--border);padding:3px}.more-switch-track>span{display:block;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0002}.more-switch-control input:checked+.more-switch-track{background:var(--accent)}.more-switch-control input:checked+.more-switch-track>span{transform:translateX(20px)}.more-switch-control input:focus-visible+.more-switch-track{outline:3px solid var(--accent);outline-offset:3px}.more-switch-control input:disabled+.more-switch-track{opacity:.5}@media(prefers-reduced-motion:no-preference){.more-switch-track,.more-switch-track>span{transition:background .16s,transform .16s}}
+.more-other{margin-top:20px;padding:0 16px 10px;border:1px solid var(--border);border-radius:20px}.more-other>summary{display:flex;align-items:center;gap:8px;min-height:60px;cursor:pointer;font-size:14px;font-weight:650;list-style:none}.more-other>summary::-webkit-details-marker{display:none}.more-other>summary span{font-size:12px;font-weight:400;color:var(--text-muted)}.more-other>summary svg{margin-left:auto}.more-other[open]>summary svg{transform:rotate(180deg)}
 .more-page *{box-sizing:border-box}.more-page a{color:inherit;text-decoration:none}.more-page button,.more-page input{font:inherit}.more-page button{cursor:pointer}
 .more-page :is(a,button,input):focus-visible{outline:3px solid var(--accent,#92405e);outline-offset:3px}
 .more-settings{display:flex;align-items:center;justify-content:center;width:46px;height:46px;border:1px solid var(--border,#e5d9d1);border-radius:50%;background:var(--surface,#fff)}

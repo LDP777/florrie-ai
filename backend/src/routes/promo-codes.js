@@ -1,3 +1,4 @@
+import { readAllMoney } from '../lib/read-all-money.js';
 import { Router } from 'express';
 import { supabase } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -17,16 +18,7 @@ const router = Router();
  */
 router.get('/', requireAuth, async (req, res) => {
   try {
-    const { data, error } = await supabase
-      .from('promo_codes')
-      .select('*')
-      .eq('beautician_id', req.beautician.id)
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      logger.error({ err: error }, 'Failed to fetch promo codes');
-      return res.status(500).json({ error: 'Something went wrong' });
-    }
+    const data = await readAllMoney(() => supabase.from('promo_codes').select('*', { count: 'exact' }).eq('beautician_id', req.beautician.id).order('created_at', { ascending: false }).order('id'));
 
     res.json({ data: data || [] });
   } catch (err) {
@@ -116,14 +108,12 @@ router.patch('/:id', requireAuth, validate(updatePromoCodeSchema), async (req, r
     // Always update the updated_at timestamp
     updates.updated_at = new Date().toISOString();
 
-    // If valid_from and valid_until are both provided, validate they make sense
-    if (req.body.valid_from && req.body.valid_until) {
-      const from = new Date(req.body.valid_from);
-      const until = new Date(req.body.valid_until);
-      if (until <= from) {
-        return res.status(400).json({ error: 'valid_until must be after valid_from' });
-      }
-    }
+    const { data: current, error: readError } = await supabase.from('promo_codes').select('*').eq('id', req.params.id).eq('beautician_id', req.beautician.id).maybeSingle();
+    if (readError) throw readError;
+    if (!current) return res.status(404).json({ error: 'Promo code not found' });
+    const next = { ...current, ...updates };
+    if (new Date(next.valid_until) <= new Date(next.valid_from)) return res.status(400).json({ error: 'End date must be after the start date.' });
+    if (next.discount_type === 'percentage' && next.discount_value > 100) return res.status(400).json({ error: 'Percentage cannot exceed 100.' });
 
     const { data, error } = await supabase
       .from('promo_codes')

@@ -42,7 +42,7 @@ if (process.env.SENTRY_DSN) {
   });
   logger.info('Sentry initialised');
 }
-import { apiLimiter, authLimiter, bookingLimiter } from './middleware/rate-limit.js';
+import { apiLimiter, authLimiter, authRouteLimiter, bookingLimiter } from './middleware/rate-limit.js';
 import { securityHeaders, paymentLimiter, sanitiseBody, idempotencyGuard } from './middleware/security.js';
 import { locationScope } from './middleware/location.js';
 import { paywall } from './middleware/require-plan.js';
@@ -337,7 +337,7 @@ app.use('/health', createHealthRouter({
 //   /api/push, /api/features,   read-only or account-level plumbing; blocking
 //   /api/usage, /api/setup      them buys nothing and breaks the upgrade flow
 app.use('/api/auth/apple', authLimiter, appleAuthRoutes);
-app.use('/api/auth', authLimiter, authRoutes);
+app.use('/api/auth', authRouteLimiter, authRoutes);
 app.use('/api/treatments', apiLimiter, paywall, treatmentRoutes);
 app.use('/api/clients', apiLimiter, clientPrivacyAccess(), clientRoutes);
 app.use('/api/appointments', apiLimiter, paywall, appointmentRoutes);

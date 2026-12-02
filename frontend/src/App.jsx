@@ -1,3 +1,4 @@
+import UnavailableTool from './components/UnavailableTool.jsx';
 import './styles/ai-permission.css';
 import { AiPermissionProvider } from './contexts/AiPermissionContext.jsx';
 import AiDataPermission from './components/AiDataPermission.jsx';
@@ -624,15 +625,15 @@ function OwnerApp() {
             <Route path="/packages" element={<Packages />} />
             <Route path="/templates" element={<MessageTemplates />} />
             <Route path="/referrals" element={<Referrals />} />
-            <Route path="/portfolio" element={<Portfolio />} />
-            <Route path="/notes" element={<AppointmentNotes />} />
+            <Route path="/portfolio" element={<Navigate to="/content?view=gallery" replace />} />
+            <Route path="/notes" element={<Navigate to="/clients" replace />} />
             <Route path="/expenses" element={<ExpensesPage />} />
             <Route path="/consultation-forms" element={<ConsultationFormBuilder />} />
             <Route path="/consultation-forms/:id" element={<ConsultationFormBuilder />} />
             <Route path="/sequences" element={<Navigate to="/automations" replace />} />
             <Route path="/photo-consent" element={<PhotoConsent />} />
             <Route path="/waitlist-pro" element={<WaitlistPro />} />
-            <Route path="/client-timeline" element={<ClientTimeline />} />
+            <Route path="/client-timeline" element={<Navigate to="/clients" replace />} />
             <Route path="/rota" element={<PlanGate feature="staff_rota"><StaffRota /></PlanGate>} />
             <Route path="/deposits" element={<DepositTracker />} />
             <Route path="/week-review" element={<WeekReview />} />
@@ -642,7 +643,7 @@ function OwnerApp() {
             <Route path="/tags" element={<ClientTags />} />
             <Route path="/promos" element={<PromoCodes />} />
             <Route path="/checklist" element={<DailyChecklist />} />
-            <Route path="/inventory" element={<ProductInventory />} />
+            <Route path="/inventory" element={<UnavailableTool title="Inventory" description="Stock tracking isn’t available yet. You can record product purchases in Expenses." to="/money?tab=expenses" linkLabel="Open expenses" />} />
             <Route path="/price-list" element={<PriceList />} />
             <Route path="/treatment-stats" element={<Navigate to="/analytics" replace />} />
             <Route path="/staff-performance" element={<StaffPerformance />} />

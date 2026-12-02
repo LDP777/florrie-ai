@@ -44,7 +44,7 @@ const COLUMNS = {
     'id', 'beautician_id', 'code', 'amount_cents', 'remaining_cents',
     'purchaser_name', 'purchaser_email', 'recipient_name', 'recipient_email',
     'message', 'status', 'purchased_at', 'expires_at', 'redeemed_at',
-    'redeemed_by', 'created_at',
+    'redeemed_by', 'created_at', 'type', 'treatment_id', 'treatment_name',
   ],
   packages: [
     'id', 'beautician_id', 'name', 'description', 'treatment_ids',
@@ -266,6 +266,21 @@ vi.mock('../../src/config.js', () => ({ supabase: {
         db.appointments.push(visit);
         db.patch_tests.push({ id: nextId('patch'), beautician_id: parent.beautician_id, client_id: parent.client_id, parent_appointment_id: parent.id, appointment_id: visit.id });
         return { data: { ...visit, already_booked: false }, error: null };
+      }
+      if (name === 'create_promo_booking') {
+        const result = await makeBuilder('appointments').insert(args.p_booking).single();
+        if (!result.error) db.promo_codes.find(p => p.id === args.p_booking.discount_meta.promo_id).current_uses += 1;
+        return result;
+      }
+      if (name === 'create_voucher_booking') {
+        const voucher = db.gift_vouchers.find(v => v.id === args.p_booking.discount_meta.voucher_id && v.beautician_id === args.p_booking.beautician_id);
+        if (!voucher || voucher.remaining_cents < args.p_booking.discount_cents || voucher.status !== 'active') return { data: null, error: { code: 'P0001', message: 'Voucher unavailable' } };
+        const result = await makeBuilder('appointments').insert(args.p_booking).single();
+        if (!result.error) {
+          voucher.remaining_cents -= args.p_booking.discount_cents;
+          voucher.status = voucher.remaining_cents === 0 ? 'redeemed' : 'active';
+        }
+        return result;
       }
       if (name !== 'create_package_booking') throw new Error('unexpected RPC');
       const result = await makeBuilder('appointments').insert(args.p_booking).single();
@@ -869,6 +884,23 @@ describe('a gift voucher the salon actually sold', () => {
     // GBP 50 of a GBP 50 voucher used, so nothing left and it closes.
     expect(db.gift_vouchers[0].remaining_cents).toBe(0);
     expect(db.gift_vouchers[0].status).toBe('redeemed');
+  });
+
+  it('caps the cash deposit at the amount still due after voucher credit', async () => {
+    voucher({ amount_cents: 7000, remaining_cents: 7000 });
+    const out = await run(bookingRouter, 'post', '/:slug/book', { params: { slug: 'ellindigo' }, body: bookBody({ discount_code: 'GIFT50' }) });
+    expect(out.status).toBe(201);
+    expect(db.appointments[0].deposit_cents).toBe(1000);
+    expect(stripeState.sessions[0].line_items[0].price_data.unit_amount).toBe(1000);
+  });
+
+  it('confirms a fully covered voucher booking without starting an empty checkout', async () => {
+    voucher({ amount_cents: 8000, remaining_cents: 8000 });
+    const out = await run(bookingRouter, 'post', '/:slug/book', { params: { slug: 'ellindigo' }, body: bookBody({ discount_code: 'GIFT50' }) });
+    expect(out.status).toBe(201);
+    expect(db.appointments[0].status).toBe('confirmed');
+    expect(db.appointments[0].deposit_cents).toBe(0);
+    expect(stripeState.sessions).toHaveLength(0);
   });
 
   it('keeps the change on a voucher worth more than the treatment', async () => {

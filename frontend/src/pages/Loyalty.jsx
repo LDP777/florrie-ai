@@ -1,5 +1,6 @@
 import { PrivateText, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { readAllMoney } from '../../../backend/src/lib/read-all-money.js';
 import { useNavigate } from 'react-router-dom';
 import { useBeautician, supabase } from '../lib/supabase.js';
 import logger from '../lib/logger.js';
@@ -69,6 +70,8 @@ export default function Loyalty() {
   const [saveError, setSaveError] = useState(null);
   const [saved, setSaved] = useState(false);
   const [redeemingId, setRedeemingId] = useState(null);
+  const redemption = useRef(null);
+  const redemptionLock = useRef(false);
 
   useEffect(() => {
     if (beautician && !bLoading) load();
@@ -85,12 +88,9 @@ export default function Loyalty() {
         .maybeSingle();
       if (cfgErr) throw cfgErr;
 
-      const { data: rows, error: rowsErr } = await supabase
-        .from('loyalty_points')
-        .select('id, client_id, points, reason, created_at, clients(first_name, last_name), appointments(treatments(name))')
-        .eq('beautician_id', beautician.id)
-        .order('created_at', { ascending: false });
-      if (rowsErr) throw rowsErr;
+      const rows = await readAllMoney(() => supabase.from('loyalty_points')
+        .select('id, client_id, points, reason, created_at, clients(first_name, last_name), appointments(treatments(name))', { count: 'exact' })
+        .eq('beautician_id', beautician.id).order('created_at', { ascending: false }).order('id'));
 
       setConfig(cfg || null);
       setLedger(rows || []);
@@ -146,28 +146,35 @@ export default function Loyalty() {
   }
 
   async function markRewardUsed(member) {
+    if (redemptionLock.current || clientDetailsHidden) return;
     const threshold = config?.reward_threshold ?? DEFAULT_THRESHOLD;
     const label = config?.reward_name ? `their ${config.reward_name}` : 'their reward';
     const ok = window.confirm(
       `Mark ${label} as used for ${member.name}? This takes ${threshold} points off their balance.`
     );
     if (!ok) return;
+    redemptionLock.current = true;
     setRedeemingId(member.clientId);
     setSaveError(null);
     try {
+      const key = `${member.clientId}:${member.balance}:${threshold}`;
+      if (redemption.current?.key !== key) redemption.current = { key, id: crypto.randomUUID() };
       const { error: insErr } = await supabase.from('loyalty_points').insert({
+        id: redemption.current.id,
         beautician_id: beautician.id,
         client_id: member.clientId,
         points: -threshold,
         reason: 'reward_redeemed',
         balance_after: member.balance - threshold,
       });
-      if (insErr) throw insErr;
+      if (insErr && insErr.code !== '23505') throw insErr;
+      redemption.current = null;
       await load();
     } catch (err) {
       logger.error('Mark reward used error:', err);
-      setSaveError(err.message || 'Could not mark the reward as used. Try again.');
+      setSaveError('Could not confirm the reward. Refresh to check the current points before trying again.');
     } finally {
+      redemptionLock.current = false;
       setRedeemingId(null);
     }
   }

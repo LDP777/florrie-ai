@@ -347,13 +347,13 @@ export const expenseSchema = z.object({
  * @property {string} valid_until - ISO 8601 datetime when code expires
  */
 export const createPromoCodeSchema = z.object({
-  code: z.string().min(1, 'Code is required').max(50).toUpperCase(),
+  code: z.string().trim().min(1, 'Code is required').max(50).toUpperCase(),
   discount_type: z.enum(['percentage', 'fixed'], { error: 'Must be percentage or fixed' }),
   discount_value: z.number().int().positive('Discount value must be positive'),
   max_uses: z.number().int().positive().optional().nullable(),
   valid_from: z.string().datetime('Invalid ISO datetime format'),
   valid_until: z.string().datetime('Invalid ISO datetime format'),
-});
+}).refine(value => value.discount_type !== 'percentage' || value.discount_value <= 100, { path: ['discount_value'], message: 'Percentage cannot exceed 100.' });
 
 /**
  * @typedef {Object} PromoCodeUpdateInput

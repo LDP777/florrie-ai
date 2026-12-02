@@ -38,6 +38,17 @@ beforeEach(() => {
 });
 
 describe('policy fees credit actual money already received', () => {
+  it('credits voucher tender alongside deposits, including a partially restored cancellation', async () => {
+    state.appointment.discount_meta = { type: 'voucher' };
+    state.appointment.discount_cents = 2800;
+    expect((await quotePolicyFee(state.appointment, policy, 'late_cancel')).feeCents).toBe(0);
+    expect(computePolicyFee(state.appointment, policy, 'late_cancel').feeCents).toBe(0);
+    state.appointment.discount_meta.voucher_restored_cents = 1000;
+    expect((await quotePolicyFee(state.appointment, policy, 'late_cancel')).feeCents).toBe(1000);
+    state.appointment.discount_meta.type = 'promo';
+    expect((await quotePolicyFee(state.appointment, policy, 'late_cancel')).feeCents).toBe(0);
+  });
+
   it('credits legacy paid deposits despite the database default zero', async () => {
     expect(computePolicyFee(state.appointment, policy, 'late_cancel').feeCents).toBe(2800);
     expect(await quotePolicyFee(state.appointment, policy, 'late_cancel')).toMatchObject({ feeCents: 2800, creditedCents: 700 });

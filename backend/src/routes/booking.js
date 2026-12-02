@@ -1,3 +1,5 @@
+import { treatmentBalanceBeforeDeposit } from '../lib/money-guards.js';
+import { voucherAppliesTo } from '../lib/gift-vouchers.js';
 import { loadDateHours, hoursForDate } from '../lib/date-working-hours.js';
 import { effectiveHours } from '../lib/effective-hours.js';
 import { readCancellationPaymentReceipt, collectedFeeText } from '../services/cancellation-payment-status.js';
@@ -1125,7 +1127,7 @@ router.get('/:slug/manage/:token', async (req, res) => {
         id, beautician_id, starts_at, ends_at, status, management_token, rescheduled_at, cancelled_at,
         payment_expires_at, policy_snapshot, client_email, extra_treatment_ids,
         price_cents, deposit_cents, deposit_amount_cents, deposit_paid, deposit_status,
-        payment_type, stripe_payment_intent_id, stripe_payment_method_id,
+        payment_type, discount_meta, discount_cents, stripe_payment_intent_id, stripe_payment_method_id,
         policy_fee_charged_at, policy_fee_amount_cents, policy_fee_payment_intent_id,
         treatments(id, name, duration_minutes, price_cents, category, requires_patch_test),
         clients(id, first_name, last_name, email, phone, stripe_customer_id),
@@ -1381,7 +1383,7 @@ router.get('/:slug/manage/:token', async (req, res) => {
       // Remaining balance after the deposit, plus the beautician's bank details
       // so the client can pay the rest by transfer.
       payment: (() => {
-        const priceCents = appt.price_cents || appt.treatments?.price_cents || 0;
+        const priceCents = treatmentBalanceBeforeDeposit({ ...appt, price_cents: appt.price_cents ?? appt.treatments?.price_cents ?? 0 });
         const upfrontTx = (upfrontTxRows || [])[0] || null;
         // A deposit counts as paid when a transaction was logged OR the
         // appointment itself says so. The fallback exists because the Stripe
@@ -1472,7 +1474,7 @@ router.post('/:slug/manage/:token/cancel', async (req, res) => {
       // beautician_id is here because the cancellation push below passes it.
       // It was not in the select, so it was always undefined, pushClientCancelled
       // had nobody to send to, and Ellie was never told a client had cancelled.
-      .select('id, starts_at, status, policy_snapshot, client_id, beautician_id, price_cents, deposit_cents, deposit_amount_cents, deposit_paid, deposit_status, payment_type, stripe_payment_intent_id, stripe_payment_method_id, policy_fee_charged_at, policy_fee_amount_cents, policy_fee_payment_intent_id, clients(first_name, stripe_customer_id), beauticians(booking_policy, booking_slug, timezone)')
+      .select('id, starts_at, status, policy_snapshot, client_id, beautician_id, price_cents, deposit_cents, deposit_amount_cents, deposit_paid, deposit_status, payment_type, discount_meta, discount_cents, stripe_payment_intent_id, stripe_payment_method_id, policy_fee_charged_at, policy_fee_amount_cents, policy_fee_payment_intent_id, clients(first_name, stripe_customer_id), beauticians(booking_policy, booking_slug, timezone)')
       .eq('management_token', req.params.token)
       .single();
 
@@ -1725,7 +1727,7 @@ router.post('/:slug/manage/:token/change-treatment', async (req, res) => {
       .from('appointments')
       .select(`
         id, starts_at, ends_at, status, client_id, treatment_id,
-        price_cents, deposit_cents, deposit_paid, buffer_minutes, extra_padding_minutes,
+        price_cents, discount_cents, discount_meta, deposit_cents, deposit_paid, buffer_minutes, extra_padding_minutes,
         clients(first_name),
         treatments(requires_patch_test),
         beauticians(id, booking_slug, business_name, first_name, working_hours, timezone, patch_test_expiry_months)
@@ -1741,6 +1743,8 @@ router.post('/:slug/manage/:token/change-treatment', async (req, res) => {
     if (new Date(`${String(appt.starts_at).slice(0, 19)}Z`) < nowInSalonWall(appt.beauticians.timezone)) {
       return res.status(409).json({ error: 'This appointment has already passed.' });
     }
+
+    if (appt.discount_meta?.type === 'voucher') return res.status(409).json({ error: 'This booking uses a gift voucher. Please contact the salon to change its treatment so your voucher credit stays correct.' });
 
     const { data: treat } = await supabase
       .from('treatments')
@@ -1830,7 +1834,7 @@ router.post('/:slug/manage/:token/change-treatment', async (req, res) => {
     const chased = await chaseConsultationAfterChange(appt, [treat]);
 
     const depositPaid = appt.deposit_paid ? (appt.deposit_cents || 0) : 0;
-    const remaining = Math.max(0, (treat.price_cents || 0) - depositPaid);
+    const remaining = Math.max(0, treatmentBalanceBeforeDeposit({ ...appt, price_cents: treat.price_cents }) - depositPaid);
 
     // Tell Ellie: her diary just changed under her.
     const dLabel = new Date(`${String(appt.starts_at).slice(0, 10)}T00:00:00Z`)
@@ -1891,7 +1895,7 @@ router.post('/:slug/manage/:token/add-treatment', async (req, res) => {
       .from('appointments')
       .select(`
         id, starts_at, ends_at, status, client_id, treatment_id, extra_treatment_ids,
-        duration_minutes, price_cents, deposit_cents, deposit_paid,
+        duration_minutes, price_cents, discount_cents, discount_meta, deposit_cents, deposit_paid,
         buffer_minutes, extra_padding_minutes,
         clients(first_name),
         treatments(id, name, duration_minutes, price_cents, requires_patch_test),
@@ -2025,7 +2029,7 @@ router.post('/:slug/manage/:token/add-treatment', async (req, res) => {
     const chased = await chaseConsultationAfterChange(appt, [treat]);
 
     const depositPaid = appt.deposit_paid ? (appt.deposit_cents || 0) : 0;
-    const remaining = Math.max(0, (totals.priceCents || 0) - depositPaid);
+    const remaining = Math.max(0, treatmentBalanceBeforeDeposit({ ...appt, price_cents: totals.priceCents }) - depositPaid);
     const endLabel = newEnds.slice(11, 16);
 
     // Tell Ellie, because her diary just got longer without her touching it.
@@ -3575,7 +3579,7 @@ router.post('/:slug/validate-code', async (req, res) => {
   // and every real voucher fell through to "Code not recognised" below.
   const { data: voucher, error: voucherErr } = await supabase
     .from('gift_vouchers')
-    .select('id, code, amount_cents, remaining_cents, status, expires_at')
+    .select('id, code, amount_cents, remaining_cents, status, expires_at, type, treatment_id, treatment_name')
     .eq('beautician_id', beautician.id)
     .eq('code', normalised)
     .maybeSingle();
@@ -3602,7 +3606,7 @@ router.post('/:slug/validate-code', async (req, res) => {
       code: voucher.code,
       discount_type: 'fixed',
       discount_value: remaining,   // pence still on the voucher
-      voucher_id: voucher.id,
+      voucher_id: voucher.id, treatment_id: voucher.treatment_id || null, treatment_name: voucher.treatment_name || null,
     });
   }
 
@@ -3964,6 +3968,7 @@ router.post('/:slug/book', requireBookingIdentity, validate(bookingSchema), veri
   let discountMeta = null;  // stored on appointment for audit trail
 
   if (discount_code) {
+    if (client_package_id) return res.status(409).json({ error: 'Choose either your prepaid package or a discount code for this booking.' });
     const normalised = discount_code.trim().toUpperCase();
     const now = new Date().toISOString();
 
@@ -3992,8 +3997,7 @@ router.post('/:slug/book', requireBookingIdentity, validate(bookingSchema), veri
       }
       discountMeta = { type: 'promo', code: promo.code, promo_id: promo.id, discount_type: promo.discount_type, discount_value: promo.discount_value, discount_cents: discountCents };
 
-      // Increment usage count
-      await supabase.from('promo_codes').update({ current_uses: (promo.current_uses || 0) + 1 }).eq('id', promo.id);
+      // Usage is reserved atomically with the appointment below.
     }
 
     // Try gift voucher if promo didn't match. Columns are amount_cents and
@@ -4004,7 +4008,7 @@ router.post('/:slug/book', requireBookingIdentity, validate(bookingSchema), veri
     if (!discountMeta) {
       const { data: voucher, error: voucherErr } = await supabase
         .from('gift_vouchers')
-        .select('id, code, amount_cents, remaining_cents, status, expires_at')
+        .select('id, code, amount_cents, remaining_cents, status, expires_at, type, treatment_id, treatment_name')
         .eq('beautician_id', beautician.id)
         .eq('code', normalised)
         .maybeSingle();
@@ -4018,29 +4022,17 @@ router.post('/:slug/book', requireBookingIdentity, validate(bookingSchema), veri
         && !(voucher.expires_at && voucher.expires_at < now);
 
       if (voucherLive) {
+        if (client_package_id || !voucherAppliesTo(voucher, [treatment.id, ...extraTreatments.map(t => t.id)])) return res.status(409).json({ error: 'This voucher is for a different treatment, or cannot be combined with a prepaid course.', code: 'voucher_unavailable' });
         const remaining = voucherRemainingCents(voucher);
         const treatmentTotal = combinedPriceCents + (add_ons || []).reduce((s, ao) => s + ao.price_cents, 0);
-        discountCents = Math.min(remaining, treatmentTotal);
+        const eligibleTotal = voucher.type === 'treatment' ? [treatment, ...extraTreatments].find(t => t.id === voucher.treatment_id)?.price_cents || 0 : treatmentTotal;
+        discountCents = Math.min(remaining, eligibleTotal);
 
         if (discountCents > 0) {
           discountMeta = { type: 'voucher', code: voucher.code, voucher_id: voucher.id, discount_cents: discountCents };
 
-          // Draw down what was actually used. A GBP 100 voucher against a GBP 40
-          // treatment used to be marked fully 'redeemed', burning the other 60.
-          const left = remaining - discountCents;
-          const { error: redeemErr } = await supabase
-            .from('gift_vouchers')
-            .update({
-              remaining_cents: left,
-              ...(left <= 0 && { status: 'redeemed', redeemed_at: new Date().toISOString() }),
-            })
-            .eq('id', voucher.id);
+          // The database spends credit only in the transaction that saves the booking.
 
-          // If the draw-down did not stick, the voucher could be spent twice.
-          if (redeemErr) {
-            logger.error({ err: redeemErr, voucherId: voucher.id }, 'book: voucher redemption write failed');
-            return res.status(503).json({ error: 'Could not apply your voucher just then. Nothing has been booked, please try again.' });
-          }
         }
       }
     }
@@ -4119,6 +4111,11 @@ router.post('/:slug/book', requireBookingIdentity, validate(bookingSchema), veri
   let isFullPayment = false;
   let depositRequired = false;
   const addOnSum = (add_ons || []).reduce((s, ao) => s + ao.price_cents, 0);
+  const treatmentDiscount = Math.min(combinedPriceCents, discountCents);
+  const addonDiscount = Math.max(0, discountCents - treatmentDiscount);
+  if (discountMeta) Object.assign(discountMeta, { treatment_discount_cents: treatmentDiscount, addon_discount_cents: addonDiscount });
+  const treatmentToPay = Math.max(0, combinedPriceCents - treatmentDiscount);
+  const addonsToPay = Math.max(0, addOnSum - addonDiscount);
 
   // Cash/bank transfer bookings confirm immediately — no online payment collected
   const isOfflinePayment = payment_method === 'cash' || payment_method === 'bank_transfer';
@@ -4138,11 +4135,13 @@ router.post('/:slug/book', requireBookingIdentity, validate(bookingSchema), veri
 
     // Full payment up front only applies to card. Cash/bank pay the balance
     // offline, so those only ever pay the DEPOSIT by card here.
-    isFullPayment = payment_type === 'full' && combinedPriceCents > 0 && !isOfflinePayment;
+    isFullPayment = payment_type === 'full' && treatmentToPay + addonsToPay > 0 && !isOfflinePayment;
+    const originalDeposit = depositCents;
+    depositCents = Math.min(depositCents, treatmentToPay);
 
     // The deposit is taken on EVERY booking, whatever the payment method. Cash
     // and bank transfer no longer skip it; they just pay the balance offline.
-    depositRequired = depositCents > 0 || isFullPayment;
+    depositRequired = depositCents > 0 || isFullPayment || (originalDeposit > 0 && addonsToPay > 0);
   }
 
   // CAN THIS SALON ACTUALLY TAKE THE MONEY?
@@ -4195,10 +4194,16 @@ router.post('/:slug/book', requireBookingIdentity, validate(bookingSchema), veri
     };
   const { data: appointment, error: aError } = isPackageRedemption
     ? await supabase.rpc('create_package_booking', { p_booking: bookingRow }).single()
-    : await supabase.from('appointments').insert(bookingRow).select().single();
+    : discountMeta?.type === 'voucher'
+      ? await supabase.rpc('create_voucher_booking', { p_booking: bookingRow, p_total_cents: combinedPriceCents + addOnSum }).single()
+      : discountMeta?.type === 'promo'
+        ? await supabase.rpc('create_promo_booking', { p_booking: bookingRow, p_total_cents: combinedPriceCents + addOnSum }).single()
+        : await supabase.from('appointments').insert(bookingRow).select().single();
 
   if (aError) {
     logger.error({ err: aError }, 'Appointment insert error');
+    if (aError.code === 'P0001' && discountMeta?.type === 'promo') return res.status(409).json({ error: 'This code changed or reached its limit. Nothing has been booked. Refresh and check it before trying again.', code: 'promo_unavailable' });
+    if (aError.code === 'P0001' && discountMeta?.type === 'voucher') return res.status(409).json({ error: 'Your voucher balance changed. Nothing was booked or spent. Refresh and check the voucher before trying again.', code: 'voucher_unavailable' });
     if (aError.code === 'P0001') {
       return res.status(409).json({ error: 'Your package could not be used for this booking. Nothing was booked and no session was spent. Please refresh and check your package.', code: 'package_unavailable' });
     }
@@ -4442,9 +4447,9 @@ router.post('/:slug/book', requireBookingIdentity, validate(bookingSchema), veri
       // For multi-treatment bookings, show each treatment as a line item when paying in full
       const lineItems = [];
 
+      let remainingDiscount = isFullPayment ? discountCents : addonDiscount;
       if (isFullPayment) {
         // Full payment: one line per treatment (discount applied to first)
-        let remainingDiscount = discountCents;
         for (const t of allTreatments) {
           let amount = t.price_cents;
           if (remainingDiscount > 0) {
@@ -4493,11 +4498,13 @@ router.post('/:slug/book', requireBookingIdentity, validate(bookingSchema), veri
         const nameMap = Object.fromEntries((addOnDetails || []).map(a => [a.id, a.name]));
 
         for (const ao of add_ons) {
+          const addonCredit = Math.min(remainingDiscount, ao.price_cents);
+          remainingDiscount -= addonCredit;
           lineItems.push({
             price_data: {
               currency: 'gbp',
               product_data: { name: nameMap[ao.id] || 'Add-on' },
-              unit_amount: ao.price_cents,
+              unit_amount: ao.price_cents - addonCredit,
             },
             quantity: 1,
           });
@@ -4505,7 +4512,7 @@ router.post('/:slug/book', requireBookingIdentity, validate(bookingSchema), veri
       }
 
       // Calculate total for platform fee (treatment payment + add-ons)
-      const checkoutTotalCents = treatmentAmountCents + addOnTotalCents;
+      const checkoutTotalCents = treatmentAmountCents + addonsToPay;
       // Destination charge: the platform pays Stripe's processing fee, so the
       // application fee must recover it on top of Florrie's cut or every
       // booking loses the platform money (the arrears leak).

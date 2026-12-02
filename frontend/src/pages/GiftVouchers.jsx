@@ -1,13 +1,18 @@
 import { PrivateAmount, PrivateText, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import { voucherIsActive } from './more-reliability.js';
-import { useState, useEffect } from 'react';
-import { useBeautician, fetchRowsStrict, insertRow, updateRow } from '../lib/supabase.js';
+import { useState, useEffect, useRef } from 'react';
+import { moneyApi } from '../lib/money-requests.js';
+import { parseMoneyInput } from '../lib/money-view.js';
+import { API_BASE } from '../lib/config.js';
+import { readAllMoney } from '../../../backend/src/lib/read-all-money.js';
+import { useBeautician, supabase, fetchRowsStrict } from '../lib/supabase.js';
 import logger from '../lib/logger.js';
 import PageLoader from '../components/PageLoader.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import ErrorCard from '../components/ErrorCard.jsx';
 import Icon from '../components/ui/Icon';
 import PageHeader from '../components/ui/PageHeader.jsx';
+import Button from '../components/ui/Button.jsx';
 
 /**
  * Gift Vouchers - Create, send & redeem digital gift vouchers.
@@ -21,12 +26,7 @@ import PageHeader from '../components/ui/PageHeader.jsx';
 const fmt = (cents) => `£${(cents / 100).toFixed(2)}`;
 const AMOUNTS = [2000, 2500, 3000, 4000, 5000, 7500, 10000];
 
-function generateCode() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = 'GIFT-';
-  for (let i = 0; i < 5; i++) code += chars[Math.floor(Math.random() * chars.length)];
-  return code;
-}
+const remaining = v => Math.max(0, Number(v.remaining_cents ?? v.amount_cents) || 0);
 
 export default function GiftVouchers() {
   const { hidden: clientDetailsHidden } = useClientPrivacy();
@@ -42,6 +42,12 @@ export default function GiftVouchers() {
   const [showRedeem, setShowRedeem] = useState(null);
   const [redeemCode, setRedeemCode] = useState('');
   const [redeemSearch, setRedeemSearch] = useState(null);
+  const [redeemAmount, setRedeemAmount] = useState('');
+  const [notice, setNotice] = useState(null);
+  const lock = useRef(false);
+  const createId = useRef(null);
+  const redemption = useRef(null);
+  const api = (path, options) => moneyApi({ auth: supabase.auth, url: `${API_BASE}/api/features/gift-vouchers${path}`, options });
 
   // Create form
   const [form, setForm] = useState({
@@ -62,7 +68,7 @@ export default function GiftVouchers() {
     }
     try {
       const [rows, txRows] = await Promise.all([
-        fetchRowsStrict('gift_vouchers', beautician.id, { order: 'created_at', ascending: false }),
+        readAllMoney(() => supabase.from('gift_vouchers').select('*', { count: 'exact' }).eq('beautician_id', beautician.id).order('created_at', { ascending: false }).order('id')),
         fetchRowsStrict('treatments', beautician.id, { order: 'name', ascending: true }),
       ]);
       setVouchers(rows || []);
@@ -75,79 +81,59 @@ export default function GiftVouchers() {
   }
 
   async function handleCreate() {
-    if (saving || !beautician || !form.buyer_name.trim() || !form.recipient_name.trim()) return;
-    if (form.type === 'amount' && !form.amount_cents) return;
-    if (form.type === 'treatment' && !form.treatment_id) return;
-
-    const treatment = form.type === 'treatment'
-      ? treatments.find(t => t.id === form.treatment_id)
-      : null;
-
-    setSaving(true); setError(null);
-    const voucher = {
-      id: crypto.randomUUID(),
-      code: generateCode(),
-      type: form.type,
-      amount_cents: form.type === 'treatment' ? (treatment?.price_cents || 0) : form.amount_cents,
-      treatment_id: form.type === 'treatment' ? form.treatment_id : null,
-      treatment_name: treatment?.name || null,
-      buyer_name: form.buyer_name.trim(),
-      recipient_name: form.recipient_name.trim(),
-      recipient_email: form.recipient_email.trim(),
-      message: form.message.trim(),
-      status: 'active',
-      created_at: new Date().toISOString(),
-      expires_at: new Date(Date.now() + form.expires_months * 30 * 86400000).toISOString(),
-      redeemed_at: null,
-      redeemed_by: null,
-    };
-
-    if (beautician) {
-      try {
-        const saved = await insertRow('gift_vouchers', { beautician_id: beautician.id, ...voucher });
-        voucher.id = saved.id;
-      } catch (err) {
-        logger.error('Failed to save gift voucher:', err);
-        setError('Could not create this voucher. Your details are still here.');
-        setSaving(false); return;
-      }
-    }
-
-    setVouchers(prev => [voucher, ...prev]);
-    setForm({
-      type: 'amount', amount_cents: 5000, treatment_id: '',
-      buyer_name: '', recipient_name: '', recipient_email: '',
-      message: '', expires_months: 6,
-    });
-    setShowCreate(false);
-    setTab('active');
-    setSaving(false);
-  }
-
-  function handleRedeemSearch() {
-    const found = vouchers.find(v => v.code.toLowerCase() === redeemCode.trim().toLowerCase() && voucherIsActive(v));
-    setRedeemSearch(found || 'not_found');
-  }
-
-  async function handleRedeem(voucher) {
-    if (saving) return;
-    if (!voucherIsActive(voucher)) { setError('This voucher has expired or has already been redeemed.'); return; }
-    setSaving(true); setError(null);
-    const redeemed_at = new Date().toISOString();
+    if (lock.current || !beautician || clientDetailsHidden) return;
+    if (!form.buyer_name.trim() || !form.recipient_name.trim()) { setError('Add the buyer and recipient names.'); return; }
+    if (form.type === 'treatment' && !form.treatment_id) { setError('Choose a treatment.'); return; }
+    lock.current = true; setSaving(true); setError(null);
     try {
-      const saved = await updateRow('gift_vouchers', voucher.id, { status: 'redeemed', redeemed_at });
-      setVouchers(prev => prev.map(v => v.id === voucher.id ? { ...v, ...saved } : v));
-      setRedeemCode(''); setRedeemSearch(null); setShowRedeem(null);
-    } catch (err) {
-      logger.error('Failed to redeem gift voucher:', err);
-      setError('Could not redeem this voucher. Please try again.');
-    } finally { setSaving(false); }
+      const { giftVoucher } = await api('', { method: 'POST', body: JSON.stringify({
+        id: createId.current ||= crypto.randomUUID(), type: form.type, amount_cents: form.amount_cents,
+        treatment_id: form.type === 'treatment' ? form.treatment_id : null,
+        purchaser_name: form.buyer_name.trim(), recipient_name: form.recipient_name.trim(),
+        recipient_email: form.recipient_email.trim(), message: form.message.trim(), expires_months: form.expires_months,
+      }) });
+      if (!giftVoucher?.id) throw new Error('The voucher save was not confirmed. Try again.');
+      setVouchers(prev => [giftVoucher, ...prev.filter(v => v.id !== giftVoucher.id)]);
+      createId.current = null;
+      setForm({ type: 'amount', amount_cents: 5000, treatment_id: '', buyer_name: '', recipient_name: '', recipient_email: '', message: '', expires_months: 6 });
+      setShowCreate(false); setTab('active'); setNotice('Voucher created. Copy its code to share it.');
+    } catch (err) { setError(err.message || 'Could not create this voucher. Your details are still here.'); }
+    finally { lock.current = false; setSaving(false); }
+  }
+
+  function selectRedeem(voucher) {
+    redemption.current = null;
+    setRedeemSearch(voucher); setRedeemCode(voucher.code); setRedeemAmount((remaining(voucher) / 100).toFixed(2)); setShowRedeem(true);
+  }
+  function handleRedeemSearch() {
+    const found = vouchers.find(v => v.code.toUpperCase() === redeemCode.trim().toUpperCase() && voucherIsActive(v));
+    if (found) selectRedeem(found); else setRedeemSearch('not_found');
+  }
+  async function handleRedeem(voucher) {
+    if (lock.current || clientDetailsHidden) return;
+    lock.current = true; setSaving(true); setError(null);
+    try {
+      const amount = parseMoneyInput(redeemAmount);
+      if (amount > remaining(voucher)) throw new Error('That is more than the remaining balance.');
+      const previous = redemption.current;
+      if (previous && (previous.voucher !== voucher.id || previous.amount !== amount)) throw new Error('Refresh the voucher before changing an unconfirmed redemption.');
+      const op = redemption.current ||= { voucher: voucher.id, amount, id: crypto.randomUUID(), expected: remaining(voucher) };
+      const { giftVoucher } = await api(`/${voucher.id}`, { method: 'PATCH', body: JSON.stringify({ action: 'redeem', amount_cents: amount, expected_remaining_cents: op.expected, request_id: op.id }) });
+      if (!giftVoucher?.id) throw new Error('Redemption was not confirmed. Try again with the same amount.');
+      setVouchers(prev => prev.map(v => v.id === giftVoucher.id ? giftVoucher : v));
+      redemption.current = null; setRedeemCode(''); setRedeemSearch(null); setShowRedeem(null); setNotice('Voucher use recorded.');
+    } catch (err) { setError(err.message || 'Could not redeem this voucher.'); }
+    finally { lock.current = false; setSaving(false); }
+  }
+  async function copyCode(voucher) {
+    try { await navigator.clipboard.writeText(voucher.code); setNotice('Voucher code copied.'); }
+    catch { setError('Could not copy the code. Press and hold the code to copy it.'); }
   }
 
   const isExpired = (v) => v.expires_at && new Date(v.expires_at) < new Date();
-  const active = vouchers.filter(v => v.status === 'active' && !isExpired(v));
-  const history = vouchers.filter(v => v.status !== 'active' || isExpired(v));
-  const totalActive = active.reduce((sum, v) => sum + (v.amount_cents || 0), 0);
+  const active = vouchers.filter(v => voucherIsActive(v));
+  const history = vouchers.filter(v => !voucherIsActive(v));
+  const totalActive = active.reduce((sum, v) => sum + remaining(v), 0);
 
   if (bLoading || loading) return <PageLoader />;
   if (loadFailed) return <div style={styles.page}><PageHeader title="Gift Vouchers" /><ErrorCard message={error} /><button className="fl-tap" onClick={loadData}>Try again</button></div>;
@@ -157,6 +143,7 @@ export default function GiftVouchers() {
       <PageHeader title="Gift Vouchers" subtitle="Create and redeem gift vouchers" />
       {error && <ErrorCard message={error} onDismiss={() => setError(null)} />}
 
+      {notice && <p role="status" style={styles.emptyDesc}>{notice}</p>}
       {/* Stats bar */}
       <div style={styles.statsBar}>
         <div style={styles.statItem}>
@@ -214,7 +201,7 @@ export default function GiftVouchers() {
           ) : (
             <div style={styles.voucherList}>
               {active.map(v => (
-                <VoucherCard key={v.id} voucher={v} onRedeem={() => handleRedeem(v)} />
+                <VoucherCard key={v.id} voucher={v} onRedeem={() => selectRedeem(v)} onCopy={() => copyCode(v)} />
               ))}
             </div>
           )}
@@ -224,6 +211,7 @@ export default function GiftVouchers() {
       {/* === CREATE TAB === */}
       {tab === 'create' && (
         <div style={styles.formCard}>
+          <p style={styles.emptyDesc}>Arrange payment with the buyer first. Creating a voucher does not charge a card or send an email. Clients can use the code on your booking page.</p>
           <div style={styles.formGroup}>
             <label style={styles.formLabel}>Voucher type</label>
             <div style={styles.typeRow}>
@@ -291,7 +279,7 @@ export default function GiftVouchers() {
             <div style={{ flex: 1 }}>
               <label style={styles.formLabel}>Buyer name</label>
               <PrivateText placeholder="Private field hidden"><input
-                type="text" placeholder="Who's buying?"
+                type="text" aria-label="Buyer name" placeholder="Who's buying?"
                 value={form.buyer_name}
                 onChange={e => setForm(p => ({ ...p, buyer_name: e.target.value }))}
                 style={styles.formInput}
@@ -300,7 +288,7 @@ export default function GiftVouchers() {
             <div style={{ flex: 1 }}>
               <label style={styles.formLabel}>Recipient name</label>
               <PrivateText placeholder="Private field hidden"><input
-                type="text" placeholder="Who's it for?"
+                type="text" aria-label="Recipient name" placeholder="Who's it for?"
                 value={form.recipient_name}
                 onChange={e => setForm(p => ({ ...p, recipient_name: e.target.value }))}
                 style={styles.formInput}
@@ -311,7 +299,7 @@ export default function GiftVouchers() {
           <div style={styles.formGroup}>
             <label style={styles.formLabel}>Recipient email (optional)</label>
             <PrivateText placeholder="Private field hidden"><input
-              type="email" placeholder="Recipient email for your records"
+              type="email" aria-label="Recipient email" placeholder="Recipient email for your records"
               value={form.recipient_email}
               onChange={e => setForm(p => ({ ...p, recipient_email: e.target.value }))}
               style={styles.formInput}
@@ -388,7 +376,7 @@ export default function GiftVouchers() {
 
       {/* === REDEEM MODAL === */}
       {showRedeem && (
-        <div style={styles.modalOverlay} onClick={() => { setShowRedeem(null); setRedeemSearch(null); setRedeemCode(''); }}>
+        <div style={styles.modalOverlay} onClick={() => { if (!saving) { setShowRedeem(null); setRedeemSearch(null); setRedeemCode(''); } }}>
           <div style={styles.modalContent} onClick={e => e.stopPropagation()}>
             {error && <ErrorCard message={error} onDismiss={() => setError(null)} />}
             <h3 style={styles.modalTitle}>Redeem Voucher</h3>
@@ -413,21 +401,23 @@ export default function GiftVouchers() {
               <div style={styles.redeemFound}>
                 <div style={styles.redeemFoundHeader}>
                   <span style={styles.redeemFoundCode}><PrivateText placeholder="Hidden">{redeemSearch.code}</PrivateText></span>
-                  <span style={styles.redeemFoundAmount}><PrivateAmount>{fmt(redeemSearch.amount_cents)}</PrivateAmount></span>
+                  <span style={styles.redeemFoundAmount}><PrivateAmount>{fmt(remaining(redeemSearch))}</PrivateAmount></span>
                 </div>
                 <p style={styles.redeemFoundDetail}>
-                  For: <PrivateText placeholder="Client">{redeemSearch.recipient_name}</PrivateText> · From: <PrivateText placeholder="Client">{redeemSearch.buyer_name}</PrivateText>
+                  For: <PrivateText placeholder="Client">{redeemSearch.recipient_name}</PrivateText> · From: <PrivateText placeholder="Client">{redeemSearch.purchaser_name}</PrivateText>
                 </p>
                 {redeemSearch.treatment_name && (
                   <p style={styles.redeemFoundDetail}>Treatment: {redeemSearch.treatment_name}</p>
                 )}
+                <label style={styles.formLabel}>Amount to use (£)<input type="text" inputMode="decimal" value={redeemAmount} onChange={e => setRedeemAmount(e.target.value)} style={styles.formInput} disabled={saving} /></label>
+                <p style={styles.emptyDesc}>Only record a treatment paid for with this voucher. This reduces its remaining credit.</p>
                 <button onClick={() => handleRedeem(redeemSearch)} disabled={clientDetailsHidden || (saving)} style={styles.redeemConfirmBtn}>
-                  Mark as Redeemed
+                  {saving ? 'Saving…' : 'Confirm voucher use'}
                 </button>
               </div>
             )}
 
-            <button  onClick={() => { setShowRedeem(null); setRedeemSearch(null); setRedeemCode(''); }} style={styles.cancelBtn}>
+            <button  onClick={() => { if (!saving) { setShowRedeem(null); setRedeemSearch(null); setRedeemCode(''); } }} style={styles.cancelBtn}>
               Close
             </button>
           </div>
@@ -437,10 +427,10 @@ export default function GiftVouchers() {
   );
 }
 
-function VoucherCard({ voucher, onRedeem }) {
+function VoucherCard({ voucher, onRedeem, onCopy }) {
   const { hidden: clientDetailsHidden } = useClientPrivacy();
   const expiredByDate = voucher.expires_at && new Date(voucher.expires_at) < new Date();
-  const isActive = voucher.status === 'active' && !expiredByDate;
+  const isActive = voucherIsActive(voucher);
   const daysLeft = isActive
     ? Math.max(0, Math.round((new Date(voucher.expires_at) - new Date()) / 86400000))
     : 0;
@@ -449,24 +439,25 @@ function VoucherCard({ voucher, onRedeem }) {
     <div style={styles.voucherCard}>
       <div style={styles.voucherTop}>
         <div style={styles.voucherIcon}>
-          {voucher.type === 'treatment' ? '💅' : 'pound'}
+          <Icon name={voucher.type === 'treatment' ? 'sparkles' : 'gift'} size={22} />
         </div>
         <div style={styles.voucherInfo}>
           <span style={styles.voucherAmount}>
-            {voucher.type === 'treatment' ? voucher.treatment_name : <PrivateAmount>{fmt(voucher.amount_cents)}</PrivateAmount>}
+            {voucher.type === 'treatment' ? voucher.treatment_name : <PrivateAmount>{fmt(remaining(voucher))}</PrivateAmount>}
           </span>
           <span style={styles.voucherFor}>
-            For <PrivateText placeholder="Client">{voucher.recipient_name}</PrivateText> · from <PrivateText placeholder="Client">{voucher.buyer_name}</PrivateText>
+            For <PrivateText placeholder="Client">{voucher.recipient_name}</PrivateText> · from <PrivateText placeholder="Client">{voucher.purchaser_name}</PrivateText>
           </span>
         </div>
         <div style={{ ...styles.statusBadge,
           background: isActive ? 'var(--success-bg, #E9F0EB)' : 'var(--bg-hover, #f3ede9)',
           color: isActive ? 'var(--success, #386F52)' : 'var(--text-muted, #6B5D54)',
         }}>
-          {isActive ? 'Active' : voucher.status === 'redeemed' ? 'Used' : 'Expired'}
+          {isActive ? 'Active' : voucher.status === 'cancelled' ? 'Cancelled' : voucher.status === 'redeemed' ? 'Used' : 'Expired'}
         </div>
       </div>
 
+      <p style={styles.voucherDate}><PrivateAmount>{fmt(remaining(voucher))}</PrivateAmount> remaining of <PrivateAmount>{fmt(voucher.amount_cents)}</PrivateAmount></p>
       <div style={styles.voucherCode}><PrivateText placeholder="Hidden">{voucher.code}</PrivateText></div>
 
       {voucher.message && (
@@ -476,12 +467,13 @@ function VoucherCard({ voucher, onRedeem }) {
       <div style={styles.voucherFooter}>
         <span style={styles.voucherDate}>
           {isActive
-            ? `${daysLeft} days left`
+            ? (voucher.expires_at ? `${daysLeft} days left` : 'No expiry')
             : voucher.redeemed_at
               ? `Used ${new Date(voucher.redeemed_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
-              : 'Expired'
+              : voucher.status === 'cancelled' ? 'Cancelled' : 'Expired'
           }
         </span>
+        {isActive && onCopy && <Button variant="quiet" size="sm" disabled={clientDetailsHidden} onClick={onCopy}>Copy code</Button>}
         {isActive && onRedeem && (
           <button disabled={clientDetailsHidden} onClick={onRedeem} style={styles.redeemSmallBtn}>Redeem</button>
         )}

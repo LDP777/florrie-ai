@@ -18,7 +18,7 @@ export function rebookClients(rows, today) {
 }
 
 export function voucherIsActive(voucher, now = Date.now()) {
-  return voucher.status === 'active' && (!voucher.expires_at || Date.parse(voucher.expires_at) > now);
+  return voucher.status === 'active' && (voucher.remaining_cents == null ? voucher.amount_cents == null || voucher.amount_cents > 0 : voucher.remaining_cents > 0) && (!voucher.expires_at || Date.parse(voucher.expires_at) > now);
 }
 
 export async function successfulBatchIds(items, execute) {

@@ -3,7 +3,7 @@ import Stripe from 'stripe';
 import * as Sentry from '@sentry/node';
 import { supabase } from '../config.js';
 import { totalApplicationFee } from '../lib/platform-fees.js';
-import { PRICE_SETTLED_TYPES, isSettledPriceRow } from '../lib/money-guards.js';
+import { PRICE_SETTLED_TYPES, isSettledPriceRow, treatmentBalanceBeforeDeposit } from '../lib/money-guards.js';
 import { supersedeAssumedTakings } from '../lib/takings.js';
 import logger from '../lib/logger.js';
 
@@ -84,16 +84,20 @@ export function computePolicyFee(appointment, policy, kind, { creditedCents } = 
   percent = Math.max(0, Math.min(100, percent));
   if (percent <= 0) return { feeCents: 0, percent: 0 };
 
-  const priceCents = appointment.price_cents || 0;
+  const priceCents = appointment.discount_meta?.type === 'promo' ? treatmentBalanceBeforeDeposit(appointment) : appointment.price_cents || 0;
   let feeCents = Math.round(priceCents * percent / 100);
 
-  feeCents = Math.max(0, feeCents - (creditedCents ?? legacyPaidCredit(appointment)));
+  feeCents = Math.max(0, feeCents - (creditedCents ?? (legacyPaidCredit(appointment) + voucherPaidCredit(appointment))));
   return { feeCents, percent };
+}
+
+function voucherPaidCredit(appointment) {
+  return appointment.discount_meta?.type === 'voucher' ? Math.min(Number(appointment.discount_meta.treatment_discount_cents ?? appointment.discount_cents) || 0, Math.max(0, (Number(appointment.discount_cents) || 0) - (Number(appointment.discount_meta.voucher_restored_cents) || 0))) : 0;
 }
 
 function legacyPaidCredit(appointment) {
   if (!appointment.deposit_paid || appointment.deposit_status === 'refunded') return 0;
-  if (appointment.payment_type === 'full') return Math.max(0, Number(appointment.price_cents) || 0);
+  if (appointment.payment_type === 'full') return treatmentBalanceBeforeDeposit(appointment);
   // Older bookings have the schema's default zero in deposit_amount_cents.
   // A verified paid deposit must still credit their original deposit_cents.
   return Math.max(0, Number(appointment.deposit_amount_cents) || Number(appointment.deposit_cents) || 0);
@@ -133,7 +137,8 @@ export function quotePolicyFeeFromRows(appointment, policy, kind, data) {
     throw new Error('The recorded payments need review before a cancellation fee can be quoted');
   }
   const refunds = rows.filter(row => row.type === 'refund').reduce((total, row) => total + amount(row), 0);
-  const creditedCents = Math.max(0, ledgerCredit + (bookingReceipts.length ? 0 : legacyCredit) + refunds);
+  const voucherCredit = voucherPaidCredit(appointment);
+  const creditedCents = Math.max(0, ledgerCredit + (bookingReceipts.length ? 0 : legacyCredit) + refunds + voucherCredit);
   return { ...computePolicyFee(appointment, policy, kind, { creditedCents }), creditedCents };
 }
 
@@ -148,7 +153,7 @@ export async function chargePolicyFee(appointmentId, kind, { recovery = null } =
       .from('appointments')
       .select(`
         id, beautician_id, client_id, status, price_cents, deposit_cents, deposit_amount_cents,
-        deposit_paid, deposit_status, payment_type, policy_snapshot, stripe_payment_method_id,
+        deposit_paid, deposit_status, payment_type, discount_meta, discount_cents, policy_snapshot, stripe_payment_method_id,
         policy_fee_charged_at, policy_fee_amount_cents, policy_fee_payment_intent_id,
         clients(id, first_name, last_name, stripe_customer_id),
         beauticians(id, business_name, first_name, booking_policy,
@@ -406,7 +411,7 @@ export async function chargeRemainingBalance(appointmentId) {
       .from('appointments')
       .select(`
         id, beautician_id, client_id, price_cents, deposit_cents, deposit_paid,
-        payment_type,
+        payment_type, discount_cents, discount_meta,
         stripe_payment_method_id,
         clients(id, first_name, last_name, stripe_customer_id),
         beauticians(id, business_name, first_name, stripe_account_id, stripe_onboarding_complete)
@@ -425,7 +430,7 @@ export async function chargeRemainingBalance(appointmentId) {
       return { charged: false, reason: 'paid_in_full' };
     }
 
-    const priceCents = appt.price_cents || 0;
+    const priceCents = treatmentBalanceBeforeDeposit(appt);
     const depositPaidCents = appt.deposit_paid ? (appt.deposit_cents || 0) : 0;
     const amountCents = Math.max(0, priceCents - depositPaidCents);
     if (amountCents < 30) return { charged: false, reason: 'nothing_due' };

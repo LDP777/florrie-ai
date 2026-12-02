@@ -1,3 +1,4 @@
+import { readAllMoney } from '../../../backend/src/lib/read-all-money.js';
 /**
  * Supabase client + React helpers for florrie.ai.
  *
@@ -209,6 +210,18 @@ export async function fetchRowsStrict(table, beauticianId, opts = {}) {
   const { data, error } = await q;
   if (error) throw error;
   return data || [];
+}
+
+// Explicitly opt in for complete reports instead of silently accepting the
+// first PostgREST page. Stable ordering and exact counts detect incomplete reads.
+export async function fetchAllRowsStrict(table, beauticianId, opts = {}) {
+  return readAllMoney(() => {
+    let q = supabase.from(table).select(opts.select || '*', { count: 'exact' }).eq('beautician_id', beauticianId);
+    if (opts.order && opts.order !== 'id') q = q.order(opts.order, { ascending: opts.ascending ?? true });
+    q = q.order('id', { ascending: opts.ascending ?? true });
+    if (opts.eq) Object.entries(opts.eq).forEach(([k, v]) => { q = q.eq(k, v); });
+    return q;
+  });
 }
 
 export async function insertRow(table, row) {

@@ -5,15 +5,20 @@ import { PrivateAmount, useClientPrivacy } from '../contexts/ClientPrivacyContex
  * Flash sales, referral rewards, birthday treats, influencer collabs -
  * every code is tracked here with usage stats and revenue impact.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase.js';
 import { API_BASE } from '../lib/config.js';
 import Icon from '../components/ui/Icon';
 import PageHeader from '../components/ui/PageHeader.jsx';
+import ErrorCard from '../components/ErrorCard.jsx';
+import Button from '../components/ui/Button.jsx';
+import { promoFormPayload, promoView } from './more-promos.js';
 
 const fmt = (cents) => `£${(Math.abs(cents) / 100).toFixed(2)}`;
 
 const STATUS_CONFIG = {
+  scheduled: { label: 'Scheduled', bg: 'var(--card)', color: 'var(--text-muted)' },
+  used: { label: 'Fully used', bg: 'var(--card)', color: 'var(--text-muted)' },
   active: { label: 'Active', bg: 'var(--success-bg, #E9F0EB)', color: 'var(--success, #386F52)' },
   expired: { label: 'Expired', bg: 'var(--danger-bg, #F7E4E4)', color: 'var(--danger, #9E2B32)' },
   paused: { label: 'Paused', bg: 'var(--gold-light, #ffdea4)', color: 'var(--gold-text, #795f2b)' },
@@ -27,6 +32,9 @@ export default function PromoCodes() {
   const [codes, setCodes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const savingRef = useRef(false);
   const [formData, setFormData] = useState({
     code: '',
     description: '',
@@ -40,9 +48,10 @@ export default function PromoCodes() {
   // Fetch promo codes
   useEffect(() => {
     const fetchCodes = async () => {
+      setLoading(true); setError('');
       try {
         const session = await supabase.auth.getSession();
-        if (!session.data.session) return;
+        if (!session.data.session) throw new Error('Please sign in again.');
 
         const res = await fetch(`${API_BASE}/api/promo-codes`, {
           headers: { 'Authorization': `Bearer ${session.data.session.access_token}` }
@@ -50,31 +59,19 @@ export default function PromoCodes() {
         if (!res.ok) throw new Error('Failed to fetch codes');
 
         const { data } = await res.json();
-        const transformed = data.map(code => ({
-          id: code.id,
-          code: code.code,
-          type: code.discount_type === 'percentage' ? 'percent' : 'fixed',
-          value: code.discount_value,
-          maxUses: code.max_uses,
-          used: code.current_uses || 0,
-          status: code.is_active ? 'active' : 'expired',
-          treatments: [],
-          expiresAt: code.valid_until,
-          createdAt: code.created_at,
-          description: ''
-        }));
+        const transformed = data.map(promoView);
         setCodes(transformed);
       } catch (err) {
-        setCodes([]);
+        setError('Could not load your promo codes. Try again.');
       } finally {
         setLoading(false);
       }
     };
     fetchCodes();
-  }, []);
+  }, [retry]);
 
-  const active = codes.filter(c => c.status === 'active');
-  const inactive = codes.filter(c => c.status !== 'active');
+  const active = codes.filter(c => ['active', 'scheduled'].includes(c.status));
+  const inactive = codes.filter(c => !['active', 'scheduled'].includes(c.status));
 
   const totalRedemptions = codes.reduce((s, c) => s + c.used, 0);
   const avgDiscount = codes.length > 0
@@ -84,20 +81,12 @@ export default function PromoCodes() {
   const filtered = tab === 'active' ? active : inactive;
 
   const handleCreateCode = async () => {
-    if (!formData.code || !formData.discount_value || !formData.valid_until) {
-      alert('Please fill in all required fields');
-      return;
-    }
-
-    setCreating(true);
+    if (savingRef.current) return;
+    savingRef.current = true; setCreating(true); setError('');
     try {
+      const payload = promoFormPayload(formData);
       const session = await supabase.auth.getSession();
-      if (!session.data.session) return;
-
-      const validFrom = new Date(formData.valid_from);
-      validFrom.setHours(0, 0, 0, 0);
-      const validUntil = new Date(formData.valid_until);
-      validUntil.setHours(23, 59, 59, 999);
+      if (!session.data.session) throw new Error('Please sign in again.');
 
       const res = await fetch(`${API_BASE}/api/promo-codes`, {
         method: 'POST',
@@ -105,36 +94,17 @@ export default function PromoCodes() {
           'Authorization': `Bearer ${session.data.session.access_token}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({
-          code: formData.code,
-          discount_type: formData.discount_type,
-          discount_value: formData.discount_value,
-          max_uses: formData.max_uses || null,
-          valid_from: validFrom.toISOString(),
-          valid_until: validUntil.toISOString()
-        })
+        body: JSON.stringify(payload)
       });
 
       if (!res.ok) {
         const error = await res.json();
-        alert(error.error || 'Failed to create code');
+        setError(error.error || 'Failed to create code');
         return;
       }
 
       const { data: newCode } = await res.json();
-      setCodes([...codes, {
-        id: newCode.id,
-        code: newCode.code,
-        type: newCode.discount_type === 'percentage' ? 'percent' : 'fixed',
-        value: newCode.discount_value,
-        maxUses: newCode.max_uses,
-        used: 0,
-        status: newCode.is_active ? 'active' : 'expired',
-        treatments: [],
-        expiresAt: newCode.valid_until,
-        createdAt: newCode.created_at,
-        description: ''
-      }]);
+      setCodes(previous => [...previous, promoView(newCode)]);
       setShowCreate(false);
       setFormData({
         code: '',
@@ -146,16 +116,16 @@ export default function PromoCodes() {
         valid_until: ''
       });
     } catch (err) {
-      alert('Failed to create code');
+      setError(err.message || 'Could not create the code. Your entries are still here.');
     } finally {
-      setCreating(false);
+      savingRef.current = false; setCreating(false);
     }
   };
 
   const handleToggleActive = async (codeId, currentStatus) => {
     try {
       const session = await supabase.auth.getSession();
-      if (!session.data.session) return;
+      if (!session.data.session) throw new Error('Please sign in again.');
 
       const res = await fetch(`${API_BASE}/api/promo-codes/${codeId}`, {
         method: 'PATCH',
@@ -169,15 +139,17 @@ export default function PromoCodes() {
       if (!res.ok) throw new Error('Failed to update');
 
       const { data: updated } = await res.json();
-      setCodes(codes.map(c => c.id === codeId ? { ...c, status: updated.is_active ? 'active' : 'expired' } : c));
+      setCodes(codes.map(c => c.id === codeId ? promoView(updated) : c));
     } catch (err) {
-      alert('Failed to update code');
+      setError('Could not update this code. Try again.');
     }
   };
 
   return (
     <div style={S.page}>
       <PageHeader title="Promo Codes" />
+      {error && <ErrorCard message={error} onDismiss={() => setError('')} />}
+      {error && !showCreate && <Button onClick={() => setRetry(n => n + 1)}>Try again</Button>}
 
       {/* Summary */}
       <div style={S.summaryRow}>
@@ -207,7 +179,7 @@ export default function PromoCodes() {
       {/* Code list */}
       <div style={S.list}>
         {loading && <p style={S.empty}>Loading codes...</p>}
-        {!loading && filtered.length === 0 && <p style={S.empty}>No codes here yet. Tap + to create your first one.</p>}
+        {!loading && !error && filtered.length === 0 && <p style={S.empty}>No codes here yet. Tap + to create your first one.</p>}
         {!loading && filtered.map(code => {
           const isExp = expanded === code.id;
           const st = STATUS_CONFIG[code.status];
@@ -270,13 +242,13 @@ export default function PromoCodes() {
                   {usagePercent !== null && (
                     <div style={S.usageBar}>
                       <div style={S.usageTrack}>
-                        <div style={{ ...S.usageFill, width: `${usagePercent}%`, background: usagePercent >= 100 ? 'var(--danger, #9E2B32)' : 'var(--accent, #92405e)' }} />
+                        <div style={{ ...S.usageFill, width: `${Math.min(100, usagePercent)}%`, background: usagePercent >= 100 ? 'var(--danger, #9E2B32)' : 'var(--accent, #92405e)' }} />
                       </div>
                       <span style={S.usageText}>{usagePercent}% used</span>
                     </div>
                   )}
 
-                  {code.status === 'active' && (
+                  {['active', 'scheduled', 'paused'].includes(code.status) && (
                     <div style={S.actionRow}>
                       <button style={S.actionBtn} onClick={() => navigator.clipboard.writeText(code.code)}>Copy Code</button>
                       <button disabled={hidden} style={S.actionBtn} onClick={async () => {
@@ -290,8 +262,8 @@ export default function PromoCodes() {
                       }}>Share</button>
                       <button
                         style={{ ...S.actionBtn, color: 'var(--danger, #9E2B32)' }}
-                        onClick={() => handleToggleActive(code.id, true)}
-                      >Pause</button>
+                        onClick={e => { e.stopPropagation(); handleToggleActive(code.id, code.is_active); }}
+                      >{code.is_active ? 'Pause' : 'Resume'}</button>
                     </div>
                   )}
                 </div>
@@ -316,6 +288,7 @@ export default function PromoCodes() {
             </div>
 
             <div style={S.formBody}>
+              {error && <ErrorCard message={error} />}
               <label style={S.label}>Code</label>
               <input
                 style={S.input}
@@ -336,13 +309,13 @@ export default function PromoCodes() {
                 >£ Fixed</button>
               </div>
 
-              <label style={S.label}>Value</label>
+              <label style={S.label}>{formData.discount_type === 'fixed' ? 'Amount off (£)' : 'Percentage off'}</label>
               <PrivateAmount><input
                 style={S.input}
                 type="number"
                 placeholder="e.g. 20"
                 value={formData.discount_value}
-                onChange={(e) => setFormData({ ...formData, discount_value: parseInt(e.target.value) || '' })}
+                onChange={(e) => setFormData({ ...formData, discount_value: e.target.value })}
               /></PrivateAmount>
 
               <label style={S.label}>Valid From</label>
@@ -367,7 +340,7 @@ export default function PromoCodes() {
                 type="number"
                 placeholder="Unlimited"
                 value={formData.max_uses}
-                onChange={(e) => setFormData({ ...formData, max_uses: parseInt(e.target.value) || '' })}
+                onChange={(e) => setFormData({ ...formData, max_uses: e.target.value })}
               />
             </div>
 
@@ -382,7 +355,7 @@ export default function PromoCodes() {
 }
 
 function formatDate(dateStr) {
-  return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return new Date(dateStr).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 const S = {

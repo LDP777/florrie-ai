@@ -164,6 +164,16 @@ export const authLimiter = rateLimit({
   message: { error: 'Too many login attempts, please try again later' },
 });
 
+// Reading an already signed-in profile or its AI permission is normal app
+// activity. It must not spend the password-attempt allowance. These routes
+// still verify the session with requireAuth; the normal API limits still apply.
+export function authRouteLimiter(req, res, next) {
+  const path = (req.path || '').replace(/\/$/, '');
+  const accountRequest = (path === '/me' && ['GET', 'HEAD', 'PATCH'].includes(req.method))
+    || (path === '/ai-permission' && ['GET', 'HEAD', 'PUT'].includes(req.method));
+  return (accountRequest ? apiLimiter : authLimiter)(req, res, next);
+}
+
 // Public booking page.
 //
 // The old single limiter (30 req / 15 min per IP, reads and writes together)

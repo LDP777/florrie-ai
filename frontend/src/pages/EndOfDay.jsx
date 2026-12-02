@@ -1,9 +1,11 @@
 import { PrivateAmount, PrivateText, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import ErrorCard from '../components/ErrorCard.jsx';
 import { useState, useEffect, useMemo } from 'react';
-import { useBeautician, fetchRowsStrict, updateRow, insertRow } from '../lib/supabase.js';
+import { supabase, useBeautician, fetchRowsStrict, fetchAllRowsStrict, updateRow, insertRow } from '../lib/supabase.js';
 import logger from '../lib/logger.js';
-import { todayLocal } from '../lib/dates.js';
+import { moneyDate } from '../../../backend/src/lib/money-reporting.js';
+import { loadMoneyRecords } from '../../../backend/src/lib/money-records.js';
+import { cashUpTotals } from './more-cash-up.js';
 import Money from '../components/ui/Money';
 import PageHeader from '../components/ui/PageHeader.jsx';
 import Button from '../components/ui/Button.jsx';
@@ -25,8 +27,9 @@ export default function EndOfDay() {
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState(false);
 
-  const today = todayLocal();
-  const todayDisplay = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  const timezone = beautician?.timezone || 'Europe/London';
+  const today = moneyDate(new Date(), timezone);
+  const todayDisplay = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: timezone });
 
   useEffect(() => {
     if (bLoading || !beautician) return;
@@ -34,16 +37,15 @@ export default function EndOfDay() {
     async function load() {
       setLoading(true); setError(null); setLoadFailed(false);
       try {
-        const [appts, txns, exps, existingReport] = await Promise.all([
-          fetchRowsStrict('appointments', beautician.id, { select: '*, clients(first_name, last_name), treatments(name)', order: 'starts_at', ascending: true }),
-          fetchRowsStrict('transactions', beautician.id, { order: 'created_at', ascending: true }),
-          fetchRowsStrict('expenses', beautician.id, { order: 'created_at', ascending: true }),
+        const [appts, money, existingReport] = await Promise.all([
+          fetchAllRowsStrict('appointments', beautician.id, { select: '*, clients(first_name, last_name), treatments(name)', order: 'starts_at', ascending: true }),
+          loadMoneyRecords(supabase, beautician),
           fetchRowsStrict('end_of_day_reports', beautician.id, { eq: { date: today } }),
         ]);
 
-        setAppointments((appts || []).filter(a => a.starts_at?.startsWith(today)).map(a => ({ ...a, client_name: [a.clients?.first_name, a.clients?.last_name].filter(Boolean).join(' ') || 'Client', treatment_name: a.treatments?.name || '' })));
-        setTransactions((txns || []).filter(t => t.created_at?.startsWith(today)));
-        setExpenses((exps || []).filter(e => (e.date || e.created_at)?.startsWith(today)));
+        setAppointments((appts || []).filter(a => moneyDate(a.starts_at, timezone) === today).map(a => ({ ...a, client_name: [a.clients?.first_name, a.clients?.last_name].filter(Boolean).join(' ') || 'Client', treatment_name: a.treatments?.name || '' })));
+        setTransactions(money.transactions);
+        setExpenses(money.expenses);
 
         // If already closed today, restore state
         if (existingReport?.length) {
@@ -61,7 +63,7 @@ export default function EndOfDay() {
       }
     }
     load();
-  }, [beautician, bLoading, today, retry]);
+  }, [beautician, bLoading, today, timezone, retry]);
 
   const stats = useMemo(() => {
     const completed = appointments.filter(a => a.status === 'completed');
@@ -69,44 +71,14 @@ export default function EndOfDay() {
     const cancelled = appointments.filter(a => a.status === 'cancelled');
     const newClients = appointments.filter(a => a.is_new_client);
 
-    // Revenue from transactions
-    const completedTxns = transactions.filter(t => t.status === 'completed');
-    const payments = completedTxns.filter(t => t.type === 'payment' || t.type === 'deposit');
-    const tips = completedTxns.filter(t => t.type === 'tip');
-    const refunds = completedTxns.filter(t => t.type === 'refunded' || t.type === 'refund');
-
-    const totalRevenueCents = payments.reduce((s, t) => s + (t.amount_cents || 0), 0)
-      - refunds.reduce((s, t) => s + (t.amount_cents || 0), 0);
-    const tipsCents = tips.reduce((s, t) => s + (t.amount_cents || 0), 0);
-
-    // Cash vs card breakdown from transactions
-    const cashCents = payments
-      .filter(t => t.payment_method === 'cash')
-      .reduce((s, t) => s + (t.amount_cents || 0), 0);
-    const cardCents = payments
-      .filter(t => t.payment_method && t.payment_method !== 'cash')
-      .reduce((s, t) => s + (t.amount_cents || 0), 0);
-
-    // If no transactions yet, estimate from appointments
-    const fallbackRevenue = completed.reduce((s, a) => s + (a.price_cents || 0), 0);
-    const useTransactions = payments.length > 0;
-    const revenue = useTransactions ? totalRevenueCents : fallbackRevenue;
-
-    // Expenses
-    const totalExpensesCents = expenses.reduce((s, e) => s + (e.amount_cents || 0), 0);
-
-    const avgTicket = completed.length > 0 ? revenue / completed.length : 0;
+    const money = cashUpTotals(transactions, expenses, today, timezone);
+    const avgTicket = completed.length ? completed.reduce((sum, a) => sum + (a.price_cents || 0), 0) / completed.length : 0;
     // Utilisation: completed / total booked (excluding cancelled)
     const bookable = appointments.length - cancelled.length;
     const utilisation = bookable > 0 ? Math.round((completed.length / bookable) * 100) : 0;
 
     return {
-      totalRevenue: revenue / 100,
-      cashTaken: cashCents / 100,
-      cardTaken: cardCents / 100,
-      voucherRedeemed: null, // Voucher redemptions are not linked to this cash-up.
-      tipsReceived: tipsCents / 100,
-      expenses: totalExpensesCents / 100,
+      ...money,
       appointments: appointments.length,
       completed: completed.length,
       noShows: noShows.length,
@@ -114,20 +86,19 @@ export default function EndOfDay() {
       newClients: newClients.length,
       avgTicket: avgTicket / 100,
       utilisation,
-      useTransactions,
     };
-  }, [appointments, transactions, expenses]);
+  }, [appointments, transactions, expenses, today, timezone]);
 
   const timeline = useMemo(() => {
     return appointments.map(a => ({
-      time: a.starts_at?.slice(11, 16) || '',
+      time: a.starts_at ? new Date(a.starts_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: timezone }) : '',
       client: a.client_name || 'Client',
       treatment: a.treatment_name || '',
       amount: (a.price_cents || 0) / 100,
       status: a.status || 'pending',
-      method: a.payment_method || 'card',
+      method: a.payment_method || '',
     }));
-  }, [appointments]);
+  }, [appointments, timezone]);
 
   const autoNotes = useMemo(() => {
     const notes = [];
@@ -214,20 +185,15 @@ export default function EndOfDay() {
 
       {/* Revenue hero */}
       <div style={styles.heroCard}>
-        <div style={styles.heroLabel}>Today's Revenue</div>
+        <div style={styles.heroLabel}>Money received today</div>
         <div style={styles.heroAmount}>
-          <PrivateAmount>{d.totalRevenue > 0 ? `\u00A3${d.totalRevenue.toFixed(2)}` : '\u00A30.00'}</PrivateAmount>
+          <Money amount={d.totalRevenue} />
         </div>
         <div style={styles.heroBreakdown}>
           <span>{'\uD83D\uDCB3'} <Money amount={d.cardTaken} /></span>
           <span>{'\uD83D\uDCB5'} <Money amount={d.cashTaken} /></span>
-          {d.voucherRedeemed > 0 && <span>{'\uD83C\uDF81'} <Money amount={d.voucherRedeemed} /></span>}
+          {d.otherTaken !== 0 && <span>Other <Money amount={d.otherTaken} /></span>}
         </div>
-        {!d.useTransactions && d.totalRevenue > 0 && (
-          <div style={{ fontSize: 11, opacity: 0.7, marginTop: 4 }}>
-            Estimated from appointment prices (no payment data yet)
-          </div>
-        )}
         <div style={styles.heroStats}>
           <div style={styles.heroStat}>
             <div style={styles.heroStatValue}>{d.appointments}</div>
@@ -302,8 +268,8 @@ export default function EndOfDay() {
                 {d.totalRevenue > 0 && (
                   <div style={{ ...styles.statCard, gridColumn: '1 / -1' }}>
                     <div style={styles.statIcon}>{'\uD83D\uDCB0'}</div>
-                    <div style={styles.statValue}><Money amount={(d.totalRevenue - d.expenses + d.tipsReceived)} /></div>
-                    <div style={styles.statLabel}>Net take-home</div>
+                    <div style={styles.statValue}><Money amount={(d.totalRevenue - d.expenses)} /></div>
+                    <div style={styles.statLabel}>After expenses</div>
                   </div>
                 )}
               </div>
@@ -325,7 +291,7 @@ export default function EndOfDay() {
                     {appt.status === 'completed' && (
                       <>
                         <div style={styles.timelineAmount}><Money amount={appt.amount} /></div>
-                        <div style={styles.timelineMethod}>{appt.method === 'cash' ? '\uD83D\uDCB5' : '\uD83D\uDCB3'} {appt.method}</div>
+                        {appt.method && <div style={styles.timelineMethod}>{appt.method.replaceAll('_', ' ')}</div>}
                       </>
                     )}
                     {(appt.status === 'no-show' || appt.status === 'no_show') && <span style={styles.badgeNoShow}>No-show</span>}
@@ -351,7 +317,7 @@ export default function EndOfDay() {
 
               <div style={styles.cashupCard}>
                 <div style={styles.cashupRow}>
-                  <span style={{ fontSize: 14, color: 'var(--text-secondary, #574A42)' }}>Expected cash (from bookings)</span>
+                  <span style={{ fontSize: 14, color: 'var(--text-secondary, #574A42)' }}>Cash received, less refunds</span>
                   <span style={{ fontSize: 16, fontWeight: 600 }}><Money amount={d.cashTaken} /></span>
                 </div>
                 <div style={styles.cashupDivider} />

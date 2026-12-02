@@ -18,7 +18,7 @@ import { awardLoyaltyPoints } from '../services/loyalty.js';
 import { chargePolicyFee, chargeRemainingBalance, chargeCardAmount, getCardOnFile } from '../services/policy-fees.js';
 import { feePreview } from '../lib/platform-fees.js';
 import { logAssumedTakings } from '../lib/takings.js';
-import { onlyFlipped, PRICE_SETTLED_TYPES, assumedTakingsCents, settledPriceCents, uncollectedCents } from '../lib/money-guards.js';
+import { treatmentBalanceBeforeDeposit, onlyFlipped, PRICE_SETTLED_TYPES, assumedTakingsCents, settledPriceCents, uncollectedCents } from '../lib/money-guards.js';
 import { recomputeTotals, endsAtWall, parseExtraTreatmentIds } from '../lib/appointment-treatments.js';
 import logger from '../lib/logger.js';
 import { needsPatchTest, patchTestEvidence, patchTestWindowStart, RECORDED_BY_OWNER, todayWall, wallDate } from '../lib/patch-test-status.js';
@@ -1258,7 +1258,7 @@ router.post('/:id/charge-balance', requireAuth, async (req, res) => {
 router.get('/:id/card', requireAuth, async (req, res) => {
   const { data: appt } = await supabase
     .from('appointments')
-    .select('id, price_cents, deposit_cents, deposit_paid, payment_type')
+    .select('id, price_cents, discount_cents, discount_meta, deposit_cents, deposit_paid, payment_type')
     .eq('id', req.params.id)
     .eq('beautician_id', req.beautician.id)
     .maybeSingle();
@@ -1271,7 +1271,7 @@ router.get('/:id/card', requireAuth, async (req, res) => {
   // and the actual charge can never disagree with each other.
   const outstandingCents = appt.payment_type === 'full'
     ? 0
-    : Math.max(0, (appt.price_cents || 0) - (appt.deposit_paid ? (appt.deposit_cents || 0) : 0));
+    : Math.max(0, treatmentBalanceBeforeDeposit(appt) - (appt.deposit_paid ? (appt.deposit_cents || 0) : 0));
 
   // What the books actually say about this booking's price, split into the two
   // things that were indistinguishable until 27 August 2026, when the salon
@@ -1448,7 +1448,7 @@ router.post('/complete-day', requireAuth, validate(completeDaySchema), async (re
       // deposit_cents / deposit_paid are needed to work out the takings.
       // Without them every completion here logs the FULL price and
       // double-counts the deposit the client already paid at booking.
-      .select('id, starts_at, ends_at, status, client_id, price_cents, deposit_cents, deposit_paid')
+      .select('id, starts_at, ends_at, status, client_id, price_cents, discount_cents, discount_meta, deposit_cents, deposit_paid')
       .eq('beautician_id', req.beautician.id)
       .eq('status', 'confirmed')
       .gte('starts_at', dayStartIso)

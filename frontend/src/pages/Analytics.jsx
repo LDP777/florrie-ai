@@ -1,7 +1,7 @@
 import { PrivateAmount, PrivateText, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import MoreLoadError from '../components/MoreLoadError.jsx';
 import { useState, useEffect, useMemo } from 'react';
-import { useBeautician, fetchRowsStrict } from '../lib/supabase.js';
+import { useBeautician, fetchAllRowsStrict } from '../lib/supabase.js';
 import logger from '../lib/logger.js';
 import PageLoader from '../components/PageLoader.jsx';
 import EmptyState from '../components/EmptyState.jsx';
@@ -82,9 +82,9 @@ export default function Analytics() {
 
     try {
       const [appointments, clients, expenses] = await Promise.all([
-        fetchRowsStrict('appointments', beautician.id, { order: 'starts_at', ascending: false }),
-        fetchRowsStrict('clients', beautician.id),
-        fetchRowsStrict('expenses', beautician.id, { order: 'date', ascending: false }),
+        fetchAllRowsStrict('appointments', beautician.id, { order: 'starts_at', ascending: false }),
+        fetchAllRowsStrict('clients', beautician.id),
+        fetchAllRowsStrict('expenses', beautician.id, { order: 'date', ascending: false }),
       ]);
 
       const inRange = appointments.filter(a => new Date(a.starts_at) >= startDate && new Date(a.starts_at) <= now);
@@ -111,7 +111,7 @@ export default function Analytics() {
         });
 
       const dayCount = { mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0, sun: 0 };
-      inRange.forEach(a => {
+      inRange.filter(a => !['cancelled', 'cancelled_by_client', 'cancelled_by_beautician', 'no_show', 'no-show'].includes(a.status)).forEach(a => {
         const d = new Date(a.starts_at).getDay();
         const key = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][d];
         dayCount[key]++;
@@ -157,9 +157,9 @@ export default function Analytics() {
       cutoff.setDate(cutoff.getDate() - 90);
 
       const [appointments, treatments, clients] = await Promise.all([
-        fetchRowsStrict('appointments', beautician.id, { order: 'starts_at', ascending: false }),
-        fetchRowsStrict('treatments', beautician.id),
-        fetchRowsStrict('clients', beautician.id),
+        fetchAllRowsStrict('appointments', beautician.id, { order: 'starts_at', ascending: false }),
+        fetchAllRowsStrict('treatments', beautician.id),
+        fetchAllRowsStrict('clients', beautician.id),
       ]);
 
       setAllAppointments(appointments);

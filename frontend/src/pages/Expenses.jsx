@@ -7,8 +7,14 @@ import MoreLoadError from '../components/MoreLoadError.jsx';
  * goes deeper: recurring expenses, budget limits per category, CSV export
  * for the accountant, and a month-by-month breakdown.
  */
-import { useState, useEffect } from 'react';
-import { useBeautician, fetchRowsStrict, insertRow, updateRow, deleteRow } from '../lib/supabase.js';
+import { useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
+import { API_BASE } from '../lib/config.js';
+import { parseMoneyInput } from '../lib/money-view.js';
+import { moneyApi, saveMoneyEntry } from '../lib/money-requests.js';
+import { readAllMoney } from '../../../backend/src/lib/read-all-money.js';
+import { expenseFields, expenseCsv } from './more-expenses.js';
+import { useBeautician, supabase, fetchRowsStrict, insertRow, updateRow, deleteRow } from '../lib/supabase.js';
 import { useCoach } from '../contexts/CoachContext.jsx';
 import logger from '../lib/logger.js';
 import PageLoader from '../components/PageLoader.jsx';
@@ -54,6 +60,10 @@ export default function Expenses() {
   const [editBudget, setEditBudget] = useState(null);
   const [editingExpense, setEditingExpense] = useState(null);
   const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
+  const entryId = useRef(null);
+  const [notice, setNotice] = useState(null);
+  const api = (path, options) => moneyApi({ auth: supabase.auth, url: `${API_BASE}${path}`, options });
   const [form, setForm] = useState({ vendor: '', description: '', amount: '', category: 'products', date: todayLocal(), tax_deductible: true, recurring: false, recurring_interval: 'monthly' });
 
   async function handleDeleteExpense(id) {
@@ -76,41 +86,55 @@ export default function Expenses() {
       category: expense.category,
       date: expense.date,
       tax_deductible: expense.tax_deductible,
-      recurring: expense.recurring,
-      recurring_interval: expense.recurring_interval || 'monthly',
+      recurring: !!expense.recurring_expense_id,
+      recurring_interval: 'monthly',
     });
   }
 
-  async function handleSaveEditedExpense() {
-    if (!form.vendor || !form.amount) return;
-    setSaving(true);
+  async function handleSaveExpense() {
+    if (saveLock.current || !beautician || clientDetailsHidden) return;
+    saveLock.current = true; setSaving(true); setNotice(null);
     try {
-      const updates = {
-        vendor: form.vendor.trim(),
-        description: form.description.trim(),
-        amount_cents: Math.round(parseFloat(form.amount) * 100),
-        category: form.category,
-        date: form.date,
-        tax_deductible: form.tax_deductible,
-        recurring: form.recurring,
-        recurring_interval: form.recurring ? form.recurring_interval : null,
-      };
-      await updateRow('expenses', editingExpense.id, updates);
-      setExpenses(prev => prev.map(e => e.id === editingExpense.id ? { ...e, ...updates } : e));
-      setEditingExpense(null);
+      const fields = expenseFields(form);
+      if (editingExpense) {
+        const saved = await updateRow('expenses', editingExpense.id, fields);
+        setExpenses(prev => prev.map(e => e.id === saved.id ? saved : e));
+      } else {
+        const created = await saveMoneyEntry({ db: supabase, table: 'expenses', row: {
+          id: entryId.current ||= crypto.randomUUID(), beautician_id: beautician.id, ...fields,
+        } });
+        setExpenses(prev => [created, ...prev.filter(e => e.id !== created.id)]);
+        entryId.current = null;
+        if (form.recurring) {
+          const [year, month, day] = form.date.split('-').map(Number);
+          try {
+            const data = await api('/api/recurring-expenses', { method: 'POST', body: JSON.stringify({
+              ...fields, date: undefined, frequency: form.recurring_interval, first_date: form.date,
+              day_of_month: form.recurring_interval === 'weekly' ? null : day,
+              day_of_week: form.recurring_interval === 'weekly' ? new Date(year, month - 1, day).getDay() : null,
+              month_of_year: form.recurring_interval === 'yearly' ? month : null,
+            }) });
+            // Link this already-recorded occurrence to its rule for correct grouping.
+            if (data.recurring?.id) {
+              const linked = await updateRow('expenses', created.id, { recurring_expense_id: data.recurring.id });
+              setExpenses(prev => prev.map(e => e.id === linked.id ? linked : e));
+            }
+          } catch { setNotice('Expense saved. Check Regular costs before adding a repeat; its setup was not confirmed.'); }
+        }
+        triggerNudge('expense_added', { category: fields.category, amount_pence: fields.amount_cents, vendor: fields.vendor });
+      }
+      setShowAdd(false); setEditingExpense(null);
       setForm({ vendor: '', description: '', amount: '', category: 'products', date: todayLocal(), tax_deductible: true, recurring: false, recurring_interval: 'monthly' });
-    } catch (err) {
-      logger.error({ err }, 'Failed to save expense');
-      alert('Failed to save expense');
-    } finally {
-      setSaving(false);
-    }
+    } catch (err) { setNotice(err.message || 'Could not save this expense. Your details are still here.'); }
+    finally { saveLock.current = false; setSaving(false); }
   }
 
   async function handleSaveBudget() {
     if (budgetLoading || budgetError || !editBudget?.category || !editBudget?.amount) return;
-    const limitCents = Math.round(parseFloat(editBudget.amount) * 100);
+    if (saveLock.current) return;
+    saveLock.current = true; setSaving(true);
     try {
+      const limitCents = parseMoneyInput(editBudget.amount);
       const existing = budgets.find(b => b.category === editBudget.category);
       if (existing?.id) {
         await updateRow('expense_budgets', existing.id, { monthly_limit_cents: limitCents });
@@ -126,15 +150,15 @@ export default function Expenses() {
       setEditBudget(null);
     } catch (err) {
       logger.error({ err }, 'Failed to save budget');
-      alert('Could not save the budget. Your amount is still here.');
-    }
+      setNotice(err.message || 'Could not save the budget. Your amount is still here.');
+    } finally { saveLock.current = false; setSaving(false); }
   }
 
   useEffect(() => {
     if (bLoading || !beautician) return;
     let current = true;
     setLoading(true); setLoadError(null);
-    fetchRowsStrict('expenses', beautician.id, { order: 'date', ascending: false })
+    readAllMoney(() => supabase.from('expenses').select('*', { count: 'exact' }).eq('beautician_id', beautician.id).order('date', { ascending: false }).order('id'))
       .then(rows => { if (current) setExpenses(rows); })
       .catch(() => { if (current) setLoadError('Could not load expenses. Try again.'); })
       .finally(() => { if (current) setLoading(false); });
@@ -156,7 +180,7 @@ export default function Expenses() {
   // Filter by month
   const monthExpenses = expenses.filter(e => e.date && e.date.startsWith(month));
   const totalMonth = monthExpenses.reduce((s, e) => s + e.amount_cents, 0);
-  const recurringTotal = monthExpenses.filter(e => e.recurring).reduce((s, e) => s + e.amount_cents, 0);
+  const recurringTotal = monthExpenses.filter(e => e.recurring_expense_id).reduce((s, e) => s + e.amount_cents, 0);
   const oneOffTotal = totalMonth - recurringTotal;
   const deductibleTotal = monthExpenses.filter(e => e.tax_deductible).reduce((s, e) => s + e.amount_cents, 0);
 
@@ -193,11 +217,7 @@ export default function Expenses() {
 
   // CSV export
   const exportCSV = () => {
-    const header = 'Date,Vendor,Description,Category,Amount,Tax Deductible,Recurring\n';
-    const rows = monthExpenses.map(e =>
-      `${e.date},"${e.vendor}","${e.description}",${e.category},${(e.amount_cents / 100).toFixed(2)},${e.tax_deductible ? 'Yes' : 'No'},${e.recurring ? 'Yes' : 'No'}`
-    ).join('\n');
-    const blob = new Blob([header + rows], { type: 'text/csv' });
+    const blob = new Blob([expenseCsv(monthExpenses)], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url; a.download = `expenses-${month}.csv`; a.click();
@@ -213,6 +233,9 @@ export default function Expenses() {
         title="Expenses"
         action={<button style={S.addBtn} onClick={() => setShowAdd(true)}>+ Add</button>}
       />
+
+      {notice && <p role="status">{notice}</p>}
+      <Link to="/money?tab=expenses" style={{ color: 'var(--accent)', display: 'inline-flex', minHeight: 44, alignItems: 'center' }}>Manage regular costs →</Link>
 
       {/* Month nav */}
       <div style={S.monthNav}>
@@ -279,8 +302,8 @@ export default function Expenses() {
           {/* Recurring items */}
           <div style={S.card}>
             <h3 style={S.cardTitle}>Recurring Expenses</h3>
-            {monthExpenses.filter(e => e.recurring).length === 0 && <p style={S.empty}>No recurring expenses.</p>}
-            {monthExpenses.filter(e => e.recurring).map(e => (
+            {monthExpenses.filter(e => e.recurring_expense_id).length === 0 && <p style={S.empty}>No recurring expenses.</p>}
+            {monthExpenses.filter(e => e.recurring_expense_id).map(e => (
               <div key={e.id} style={S.recurringRow}>
                 <div style={S.recurringInfo}>
                   <span style={S.recurringVendor}><PrivateText>{e.vendor}</PrivateText></span>
@@ -288,7 +311,7 @@ export default function Expenses() {
                 </div>
                 <div style={S.recurringRight}>
                   <span style={S.recurringAmount}><PrivateAmount>{fmt(e.amount_cents)}</PrivateAmount></span>
-                  <span style={S.recurringInterval}>{e.recurring_interval}</span>
+                  <span style={S.recurringInterval}>{'Regular cost'}</span>
                 </div>
               </div>
             ))}
@@ -314,7 +337,7 @@ export default function Expenses() {
                     <span style={S.expenseDesc}><PrivateText>{e.description}</PrivateText></span>
                     <div style={S.expenseTags}>
                       <span style={S.tagDate}>{formatDate(e.date)}</span>
-                      {e.recurring && <span style={S.tagRecurring}><Icon name="repeat" size={12} /> {e.recurring_interval}</span>}
+                      {e.recurring_expense_id && <span style={S.tagRecurring}><Icon name="repeat" size={12} /> {'Regular cost'}</span>}
                       {e.tax_deductible && <span style={S.tagTax}>Tax deductible</span>}
                     </div>
                   </div>
@@ -419,60 +442,15 @@ export default function Expenses() {
               </button>
             </div>
 
+            {editingExpense ? <p style={S.fieldLabel}>This edits this occurrence. <Link to="/money?tab=expenses">Manage future regular costs</Link></p> : <>
             <div style={S.toggleRow}>
-              <span style={S.toggleLabel}>Recurring</span>
-              <button style={{ ...S.toggle, background: form.recurring ? 'var(--accent, #92405e)' : 'var(--border, #E8DDD4)' }} onClick={() => setForm(f => ({ ...f, recurring: !f.recurring }))}>
-                <div style={{ ...S.toggleDot, transform: form.recurring ? 'translateX(18px)' : 'translateX(2px)' }} />
-              </button>
+              <label style={S.toggleLabel}><input type="checkbox" checked={form.recurring} onChange={e => setForm(f => ({ ...f, recurring: e.target.checked }))} /> This repeats</label>
             </div>
+            {form.recurring && <div style={S.intervalRow}>{['weekly', 'monthly', 'yearly'].map(i => <Button variant="chip" size="sm" key={i} onClick={() => setForm(f => ({ ...f, recurring_interval: i }))} style={{ ...S.intervalChip, ...(form.recurring_interval === i ? S.intervalActive : {}) }}>{i}</Button>)}</div>}
+            </>}
+            {notice && <p role="alert">{notice}</p>}
 
-            {form.recurring && (
-              <div style={S.intervalRow}>
-                {['weekly', 'monthly', 'quarterly', 'yearly'].map(i => (
-                  <button key={i} onClick={() => setForm(f => ({ ...f, recurring_interval: i }))} style={{ ...S.intervalChip, ...(form.recurring_interval === i ? S.intervalActive : {}) }}>
-                    {i}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <button style={{ ...S.saveBtn, opacity: saving ? 0.6 : 1 }} disabled={clientDetailsHidden || (saving)} onClick={() => {
-              if (editingExpense) {
-                handleSaveEditedExpense();
-              } else {
-                if (!form.vendor || !form.amount) return;
-                setSaving(true);
-                (async () => {
-                  try {
-                    const created = await insertRow('expenses', {
-                      beautician_id: beautician.id,
-                      vendor: form.vendor.trim(),
-                      description: form.description.trim(),
-                      amount_cents: Math.round(parseFloat(form.amount) * 100),
-                      category: form.category,
-                      date: form.date,
-                      tax_deductible: form.tax_deductible,
-                      recurring: form.recurring,
-                      recurring_interval: form.recurring ? form.recurring_interval : null,
-                    });
-                    setExpenses(prev => [created, ...prev]);
-                    setShowAdd(false);
-                    // Coach nudge: contextual insight after saving expense
-                    triggerNudge('expense_added', {
-                      category: form.category,
-                      amount_pence: Math.round(parseFloat(form.amount) * 100),
-                      vendor: form.vendor.trim(),
-                    });
-                    setForm({ vendor: '', description: '', amount: '', category: 'products', date: todayLocal(), tax_deductible: true, recurring: false, recurring_interval: 'monthly' });
-                  } catch (err) {
-                    logger.error({ err }, 'Failed to save expense');
-                    alert('Failed to save expense');
-                  } finally {
-                    setSaving(false);
-                  }
-                })();
-              }
-            }}>
+            <button style={{ ...S.saveBtn, opacity: saving ? 0.6 : 1 }} disabled={clientDetailsHidden || (saving)} onClick={handleSaveExpense}>
               {saving ? 'Saving…' : editingExpense ? 'Update Expense' : 'Save Expense'}
             </button>
             <Button variant="secondary" fullWidth disabled={saving} style={{ marginTop: 12 }} onClick={() => { setShowAdd(false); setEditingExpense(null); }}>Cancel</Button>

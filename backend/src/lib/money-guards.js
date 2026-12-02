@@ -77,8 +77,16 @@ export const MONEY_OUT_TYPES = Object.freeze(['refund']);
  * same booking reported different income depending on which path happened to
  * finish it, over-reporting by exactly the deposit.
  */
+// Add-ons are paid separately at checkout. The treatment balance must honour
+// credit already spent and discounts, without counting a voucher as new cash.
+export function treatmentBalanceBeforeDeposit(appt) {
+  const price = Math.max(0, Number(appt?.price_cents) || 0);
+  const discount = Math.max(0, Number(appt?.discount_meta?.treatment_discount_cents ?? appt?.discount_cents) || 0);
+  return Math.max(0, price - discount);
+}
+
 export function completionTakingsCents(appt) {
-  const price = Number(appt?.price_cents) || 0;
+  const price = treatmentBalanceBeforeDeposit(appt);
   const depositPaid = appt?.deposit_paid ? (Number(appt?.deposit_cents) || 0) : 0;
   return Math.max(0, price - depositPaid);
 }

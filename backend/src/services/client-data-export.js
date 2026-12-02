@@ -43,6 +43,7 @@ const FIELDS = Object.fromEntries(Object.entries({
   content_voice_rules: 'id kind from_text to_text value source_post_id learned_at forgotten_at',
   review_post_permissions: 'post_id review_id approved_at',
   referrals: 'id status referrer_reward_cents referred_reward_cents created_at completed_at',
+  gift_voucher_redemptions: 'id appointment_id amount_cents restored_cents created_at',
   gift_vouchers: 'id amount_cents remaining_cents status purchased_at expires_at redeemed_at created_at',
   campaigns: 'id type name status approved_at sent_at created_at',
   client_erasure_jobs: 'id client_id status storage_verified requested_at completed_at',
@@ -224,6 +225,7 @@ export function createClientDataExportService({ db = supabase, base = process.en
         ...await readAll('referrals', query => query.eq('referrer_id', clientId)),
         ...await readAll('referrals', query => query.eq('referred_id', clientId)),
       ]);
+      raw.gift_voucher_redemptions = await byIds('gift_voucher_redemptions', 'appointment_id', appointmentIds);
       raw.gift_vouchers = await readAll('gift_vouchers', query => query.eq('redeemed_by', clientId));
       raw.campaigns = await readAll('campaigns', query => query.contains('target_client_ids', [clientId]));
 

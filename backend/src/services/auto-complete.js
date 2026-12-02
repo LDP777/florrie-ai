@@ -57,7 +57,7 @@ export async function autoCompletePastAppointments() {
 
   const { data: appts, error } = await supabase
     .from('appointments')
-    .select('id, beautician_id, client_id, treatment_id, price_cents, deposit_cents, deposit_paid, starts_at, treatments(name), clients(first_name)')
+    .select('id, beautician_id, client_id, treatment_id, price_cents, discount_cents, discount_meta, deposit_cents, deposit_paid, starts_at, treatments(name), clients(first_name)')
     .eq('status', 'confirmed')
     .lt('ends_at', nowWall)
     .gte('ends_at', windowStart);
