@@ -102,9 +102,14 @@ try {
   await page.getByRole('tab', { name: 'Your brief', exact: true }).click();
   await page.getByRole('button', { name: 'Talk it through with Florrie', exact: true }).click();
   await page.waitForURL('**/voice');
-  await page.locator('textarea,input').filter({ visible: true }).first().waitFor();
-  const values = await page.locator('textarea,input').evaluateAll(nodes => nodes.map(n => n.value));
-  assert.ok(values.some(v => v.includes('Read my Florrie brief')), 'Voice receives an editable draft');
+  // Navigation can update the URL while the lazy Commander page is still loading.
+  // Wait for its composer, not an input left on the previous page.
+  const composer = page.getByRole('textbox', { name: 'Message Florrie', exact: true });
+  await composer.waitFor({ state: 'visible' });
+  const draft = await composer.inputValue();
+  assert.equal(draft, 'Read my Florrie brief and help me choose what to focus on next. Explain the evidence and anything you could not check.', 'Voice receives the requested draft');
+  await composer.fill(`${draft} Focus on tomorrow.`);
+  assert.equal(await composer.inputValue(), `${draft} Focus on tomorrow.`, 'The draft remains editable');
   assert.equal(await page.evaluate(() => window.__brief.voices), 0, 'No voice command submits itself');
   assert.deepEqual(failures, []);
   await context.close();
