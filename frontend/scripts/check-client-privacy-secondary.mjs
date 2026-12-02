@@ -55,6 +55,7 @@ const bundle = await build({
       if(method!=='GET'){fixture.writes.push({path,method});throw Error('Unexpected request write '+path);}
       if(path==='/api/outbound/pending')return json({pending});
       if(path==='/api/escalations')return json({escalations:[]});
+      if(path==='/api/aftercare-cards')return json({cards:tables.aftercare_cards,deliveries:[]});
       if(path==='/api/money/reports')return json({revenue:{this_month_cents:3000},rebooking_rate:{pct:75},no_show_rate:{pct:0},insight:secret+' money insight'});
       if(path==='/api/money/year-to-date')return json({current:amount,previous:{...amount,tax_year:'2025/26'}});
       if(path==='/api/recurring-expenses')return json({recurring:[{id:'recurring-a',vendor:secret+' standing cost',description:secret+' recurring note',category:'rent',amount_cents:500,frequency:'monthly',day_of_month:1,next_due_date:today,active:true}]});
@@ -71,7 +72,7 @@ const bundle = await build({
     b.onResolve({filter:/\/lib\/(supabase|config|storage|native)\.js$/},args=>({path:args.path.split('/').pop(),namespace:'fixture'}));
     b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({loader:'js',contents:{
       'config.js':'export const API_BASE="";',
-      'supabase.js':`export const useBeautician=()=>({beautician:fixture.owner,loading:false});export const fetchRowsStrict=async table=>fixture.tables[table]||[];export const fetchRows=fetchRowsStrict;export const supabase={auth:{getSession:async()=>({data:{session:fixture.session()}}),refreshSession:async()=>({data:{session:fixture.session()}})},from:table=>fixture.query(table)};export const insertRow=(...a)=>{fixture.writes.push(a);throw Error('Unexpected insert');};export const updateRow=insertRow;export const deleteRow=insertRow;`,
+      'supabase.js':`export const useBeautician=()=>({beautician:fixture.owner,loading:false});export const fetchRowsStrict=async table=>fixture.tables[table]||[];export const fetchRows=fetchRowsStrict;export const fetchAllRowsStrict=fetchRowsStrict;export const supabase={auth:{getSession:async()=>({data:{session:fixture.session()}}),refreshSession:async()=>({data:{session:fixture.session()}})},from:table=>fixture.query(table)};export const insertRow=(...a)=>{fixture.writes.push(a);throw Error('Unexpected insert');};export const updateRow=insertRow;export const deleteRow=insertRow;`,
       'storage.js':'export const PRIVATE_BUCKET="fixture";export const objectPath=()=>"fixture";export const signedUrlMap=async()=>({});export async function uploadFile(){throw Error("Unexpected upload");}',
       'native.js':'export const hapticTap=()=>{};export const hapticSuccess=()=>{};',
     }[path]}));
@@ -128,7 +129,16 @@ try {
 
   await start('templates');await page.getByText('SECONDARY_PRIVATE_SENTINEL template',{exact:true}).click();await page.getByRole('button',{name:'Preview',exact:true}).click();await conceal();await absent();assert.equal(await page.getByRole('button',{name:'Delete',exact:true}).isDisabled(),true);await reveal();await page.getByText('SECONDARY_PRIVATE_SENTINEL stored message',{exact:true}).first().waitFor();await page.getByRole('button',{name:'+ New',exact:true}).click();await page.getByPlaceholder('Template name',{exact:true}).fill('SECONDARY_PRIVATE_SENTINEL unsaved template');await conceal();await absent();await reveal();assert.equal(await page.getByPlaceholder('Template name',{exact:true}).inputValue(),'SECONDARY_PRIVATE_SENTINEL unsaved template');await intact();checks++;
 
-  await start('aftercare');await page.getByText('SECONDARY_PRIVATE_SENTINEL instruction title',{exact:true}).waitFor();await page.getByRole('button',{name:'Preview',exact:true}).click();await page.getByText('SECONDARY_PRIVATE_SENTINEL care note',{exact:true}).waitFor();await conceal();await absent();await page.getByRole('button',{name:'×',exact:true}).click();await reveal();await page.getByRole('button',{name:'+ New Care Card',exact:true}).click();await page.getByPlaceholder('A warm message in your voice...',{exact:true}).fill('SECONDARY_PRIVATE_SENTINEL unsaved note');await conceal();await absent();assert.equal(await page.getByRole('button',{name:'Save Card',exact:true}).isDisabled(),true);await page.getByRole('button',{name:'Cancel',exact:true}).click();await intact();checks++;
+  await start('aftercare');await page.getByText('SECONDARY_PRIVATE_SENTINEL instruction title',{exact:true}).waitFor();
+  assert.ok(await page.evaluate(()=>fixture.requests.some(r=>r.path==='/api/aftercare-cards'&&r.method==='GET')));
+  await page.getByRole('button',{name:'Preview',exact:true}).click();await page.getByText('SECONDARY_PRIVATE_SENTINEL care note',{exact:true}).waitFor();
+  await conceal();await absent();await page.getByRole('button',{name:'Close preview',exact:true}).click();
+  assert.equal(await page.getByRole('button',{name:'Delete',exact:true}).isDisabled(),true);
+  await reveal();await page.getByRole('button',{name:'+ New Care Card',exact:true}).click();
+  await page.getByPlaceholder('A warm message in your voice...',{exact:true}).fill('SECONDARY_PRIVATE_SENTINEL unsaved note');
+  await conceal();await absent();assert.equal(await page.getByRole('button',{name:'Save Card',exact:true}).isDisabled(),true);
+  await reveal();assert.equal(await page.getByPlaceholder('A warm message in your voice...',{exact:true}).inputValue(),'SECONDARY_PRIVATE_SENTINEL unsaved note');
+  await conceal();await absent();await page.getByRole('button',{name:'Cancel',exact:true}).click();await intact();checks++;
 
   await start('expenses');await page.getByRole('heading',{name:'Expenses',exact:true}).waitFor();await conceal();assert.doesNotMatch(await page.locator('main').innerText(), /£5(?:\.00)?\b/, 'Expense totals are hidden');assert.equal(await page.getByRole('button',{name:/^Export.*CSV/}).isDisabled(),true);await reveal();await page.getByRole('button',{name:'List',exact:true}).click();await page.getByText('SECONDARY_PRIVATE_SENTINEL vendor',{exact:true}).first().waitFor();await page.getByRole('button',{name:'Edit',exact:true}).first().click();await conceal();await absent();assert.equal(await page.getByRole('button',{name:'Update Expense',exact:true}).isDisabled(),true);await reveal();assert.equal(await page.getByPlaceholder('e.g. Sally Beauty',{exact:true}).inputValue(),'SECONDARY_PRIVATE_SENTINEL vendor');await intact();checks++;
 

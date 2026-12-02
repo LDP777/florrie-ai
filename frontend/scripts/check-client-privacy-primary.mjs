@@ -233,10 +233,36 @@ try {
   await page.getByRole('button',{name:'Insights',exact:true}).click();await noPII('Cancellation insights');
   pass('Cancellation payment badges remain while lost value, deposits and insight totals hide');
 
-  await open('/client-timeline');await page.getByText('Total Spent',{exact:true}).waitFor();
-  await page.getByText('confirmed',{exact:true}).waitFor();await noPII('Client timeline');
-  await setHidden(false);await page.getByText('£360.00',{exact:true}).waitFor();await setHidden(true);await noPII('Client timeline restored privacy');
-  pass('Client timeline hides total spend and event amounts; reveal restores the original figures');
+  // The old timeline link now opens the real Clients profile and History tab.
+  // Check the destination rather than waiting for the retired page's labels.
+  await open('/client-timeline');await page.waitForURL(origin+'/clients');
+  await page.getByRole('heading',{name:'Clients',exact:true}).waitFor();await noPII('Redirected private clients');
+  await page.getByRole('button',{name:/^• Client/}).first().click();
+  await page.getByText('Contact details, care records and messages hidden',{exact:false}).waitFor();
+  await noPII('Redirected private client history');
+  assert.equal(await page.getByText('Spent',{exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'History',exact:true}).count(),0);
+  await page.getByRole('button',{name:'×',exact:true}).last().click();await setHidden(false);
+  await page.getByRole('button',{name:/Priya Secretson/}).first().click();
+  const profile=page.getByRole('button',{name:'×',exact:true}).last().locator('..');
+  await profile.getByText('Spent',{exact:true}).waitFor();await profile.getByText('£360',{exact:true}).waitFor();
+  await profile.getByRole('button',{name:'History',exact:true}).click();
+  await profile.getByRole('heading',{name:'Appointment history',exact:true}).waitFor();
+  await profile.getByText('confirmed',{exact:true}).waitFor();await profile.getByText('£45',{exact:true}).waitFor();
+  // A second real tab can change the shared device preference while this
+  // profile is open, without clicking through its overlay to the shell eye.
+  const privacyTab=await context.newPage();await privacyTab.goto(origin+'/clients');
+  const otherEye=privacyTab.getByRole('button',{name:'Hide client details',exact:true}).first();await otherEye.waitFor();
+  await otherEye.click();await page.waitForFunction(()=>document.querySelector('.client-privacy-toggle')?.getAttribute('aria-pressed')==='true');
+  await noPII('Open client history concealed across tabs');
+  assert.equal(await profile.getByRole('heading',{name:'Appointment history',exact:true}).count(),0);
+  await otherEye.click();await page.waitForFunction(()=>document.querySelector('.client-privacy-toggle')?.getAttribute('aria-pressed')==='false');
+  await profile.getByRole('heading',{name:'Appointment history',exact:true}).waitFor();
+  await profile.getByText('confirmed',{exact:true}).waitFor();await profile.getByText('£45',{exact:true}).waitFor();
+  await otherEye.click();await page.waitForFunction(()=>document.querySelector('.client-privacy-toggle')?.getAttribute('aria-pressed')==='true');
+  await noPII('Client history restored privacy');await privacyTab.close();
+  assert.equal(await page.evaluate(()=>JSON.stringify(privacyFixture.client)===privacyFixture.responseClient),true);
+  pass('Legacy timeline opens Clients; profile spend and open appointment history conceal and restore across tabs');
 
   await open('/today');await page.locator('.today-next').waitFor();
   const boxes=await page.evaluate(()=>({eye:document.querySelector('.client-privacy-toggle')?.getBoundingClientRect().toJSON(),title:document.querySelector('.diary-hub-header h1')?.getBoundingClientRect().toJSON(),more:document.querySelector('[aria-label="More features"]')?.getBoundingClientRect().toJSON(),width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));
