@@ -188,4 +188,46 @@ try {
   assert.ok(locationWrites[1].beautician_id);
   await locationContext.close();
   console.log('✓ /locations: failed save retains input, retry creates a setup record, details open from the keyboard');
+  // These bottom sheets used the same layer as the later-painted navigation,
+  // which covered Save on a phone. Real clicks must reach the form controls.
+  for (const width of [320, 390]) for (const route of ['/promos', '/tags']) {
+    const modalContext = await browser.newContext({ viewport: { width, height: 844 } });
+    await modalContext.addInitScript(fetchStubSource());
+    await modalContext.addInitScript(sessionSeedSource(bundleSupabaseUrl(dist)));
+    await modalContext.addInitScript(() => {
+      const base = window.fetch;
+      window.__toolSaves = [];
+      window.fetch = (url, opts = {}) => {
+        const path = String(url);
+        if (opts.method === 'POST' && (path.includes('/api/promo-codes') || path.includes('/rest/v1/client_tags'))) {
+          window.__toolSaves.push(JSON.parse(opts.body));
+          return Promise.resolve(new Response(JSON.stringify({ error: 'Synthetic save blocked', message: 'Synthetic save blocked' }), { status: 503, headers: { 'Content-Type': 'application/json' } }));
+        }
+        return base(url, opts);
+      };
+    });
+    const modalPage = await modalContext.newPage(); modalPage.setDefaultTimeout(10000);
+    await modalPage.goto(`http://127.0.0.1:${server.address().port}${route}`);
+    if (route === '/promos') {
+      await modalPage.getByRole('button', { name: '+', exact: true }).click();
+      await modalPage.getByPlaceholder('e.g. SUMMER25').fill('AUDIT20');
+      await modalPage.getByRole('button', { name: '£ Fixed', exact: true }).click();
+      await modalPage.getByPlaceholder('e.g. 20').fill('20');
+      await modalPage.locator('input[type="date"]').nth(1).fill('2099-12-31');
+      await modalPage.getByRole('button', { name: 'Create Code', exact: true }).click();
+      await modalPage.getByRole('dialog').getByText('Synthetic save blocked', { exact: true }).waitFor();
+      assert.equal((await modalPage.evaluate(() => window.__toolSaves))[0].discount_value, 2000);
+    } else {
+      await modalPage.getByRole('button', { name: 'Add tag', exact: true }).click();
+      await modalPage.getByRole('textbox', { name: 'Tag name', exact: true }).fill('Fictional label');
+      await modalPage.getByRole('button', { name: 'Save tag', exact: true }).click();
+      await modalPage.getByRole('dialog').getByText('Could not save the tag.', { exact: false }).waitFor();
+      assert.equal((await modalPage.evaluate(() => window.__toolSaves))[0].name, 'Fictional label');
+    }
+    assert.equal(await modalPage.getByRole('dialog').count(), 1);
+    assert.equal(await modalPage.evaluate(() => window.__toolSaves.length), 1);
+    assert.equal(await modalPage.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+    await modalContext.close();
+    console.log(`✓ ${route} ${width}px: Save receives a real tap above navigation and failure preserves the form`);
+  }
 } finally { await browser.close(); server.close(); }
