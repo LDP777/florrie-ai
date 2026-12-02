@@ -61,6 +61,12 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await launch(), baseUrl=`http://127.0.0.1:${server.address().port}`;
 const output=process.env.VISUAL_OUTPUT_DIR;
 if(output)mkdirSync(output,{recursive:true});
+async function closeContext(context) {
+  // Signed-image handlers read PNGs from the page. Finish those reads before
+  // destroying it; waiting preserves handler failures instead of ignoring them.
+  await context.unrouteAll({behavior:'wait'});
+  await context.close();
+}
 async function fixture({width=390,readError=false,partial=false,saveError=false,delay=false,holdSave=false,motion='reduce'}={}) {
   const context=await browser.newContext({viewport:{width,height:844},reducedMotion:motion});
   let page;
@@ -144,7 +150,7 @@ try {
     await page.waitForTimeout(50);
     const after=await page.evaluate(()=>({requests:parentFixture.requests.length,uploads:parentFixture.uploads.length,callbacks:parentFixture.callbacks}));
     assert.deepEqual(after,{...before,callbacks:[]},'Auth change makes late '+phase+' work inert before the next request/upload/callback');
-    assert.deepEqual(errors,[]);await context.close();console.log('PASS parent auth change invalidates '+phase+' without follow-on writes');
+    assert.deepEqual(errors,[]);await closeContext(context);console.log('PASS parent auth change invalidates '+phase+' without follow-on writes');
   }
   {
     const context=await browser.newContext();await context.route('**/*',route=>new URL(route.request().url()).origin===baseUrl?route.continue():route.abort());
@@ -152,7 +158,7 @@ try {
     await page.evaluate(()=>{parentFixture.authOwner='b';parentFixture.mount();});
     await page.getByRole('alert').filter({hasText:'Your account changed.'}).waitFor();
     assert.deepEqual(await page.evaluate(()=>parentFixture.requests),[],'Stale owner props cannot issue a request under another account');
-    await context.close();console.log('PASS parent checks SDK identity even without an auth event');
+    await closeContext(context);console.log('PASS parent checks SDK identity even without an auth event');
   }
   for(const phase of ['load','prepare']) {
     const context=await browser.newContext();await context.route('**/*',route=>new URL(route.request().url()).origin===baseUrl?route.continue():route.abort());
@@ -163,7 +169,7 @@ try {
     await page.getByRole('alert').filter({hasText:'taking too long'}).waitFor();
     assert.deepEqual(await page.evaluate(()=>parentFixture.requests.filter(item=>item.method!=='GET')),[]);
     assert.equal(await page.getByRole('status').textContent(),'Ready','Auth timeout releases the busy path');
-    await context.close();console.log('PASS parent '+phase+' session wait is bounded');
+    await closeContext(context);console.log('PASS parent '+phase+' session wait is bounded');
   }
   if(process.env.CONTENT_ASSISTANT_AUTH_ONLY==='1') {
     console.log('PASS all focused ContentAssistant auth lifecycle cases');
@@ -187,7 +193,7 @@ try {
     assert.equal(await page.locator('[data-content-reveal] canvas').count(),0,'The production-bundle effect releases its canvas');
     assert.equal(await page.locator('.fl-content-preparing').count(),0,'Saved work stops the pending indicator');
     if(output)await page.screenshot({path:join(output,'assistant-ready-390.png')});
-    assert.deepEqual(errors,[]);await context.close();console.log('PASS preparation waits for confirmed saves, keeps progress visible and releases the result effect');
+    assert.deepEqual(errors,[]);await closeContext(context);console.log('PASS preparation waits for confirmed saves, keeps progress visible and releases the result effect');
   }
   for(const width of [320,390,1024]) {
     const {context,page,errors}=await fixture({width});
@@ -213,7 +219,7 @@ try {
     await page.getByRole('button',{name:'Review this post',exact:true}).first().click();
     await page.getByLabel('Draft caption',{exact:true}).waitFor();
     assert.equal(await page.getByLabel('Draft caption',{exact:true}).inputValue(),'Arrive with clean brows. Ask us if you are unsure about preparing for your visit.');
-    assert.deepEqual(errors,[]);await context.close();console.log(`PASS assistant prepares real artwork, preserves review and fits ${width}px`);
+    assert.deepEqual(errors,[]);await closeContext(context);console.log(`PASS assistant prepares real artwork, preserves review and fits ${width}px`);
   }
   {
     const {context,page}=await fixture({saveError:true,partial:true});
@@ -227,7 +233,7 @@ try {
     await page.getByRole('button',{name:'Retry saving design',exact:true}).click();
     await page.waitForFunction(()=>window.__assistantCheck.posts.every(post=>post.image_url));
     assert.equal(await page.evaluate(()=>window.__assistantCheck.uploads.length),2,'Retry does not re-upload an already uploaded design');
-    assert.equal(await page.evaluate(()=>window.__assistantCheck.prepareCount),1,'Retry does not generate more captions');await context.close();console.log('PASS partial-source failure and failed image attachment recover without new drafts');
+    assert.equal(await page.evaluate(()=>window.__assistantCheck.prepareCount),1,'Retry does not generate more captions');await closeContext(context);console.log('PASS partial-source failure and failed image attachment recover without new drafts');
   }
   {
     const {context,page}=await fixture({delay:true});
@@ -237,14 +243,21 @@ try {
     await page.evaluate(()=>window.__assistantCheck.release());
     await page.waitForFunction(()=>window.__assistantCheck.posts.length===3);
     await page.getByRole('button',{name:'Photos',exact:true}).click();
-    assert.equal(await page.evaluate(()=>window.__assistantCheck.uploads.length),0,'Late preparation after navigation does not upload or attach images');await context.close();console.log('PASS late preparation cannot mutate another page');
+    assert.equal(await page.evaluate(()=>window.__assistantCheck.uploads.length),0,'Late preparation after navigation does not upload or attach images');await closeContext(context);console.log('PASS late preparation cannot mutate another page');
   }
   {
     const {context,page}=await fixture({readError:true});
     await page.getByRole('button',{name:'Refresh prepared work',exact:true}).waitFor();
     await page.getByRole('button',{name:'Your posts',exact:true}).first().click();
     await page.getByRole('button',{name:'Create a post',exact:true}).waitFor();
-    assert.deepEqual(await page.evaluate(()=>window.__assistantCheck.writes),[]);await context.close();console.log('PASS unavailable assistant leaves manual content accessible');
+    assert.deepEqual(await page.evaluate(()=>window.__assistantCheck.writes),[]);await closeContext(context);console.log('PASS unavailable assistant leaves manual content accessible');
   }
   }
-} finally {await browser.close();await new Promise(resolve=>server.close(resolve));}
+} finally {
+  try {
+    for(const context of browser.contexts())await closeContext(context);
+  } finally {
+    await browser.close();
+    await new Promise(resolve=>server.close(resolve));
+  }
+}
