@@ -61,7 +61,10 @@ try {
     assert.equal(await page.getByRole('button', { name: 'Close day', exact: true }).count(), 0);
     if (route === '/loyalty') {
       assert.equal(await page.getByRole('button', { name: 'Dismiss error', exact: true }).count(), 0);
-      assert.equal(await page.getByRole('switch').count(), 0);
+      // The navigation preference remains usable; the programme's activity
+      // switch must stay absent until the loyalty records load successfully.
+      assert.equal(await page.getByRole('switch').count(), 1);
+      assert.equal(await page.getByRole('switch', { name: 'Keep Loyalty in my tools', exact: true }).count(), 1);
       assert.equal(await page.getByRole('button', { name: /mark.*used/i }).count(), 0);
     }
     await page.evaluate(() => { window.__failMoreRead = false; });
