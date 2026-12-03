@@ -33,6 +33,17 @@ describe('private gift presentation',()=>{
     const {service}=fixture(); await expect(service.ownerGift('other-owner',voucher.id)).rejects.toMatchObject({status:404});
     expect((await service.ownerGift(owner.id,voucher.id)).gift_url).toContain('#gift=');
   });
+  it('attaches only delivery states to an owned online gift', async () => {
+    const deliveries = vi.fn(async () => [{ kind: 'recipient', status: 'sent', delivery_email: 'private@example.test', provider_id: 'secret' }]);
+    const { service } = fixture({ voucher: async () => ({ ...voucher, purchase_order_id: 'order-a' }), deliveries });
+    await expect(service.ownerGift('other-owner', voucher.id)).rejects.toMatchObject({ status: 404 });
+    expect(deliveries).not.toHaveBeenCalled();
+    const result = await service.ownerGift(owner.id, voucher.id);
+    expect(result.order_delivery).toEqual([{ kind: 'recipient', status: 'sent' }]);
+    expect(result.delivery).toBeNull();
+    expect(JSON.stringify(result)).not.toContain('private@example.test');
+    expect(JSON.stringify(result)).not.toContain('provider_id');
+  });
   it('sends a safe gift presentation and keeps the buyer receipt separate',()=>{
     const order={...voucher,...owner,purchaser_email:'buyer@example.test',recipient_email:'recipient@example.test'};
     const recipient=voucherDeliveryEmail(order,voucher,'recipient','https://florrie.example.test');

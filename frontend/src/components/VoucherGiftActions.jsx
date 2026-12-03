@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
+import { PrivateText, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import { API_BASE } from '../lib/config.js';
 import { supabase } from '../lib/supabase.js';
 import { moneyApi } from '../lib/money-requests.js';
+import Icon from './ui/Icon.jsx';
 import './GiftCard.css';
+import './vouchers/voucher-owner.css';
 
 const api = (path, options) => moneyApi({ auth: supabase.auth, url: `${API_BASE}/api/voucher-commerce/owner${path}`, options });
 export function VoucherShopLink({ onSettings, refreshKey }) {
@@ -26,39 +28,79 @@ export default function VoucherGiftActions({ voucher }) {
   if (hidden) return <button className="gift-quiet" disabled>Share or send gift</button>;
   return <details open={open} onToggle={event => setOpen(event.currentTarget.open)} style={{borderTop:'1px solid var(--border)',marginTop:12,paddingTop:6}}>
     <summary className="gift-quiet" style={{display:'list-item',cursor:'pointer',marginLeft:16}}>Share or send gift</summary>
-    {open && <GiftDelivery voucher={voucher}/>}
+    {open && <VoucherGiftDelivery voucher={voucher}/>}
   </details>;
 }
-function GiftDelivery({ voucher }) {
-  const [data, setData] = useState(null), [email, setEmail] = useState(voucher.recipient_email || ''), [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
+export function VoucherGiftDelivery({ voucher, onBusyChange }) {
+  const { hidden } = useClientPrivacy();
+  const [data, setData] = useState(null), [email, setEmail] = useState(voucher.recipient_email || '');
+  const [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
   const operation = useRef(null), lock = useRef(false);
   const base = `/vouchers/${voucher.id}`;
-  async function load() { try { setData(await api(`${base}/gift`)); setError(''); } catch (err) { setError(err.message); } }
-  useEffect(() => { let live = true; api(`${base}/gift`).then(result => { if (live) setData(result); }).catch(err => { if (live) setError(err.message); }); return () => { live = false; }; }, [base]);
-  async function copy() { try { await navigator.clipboard.writeText(data.gift_url); setNotice('Gift link copied. Send it in WhatsApp, a text or an email.'); } catch { setNotice('Open the gift card and copy its full address from your browser.'); } }
+  const online = !!voucher.purchase_order_id;
+  async function load() {
+    try { setData(await api(`${base}/gift`)); setError(''); }
+    catch (err) { setError(err.message); }
+  }
+  useEffect(() => {
+    let live = true;
+    api(`${base}/gift`).then(result => { if (live) setData(result); }).catch(err => { if (live) setError(err.message); });
+    return () => { live = false; };
+  }, [base]);
+  async function copy() {
+    if (hidden) return;
+    try { await navigator.clipboard.writeText(data.gift_url); setNotice('Gift link copied.'); }
+    catch { setError('Open the gift card and copy its address from your browser.'); }
+  }
   async function send(event) {
-    event.preventDefault(); if (lock.current) return;
-    const another = ['sent','needs_review','skipped'].includes(data?.delivery?.status);
-    if (another && !operation.current && !window.confirm('Send another copy of this gift card? It uses the same balance, so it cannot be spent twice.')) return;
+    event.preventDefault();
+    if (lock.current || hidden) return;
+    const another = online || ['sent', 'needs_review', 'skipped'].includes(data?.delivery?.status);
+    if (another && !operation.current && !window.confirm(online
+      ? 'Send another copy to the original buyer and recipient? Both copies use the same voucher balance.'
+      : 'Send another copy of this gift card? It uses the same balance, so it cannot be spent twice.')) return;
     if (operation.current && operation.current.email !== email.trim().toLowerCase()) { setError('Check the first delivery before changing the email address.'); return; }
     operation.current ||= { email: email.trim().toLowerCase(), request_id: crypto.randomUUID(), confirm_another_copy: another };
-    lock.current = true; setBusy(true); setError(''); setNotice('');
-    try { const result = await api(`${base}/delivery`, { method:'POST', body:JSON.stringify(operation.current) }); setData(result); operation.current = null; setNotice(result.delivery?.status === 'sent' ? 'Gift email sent.' : 'Gift email queued. We will retry if the email service is busy.'); }
-    catch (err) { setError(err.message); }
-    finally { lock.current = false; setBusy(false); }
+    lock.current = true; setBusy(true); onBusyChange?.(true); setError(''); setNotice('');
+    try {
+      if (online) {
+        const result = await api(`/orders/${voucher.purchase_order_id}/delivery`, { method: 'POST', body: JSON.stringify({ confirm_another_copy: true }) });
+        setNotice(result.pending ? 'Email delivery is queued for another attempt.' : 'Voucher delivery checked.');
+        await load();
+      } else {
+        const result = await api(`${base}/delivery`, { method: 'POST', body: JSON.stringify(operation.current) });
+        setData(result);
+        setNotice(result.delivery?.status === 'sent' ? 'Gift email sent.' : 'Gift email queued. We will retry if the email service is busy.');
+      }
+      operation.current = null;
+    } catch (err) { setError(err.message); }
+    finally { lock.current = false; setBusy(false); onBusyChange?.(false); }
   }
+  const orderDelivery = data?.order_delivery || [];
+  const deliveryStatus = online
+    ? orderDelivery.some(d => d.status === 'needs_review') ? 'Email delivery needs checking.'
+      : orderDelivery.length && orderDelivery.every(d => d.status === 'sent') ? 'Gift emails sent.'
+      : orderDelivery.some(d => ['pending', 'sending'].includes(d.status)) ? 'Gift emails queued.' : ''
+    : data?.delivery?.status === 'sent' ? <>Email sent to <PrivateText>{data.delivery.delivery_email}</PrivateText>.</>
+      : data?.delivery?.status === 'needs_review' ? 'Check the earlier delivery before sending another copy.'
+      : ['pending', 'sending'].includes(data?.delivery?.status) ? 'Gift email queued.' : '';
   return <div>
-    {error && <p role="alert" className="gift-error">{error} <button className="gift-quiet" onClick={load}>Check delivery</button></p>}
-    {!data ? !error && <p className="gift-hint">Loading gift card…</p> : <>
-      {data.gift_url && <div style={{display:'flex',gap:14,flexWrap:'wrap'}}><a className="gift-secondary" href={data.gift_url} target="_blank" rel="noreferrer">Open / print gift</a><button className="gift-quiet" onClick={copy}>Copy gift link</button></div>}
-      {!voucher.purchase_order_id ? <form onSubmit={send}>
-        <label className="gift-field">Send gift to<input className="gift-input" type="email" required maxLength={254} autoComplete="off" value={email} disabled={busy || !!operation.current} onChange={event => setEmail(event.target.value)} placeholder="Buyer or recipient’s email"/></label>
-        <p className="gift-hint">Send to the buyer to keep it a surprise, or directly to the recipient.</p>
-        {data.delivery && <p className="gift-hint" role="status">{data.delivery.status === 'sent' ? `Email sent to ${data.delivery.delivery_email}` : data.delivery.status === 'needs_review' ? 'The previous delivery needs checking before another copy is sent.' : ['pending','sending'].includes(data.delivery.status) ? 'Email queued for delivery.' : 'Email was not sent.'}</p>}
-        <button className="gift-secondary" type="submit" disabled={busy || !data.email_ready}>{busy ? 'Sending…' : data.delivery?.status === 'sent' ? 'Send another copy' : 'Send gift email'}</button>
-        {!data.email_ready && <p className="gift-hint">Email is unavailable. You can still copy and share the gift link.</p>}
-      </form> : <p className="gift-hint">Email delivery and resend options are in Online sales.</p>}
+    {error && <p role="alert" className="voucher-error">{error} <button className="voucher-button voucher-button--quiet" disabled={busy} onClick={load}>Check delivery</button></p>}
+    {!data ? !error && <p className="voucher-help">Loading gift card…</p> : <>
+      <form onSubmit={send}>
+        {online ? <p className="voucher-help">Email a copy to the original buyer and recipient. The gift keeps its existing balance.</p> : <>
+          <PrivateText placeholder="Email hidden"><label className="voucher-field">Send gift to<input className="voucher-input" type="email" required maxLength={254} autoComplete="off" value={email} disabled={busy || !!operation.current} onChange={event => setEmail(event.target.value)} placeholder="Buyer or recipient’s email"/></label></PrivateText>
+          <p className="voucher-help">Send to the buyer to keep it a surprise, or directly to the recipient.</p>
+        </>}
+        {deliveryStatus && !notice && <p className="voucher-help" role="status">{deliveryStatus}</p>}
+        <button className={`voucher-button voucher-button--full${online || data.delivery?.status === 'sent' ? '' : ' voucher-button--primary'}`} type="submit" disabled={hidden || busy || !data.email_ready}><Icon name="mail" size={17}/>{busy ? 'Sending…' : online || data.delivery?.status === 'sent' ? 'Send another copy' : 'Send gift email'}</button>
+        {!data.email_ready && <p className="voucher-help">Email is unavailable. You can still copy and share the gift link.</p>}
+      </form>
+      {notice && <p className="voucher-notice" role="status">{notice}</p>}
+      {data.gift_url && <div className="voucher-send-options">
+        {hidden ? <button className="voucher-button" disabled>Open / print gift</button> : <a className="voucher-button" href={data.gift_url} target="_blank" rel="noreferrer">Open / print gift</a>}
+        <button className="voucher-button" disabled={hidden || busy} onClick={copy}><Icon name="link" size={16}/>Copy gift link</button>
+      </div>}
     </>}
-    {notice && <p className="gift-hint" role="status">{notice}</p>}
   </div>;
 }

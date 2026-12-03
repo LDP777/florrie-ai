@@ -1,7 +1,6 @@
-import VoucherGiftActions, { VoucherShopLink } from '../components/VoucherGiftActions.jsx';
+import { useState, useEffect, useRef } from 'react';
 import { PrivateAmount, PrivateText, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import { voucherIsActive } from './more-reliability.js';
-import { useState, useEffect, useRef } from 'react';
 import { moneyApi } from '../lib/money-requests.js';
 import { parseMoneyInput } from '../lib/money-view.js';
 import { API_BASE } from '../lib/config.js';
@@ -9,84 +8,88 @@ import { readAllMoney } from '../../../backend/src/lib/read-all-money.js';
 import { useBeautician, supabase, fetchRowsStrict } from '../lib/supabase.js';
 import logger from '../lib/logger.js';
 import PageLoader from '../components/PageLoader.jsx';
-import EmptyState from '../components/EmptyState.jsx';
 import ErrorCard from '../components/ErrorCard.jsx';
-import Icon from '../components/ui/Icon';
+import Icon from '../components/ui/Icon.jsx';
 import PageHeader from '../components/ui/PageHeader.jsx';
-import Button from '../components/ui/Button.jsx';
-import VoucherOnlineSales from '../components/VoucherOnlineSales.jsx';
+import VoucherOnlineSales, { VoucherShopSettings } from '../components/VoucherOnlineSales.jsx';
+import { VoucherGiftDelivery } from '../components/VoucherGiftActions.jsx';
+import VoucherSheet from '../components/vouchers/VoucherSheet.jsx';
+import { creditLeft, voucherMoney as money, voucherDate, voucherState, matchesVoucher } from '../components/vouchers/voucher-view.js';
+import '../components/vouchers/voucher-owner.css';
 
-/**
- * Gift Vouchers - Create, send & redeem digital gift vouchers.
- *
- * Tabs:
- *   Active   - vouchers in circulation (not yet redeemed/expired)
- *   Create   - make a new voucher (amount or treatment-specific)
- *   History  - redeemed + expired vouchers
- */
-
-const fmt = (cents) => `£${(cents / 100).toFixed(2)}`;
 const AMOUNTS = [2000, 2500, 3000, 4000, 5000, 7500, 10000];
-
-const remaining = v => Math.max(0, Number(v.remaining_cents ?? v.amount_cents) || 0);
+const emptyForm = () => ({ type: 'amount', amount_cents: 5000, treatment_id: '', buyer_name: '', recipient_name: '', recipient_email: '', message: '', expires_months: 6 });
+const api = (path, options) => moneyApi({ auth: supabase.auth, url: `${API_BASE}/api/features/gift-vouchers${path}`, options });
+const shopApi = path => moneyApi({ auth: supabase.auth, url: `${API_BASE}/api/voucher-commerce/owner${path}` });
 
 export default function GiftVouchers() {
-  const { hidden: clientDetailsHidden } = useClientPrivacy();
+  const { hidden } = useClientPrivacy();
   const { beautician, loading: bLoading } = useBeautician();
-  const [vouchers, setVouchers] = useState([]);
-  const [treatments, setTreatments] = useState([]);
-  const [tab, setTab] = useState('active');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [showCreate, setShowCreate] = useState(false);
-  const [showRedeem, setShowRedeem] = useState(null);
-  const [redeemCode, setRedeemCode] = useState('');
-  const [redeemSearch, setRedeemSearch] = useState(null);
-  const [redeemAmount, setRedeemAmount] = useState('');
-  const [notice, setNotice] = useState(null);
-  const lock = useRef(false);
-  const createId = useRef(null);
-  const redemption = useRef(null);
-  const api = (path, options) => moneyApi({ auth: supabase.auth, url: `${API_BASE}/api/features/gift-vouchers${path}`, options });
+  const [vouchers, setVouchers] = useState([]), [treatments, setTreatments] = useState([]);
+  const [loading, setLoading] = useState(true), [loadFailed, setLoadFailed] = useState(false);
+  const [shop, setShop] = useState(null), [shopError, setShopError] = useState('');
+  const [tab, setTab] = useState('gifts'), [filter, setFilter] = useState('active'), [search, setSearch] = useState('');
+  const [sheet, setSheet] = useState(null), [selectedId, setSelectedId] = useState(null);
+  const [error, setError] = useState(''), [notice, setNotice] = useState(''), [saving, setSaving] = useState(false);
+  const [form, setForm] = useState(emptyForm);
+  const [redeemCode, setRedeemCode] = useState(''), [redeemGift, setRedeemGift] = useState(null), [redeemAmount, setRedeemAmount] = useState('');
+  const lock = useRef(false), createId = useRef(null), redemption = useRef(null), sheetOpener = useRef(null);
+  const selected = vouchers.find(v => v.id === selectedId);
+  const active = vouchers.filter(v => voucherIsActive(v)), past = vouchers.filter(v => !voucherIsActive(v));
+  const totalCredit = active.reduce((sum, v) => sum + creditLeft(v), 0);
+  const visible = (filter === 'active' ? active : filter === 'past' ? past : vouchers).filter(v => hidden || matchesVoucher(v, search));
 
-  // Create form
-  const [form, setForm] = useState({
-    type: 'amount', amount_cents: 5000, treatment_id: '',
-    buyer_name: '', recipient_name: '', recipient_email: '',
-    message: '', expires_months: 6,
-  });
-
-  useEffect(() => { loadData(); }, [beautician, bLoading]);
-
-  async function loadData() {
-    setLoading(true);
-    setError(null);
-    setLoadFailed(false);
-    if (bLoading || !beautician) {
-      setLoading(false);
-      return;
-    }
+  useEffect(() => { if (!bLoading) { loadData(); loadShop(); } }, [beautician, bLoading]);
+  useEffect(() => { if (hidden) setSearch(''); }, [hidden]);
+  async function loadShop() {
+    if (!beautician) return;
+    setShopError('');
+    try { const result = await shopApi('/settings'); setShop(result.settings); }
+    catch { setShopError('Could not load the gift shop. Tap to try again.'); }
+  }
+  async function loadData(showLoading = true) {
+    if (showLoading) setLoading(true);
+    setLoadFailed(false); setError('');
+    if (!beautician) { setLoading(false); return; }
     try {
       const [rows, txRows] = await Promise.all([
         readAllMoney(() => supabase.from('gift_vouchers').select('*', { count: 'exact' }).eq('beautician_id', beautician.id).order('created_at', { ascending: false }).order('id')),
         fetchRowsStrict('treatments', beautician.id, { order: 'name', ascending: true }),
       ]);
-      setVouchers(rows || []);
-      setTreatments((txRows || []).filter(t => t.is_active));
-    } catch (err) {
-      logger.error('Failed to load gift vouchers:', err);
-      setLoadFailed(true); setError('Could not load vouchers. Try again.');
-    }
-    setLoading(false);
+      setVouchers(rows || []); setTreatments((txRows || []).filter(t => t.is_active));
+    } catch (err) { logger.error('Failed to load gift vouchers:', err); setLoadFailed(true); setError('Could not load vouchers. Try again.'); }
+    finally { setLoading(false); }
   }
-
-  async function handleCreate() {
-    if (lock.current || !beautician || clientDetailsHidden) return;
+  function open(next, gift) {
+    setError(''); setNotice('');
+    if (gift) setSelectedId(gift.id);
+    else if (next === 'create' || next === 'shop' || next === 'settings') setSelectedId(null);
+    setSheet(next);
+  }
+  function tabKey(event) {
+    const target = { ArrowRight: tab === 'gifts' ? 'online' : 'gifts', ArrowLeft: tab === 'gifts' ? 'online' : 'gifts', Home: 'gifts', End: 'online' }[event.key];
+    if (!target) return;
+    event.preventDefault(); setTab(target); document.getElementById(`voucher-tab-${target}`)?.focus();
+  }
+  function close() { if (!saving) { setSheet(null); setError(''); } }
+  function beginRedeem(gift) {
+    if (hidden) return;
+    if (!redemption.current) { setRedeemGift(gift || null); setRedeemCode(gift?.code || ''); setRedeemAmount(gift ? (creditLeft(gift) / 100).toFixed(2) : ''); }
+    setSelectedId((redemption.current ? redeemGift?.id : gift?.id) || null);
+    open('redeem');
+  }
+  function findRedeem(event) {
+    event.preventDefault();
+    const found = vouchers.find(v => String(v.code).toUpperCase() === redeemCode.trim().toUpperCase() && voucherIsActive(v));
+    if (found) { setRedeemGift(found); setSelectedId(found.id); setRedeemAmount((creditLeft(found) / 100).toFixed(2)); }
+    else setRedeemGift('not_found');
+  }
+  async function handleCreate(event) {
+    event.preventDefault();
+    if (lock.current || hidden || !beautician) return;
     if (!form.buyer_name.trim() || !form.recipient_name.trim()) { setError('Add the buyer and recipient names.'); return; }
     if (form.type === 'treatment' && !form.treatment_id) { setError('Choose a treatment.'); return; }
-    lock.current = true; setSaving(true); setError(null);
+    lock.current = true; setSaving(true); setError('');
     try {
       const { giftVoucher } = await api('', { method: 'POST', body: JSON.stringify({
         id: createId.current ||= crypto.randomUUID(), type: form.type, amount_cents: form.amount_cents,
@@ -96,567 +99,117 @@ export default function GiftVouchers() {
       }) });
       if (!giftVoucher?.id) throw new Error('The voucher save was not confirmed. Try again.');
       setVouchers(prev => [giftVoucher, ...prev.filter(v => v.id !== giftVoucher.id)]);
-      createId.current = null;
-      setForm({ type: 'amount', amount_cents: 5000, treatment_id: '', buyer_name: '', recipient_name: '', recipient_email: '', message: '', expires_months: 6 });
-      setShowCreate(false); setTab('active'); setNotice('Voucher created. Open Share or send gift to give it to someone.');
+      createId.current = null; setForm(emptyForm()); setFilter('active'); setSearch(''); setTab('gifts');
+      setSelectedId(giftVoucher.id); setSheet('detail'); setNotice('Gift created. It is ready to send or print.');
     } catch (err) { setError(err.message || 'Could not create this voucher. Your details are still here.'); }
     finally { lock.current = false; setSaving(false); }
   }
-
-  function selectRedeem(voucher) {
-    redemption.current = null;
-    setRedeemSearch(voucher); setRedeemCode(voucher.code); setRedeemAmount((remaining(voucher) / 100).toFixed(2)); setShowRedeem(true);
-  }
-  function handleRedeemSearch() {
-    const found = vouchers.find(v => v.code.toUpperCase() === redeemCode.trim().toUpperCase() && voucherIsActive(v));
-    if (found) selectRedeem(found); else setRedeemSearch('not_found');
-  }
-  async function handleRedeem(voucher) {
-    if (lock.current || clientDetailsHidden) return;
-    lock.current = true; setSaving(true); setError(null);
+  async function handleRedeem(event) {
+    event.preventDefault();
+    if (lock.current || hidden || !redeemGift || redeemGift === 'not_found') return;
+    lock.current = true; setSaving(true); setError('');
     try {
       const amount = parseMoneyInput(redeemAmount);
-      if (amount > remaining(voucher)) throw new Error('That is more than the remaining balance.');
+      if (amount <= 0) throw new Error('Enter the amount of credit being used.');
+      if (amount > creditLeft(redeemGift)) throw new Error('That is more than the remaining credit.');
       const previous = redemption.current;
-      if (previous && (previous.voucher !== voucher.id || previous.amount !== amount)) throw new Error('Refresh the voucher before changing an unconfirmed redemption.');
-      const op = redemption.current ||= { voucher: voucher.id, amount, id: crypto.randomUUID(), expected: remaining(voucher) };
-      const { giftVoucher } = await api(`/${voucher.id}`, { method: 'PATCH', body: JSON.stringify({ action: 'redeem', amount_cents: amount, expected_remaining_cents: op.expected, request_id: op.id }) });
-      if (!giftVoucher?.id) throw new Error('Redemption was not confirmed. Try again with the same amount.');
+      if (previous && (previous.voucher !== redeemGift.id || previous.amount !== amount)) throw new Error('Retry the earlier amount before recording another use.');
+      const op = redemption.current ||= { voucher: redeemGift.id, amount, id: crypto.randomUUID(), expected: creditLeft(redeemGift) };
+      const { giftVoucher } = await api(`/${redeemGift.id}`, { method: 'PATCH', body: JSON.stringify({ action: 'redeem', amount_cents: amount, expected_remaining_cents: op.expected, request_id: op.id }) });
+      if (!giftVoucher?.id) throw new Error('Voucher use was not confirmed. Retry with the same amount.');
       setVouchers(prev => prev.map(v => v.id === giftVoucher.id ? giftVoucher : v));
-      redemption.current = null; setRedeemCode(''); setRedeemSearch(null); setShowRedeem(null); setNotice('Voucher use recorded.');
-    } catch (err) { setError(err.message || 'Could not redeem this voucher.'); }
+      redemption.current = null; setRedeemCode(''); setRedeemGift(null); setRedeemAmount(''); setSelectedId(giftVoucher.id); setSheet('detail'); setNotice('Voucher use recorded.');
+    } catch (err) { setError(err.message || 'Could not record this voucher use.'); }
     finally { lock.current = false; setSaving(false); }
   }
-  async function copyCode(voucher) {
-    try { await navigator.clipboard.writeText(voucher.code); setNotice('Voucher code copied.'); }
-    catch { setError('Could not copy the code. Press and hold the code to copy it.'); }
+  async function copy(text, success) {
+    try { await navigator.clipboard.writeText(text); setNotice(success); }
+    catch { setError('Could not copy. Open the gift and copy its address or code.'); }
   }
+  async function shareShop() {
+    if (!shop?.url) return;
+    try {
+      if (navigator.share) await navigator.share({ title: `${beautician.business_name || 'Your salon'} gift vouchers`, url: shop.url });
+      else await copy(shop.url, 'Shop link copied.');
+    } catch (err) { if (err.name !== 'AbortError') setError('Could not share. Use Copy link below.'); }
+  }
+  let useAmount = null;
+  try { useAmount = parseMoneyInput(redeemAmount); } catch { /* Keep unfinished input editable. */ }
+  const afterUse = redeemGift && redeemGift !== 'not_found' && useAmount > 0 && useAmount <= creditLeft(redeemGift) ? creditLeft(redeemGift) - useAmount : null;
+  const amountChosen = form.type === 'amount' ? form.amount_cents : treatments.find(t => t.id === form.treatment_id)?.price_cents;
+  const setField = (field, value) => setForm(prev => ({ ...prev, [field]: value }));
+  const title = sheet === 'create' ? 'Create gift' : sheet === 'redeem' ? 'Use a voucher' : sheet === 'send' ? 'Send gift' : sheet === 'settings' ? 'Gift shop settings' : sheet === 'shop' ? 'Share your gift shop' : <>For <PrivateText placeholder="Client">{selected?.recipient_name || 'someone special'}</PrivateText></>;
 
-  const isExpired = (v) => v.expires_at && new Date(v.expires_at) < new Date();
-  const active = vouchers.filter(v => voucherIsActive(v));
-  const history = vouchers.filter(v => !voucherIsActive(v));
-  const totalActive = active.reduce((sum, v) => sum + remaining(v), 0);
-
-  if (bLoading || loading) return <PageLoader />;
-  if (loadFailed) return <div style={styles.page}><PageHeader title="Gift Vouchers" /><ErrorCard message={error} /><button className="fl-tap" onClick={loadData}>Try again</button></div>;
-
-  return (
-    <div style={styles.page}>
-      <PageHeader title="Gift Vouchers" subtitle="Sell, create and redeem gift vouchers" />
-      {error && <ErrorCard message={error} onDismiss={() => setError(null)} />}
-
-      {notice && <p role="status" style={styles.emptyDesc}>{notice}</p>}
-      {/* Stats bar */}
-      <div style={styles.statsBar}>
-        <div style={styles.statItem}>
-          <span style={styles.statNum}>{active.length}</span>
-          <span style={styles.statLabel}>Active</span>
-        </div>
-        <div style={styles.statDivider} />
-        <div style={styles.statItem}>
-          <span style={styles.statNum}><PrivateAmount>{fmt(totalActive)}</PrivateAmount></span>
-          <span style={styles.statLabel}>Outstanding</span>
-        </div>
-        <div style={styles.statDivider} />
-        <div style={styles.statItem}>
-          <span style={styles.statNum}>{vouchers.filter(v => v.status === 'redeemed').length}</span>
-          <span style={styles.statLabel}>Redeemed</span>
-        </div>
-      </div>
-
-      <VoucherShopLink refreshKey={tab} onSettings={() => setTab('online')} />
-      {/* Quick actions */}
-      <div style={styles.quickActions}>
-        <button disabled={clientDetailsHidden} onClick={() => { setShowCreate(true); setTab('create'); }} style={styles.createBtn}>
-          + Create Voucher
-        </button>
-        <button disabled={clientDetailsHidden} onClick={() => setShowRedeem(true)} style={styles.redeemBtn}><Icon name="tag" size={14} inline /> Redeem
-        </button>
-      </div>
-
-      {/* Tabs */}
-      <div style={styles.tabs}>
-        {['active', 'create', 'online', 'history'].map(t => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            style={{ ...styles.tab,
-              borderBottomColor: tab === t ? 'var(--accent, #92405e)' : 'transparent',
-              color: tab === t ? 'var(--accent, #92405e)' : 'var(--text-muted, #6B5D54)',
-            }}
-          >
-            {t === 'active' ? `Active (${active.length})` : t === 'create' ? 'Create' : t === 'online' ? 'Online sales' : 'History'}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'online' && <VoucherOnlineSales vouchers={vouchers} onChanged={loadData} />}
-
-      {/* === ACTIVE TAB === */}
-      {tab === 'active' && (
-        <div>
-          {loading ? (
-            <p style={styles.loadingText}>Loading vouchers...</p>
-          ) : active.length === 0 ? (
-            <div style={styles.emptyState}>
-              <span style={{ fontSize: 32, display: 'block', marginBottom: 8 }}><Icon name="gift" size={32} /></span>
-              <p style={styles.emptyTitle}>No active vouchers</p>
-              <p style={styles.emptyDesc}>Create a gift card to send, print or share with someone special.</p>
-            </div>
-          ) : (
-            <div style={styles.voucherList}>
-              {active.map(v => (
-                <VoucherCard key={v.id} voucher={v} onRedeem={() => selectRedeem(v)} onCopy={() => copyCode(v)} />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* === CREATE TAB === */}
-      {tab === 'create' && (
-        <div style={styles.formCard}>
-          <p style={styles.emptyDesc}>Arrange payment with the buyer first. Create the gift card here, then choose Share or send gift. For online payments, share your gift shop link instead.</p>
-          <div style={styles.formGroup}>
-            <label style={styles.formLabel}>Voucher type</label>
-            <div style={styles.typeRow}>
-              <button
-                onClick={() => setForm(p => ({ ...p, type: 'amount' }))}
-                style={{ ...styles.typeBtn,
-                  background: form.type === 'amount' ? 'var(--accent-light, #F6E7EC)' : 'var(--bg-card, #FFFCF9)',
-                  borderColor: form.type === 'amount' ? 'var(--accent, #92405e)' : 'var(--border, #E8DDD4)',
-                }}
-              >
-                <span style={{ fontSize: 20 }}><Icon name="pound" size={15} /></span>
-                <span style={styles.typeBtnLabel}>Amount</span>
-              </button>
-              <button
-                onClick={() => setForm(p => ({ ...p, type: 'treatment' }))}
-                style={{ ...styles.typeBtn,
-                  background: form.type === 'treatment' ? 'var(--accent-light, #F6E7EC)' : 'var(--bg-card, #FFFCF9)',
-                  borderColor: form.type === 'treatment' ? 'var(--accent, #92405e)' : 'var(--border, #E8DDD4)',
-                }}
-              >
-                <span style={{ fontSize: 20 }}><Icon name="sparkles" size={15} /></span>
-                <span style={styles.typeBtnLabel}>Treatment</span>
-              </button>
-            </div>
-          </div>
-
-          {form.type === 'amount' && (
-            <div style={styles.formGroup}>
-              <label style={styles.formLabel}>Amount</label>
-              <div style={styles.amountGrid}>
-                {AMOUNTS.map(amt => (
-                  <button
-                    key={amt}
-                    onClick={() => setForm(p => ({ ...p, amount_cents: amt }))}
-                    style={{ ...styles.amountChip,
-                      background: form.amount_cents === amt ? 'var(--accent, #92405e)' : 'var(--bg-card, #FFFCF9)',
-                      color: form.amount_cents === amt ? '#fff' : 'var(--text-primary, #241B17)',
-                      borderColor: form.amount_cents === amt ? 'var(--accent, #92405e)' : 'var(--border, #E8DDD4)',
-                    }}
-                  >
-                    <PrivateAmount>{fmt(amt)}</PrivateAmount>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {form.type === 'treatment' && (
-            <div style={styles.formGroup}>
-              <label style={styles.formLabel}>Treatment</label>
-              <select
-                value={form.treatment_id}
-                onChange={e => setForm(p => ({ ...p, treatment_id: e.target.value }))}
-                style={styles.formSelect}
-              >
-                <option value="">Choose a treatment...</option>
-                {treatments.map(t => (
-                  <option key={t.id} value={t.id}>{t.name} - {clientDetailsHidden ? '••••' : fmt(t.price_cents)}</option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div style={styles.formRow}>
-            <div style={{ flex: 1 }}>
-              <label style={styles.formLabel}>Buyer name</label>
-              <PrivateText placeholder="Private field hidden"><input
-                type="text" aria-label="Buyer name" placeholder="Who's buying?"
-                value={form.buyer_name}
-                onChange={e => setForm(p => ({ ...p, buyer_name: e.target.value }))}
-                style={styles.formInput}
-              /></PrivateText>
-            </div>
-            <div style={{ flex: 1 }}>
-              <label style={styles.formLabel}>Recipient name</label>
-              <PrivateText placeholder="Private field hidden"><input
-                type="text" aria-label="Recipient name" placeholder="Who's it for?"
-                value={form.recipient_name}
-                onChange={e => setForm(p => ({ ...p, recipient_name: e.target.value }))}
-                style={styles.formInput}
-              /></PrivateText>
-            </div>
-          </div>
-
-          <div style={styles.formGroup}>
-            <label style={styles.formLabel}>Recipient email (optional)</label>
-            <PrivateText placeholder="Private field hidden"><input
-              type="email" aria-label="Recipient email" placeholder="Recipient email for your records"
-              value={form.recipient_email}
-              onChange={e => setForm(p => ({ ...p, recipient_email: e.target.value }))}
-              style={styles.formInput}
-            /></PrivateText>
-          </div>
-
-          <div style={styles.formGroup}>
-            <label style={styles.formLabel}>Personal message</label>
-            <PrivateText placeholder="Private field hidden"><textarea
-              placeholder="Happy birthday! Treat yourself..."
-              value={form.message}
-              onChange={e => setForm(p => ({ ...p, message: e.target.value }))}
-              rows={2}
-              style={styles.formTextarea}
-            /></PrivateText>
-          </div>
-
-          <div style={styles.formGroup}>
-            <label style={styles.formLabel}>Expires in</label>
-            <div style={styles.expiryRow}>
-              {[3, 6, 12].map(m => (
-                <button
-                  key={m}
-                  onClick={() => setForm(p => ({ ...p, expires_months: m }))}
-                  style={{ ...styles.expiryChip,
-                    background: form.expires_months === m ? 'var(--accent, #92405e)' : 'var(--bg-card, #FFFCF9)',
-                    color: form.expires_months === m ? '#fff' : 'var(--text-secondary, #574A42)',
-                    borderColor: form.expires_months === m ? 'var(--accent, #92405e)' : 'var(--border, #E8DDD4)',
-                  }}
-                >
-                  {m} months
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Preview */}
-          <div style={styles.previewCard}>
-            <div style={styles.previewBrand}>{<Icon name="gift" inline />} {beautician?.business_name || beautician?.first_name || 'Your salon'}</div>
-            <div style={styles.previewAmount}>
-              {form.type === 'treatment'
-                ? (treatments.find(t => t.id === form.treatment_id)?.name || 'Treatment voucher')
-                : <PrivateAmount>{fmt(form.amount_cents)}</PrivateAmount>
-              }
-            </div>
-            <div style={styles.previewFor}>For: <PrivateText placeholder="Client">{form.recipient_name || '...'}</PrivateText></div>
-            {form.message && <div style={styles.previewMsg}>"<PrivateText placeholder="Hidden">{form.message}</PrivateText>"</div>}
-            <div style={styles.previewCode}>GIFT-XXXXX</div>
-          </div>
-
-          <button onClick={handleCreate} disabled={clientDetailsHidden || (saving)} style={styles.createVoucherBtn}>
-            {saving ? 'Creating…' : 'Create voucher'}
-          </button>
-        </div>
-      )}
-
-      {/* === HISTORY TAB === */}
-      {tab === 'history' && (
-        <div>
-          {history.length === 0 ? (
-            <div style={styles.emptyState}>
-              <p style={styles.emptyTitle}>No redeemed vouchers yet</p>
-              <p style={styles.emptyDesc}>Redeemed and expired vouchers will show here.</p>
-            </div>
-          ) : (
-            <div style={styles.voucherList}>
-              {history.map(v => (
-                <VoucherCard key={v.id} voucher={v} />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* === REDEEM MODAL === */}
-      {showRedeem && (
-        <div style={styles.modalOverlay} onClick={() => { if (!saving) { setShowRedeem(null); setRedeemSearch(null); setRedeemCode(''); } }}>
-          <div style={styles.modalContent} onClick={e => e.stopPropagation()}>
-            {error && <ErrorCard message={error} onDismiss={() => setError(null)} />}
-            <h3 style={styles.modalTitle}>Redeem Voucher</h3>
-            <div style={styles.redeemInputRow}>
-              <PrivateText placeholder="Private field hidden"><input
-                type="text" placeholder="Enter voucher code"
-                value={redeemCode}
-                onChange={e => setRedeemCode(e.target.value.toUpperCase())}
-                style={{ ...styles.formInput, flex: 1, textTransform: 'uppercase', letterSpacing: '0.1em' }}
-              /></PrivateText>
-              <button disabled={clientDetailsHidden} onClick={handleRedeemSearch} style={styles.searchBtn}>Find</button>
-            </div>
-
-            {redeemSearch === 'not_found' && (
-              <div style={styles.redeemNotFound}>
-                <span style={{ fontSize: 20 }}>{<Icon name="search-off" inline />}</span>
-                <span>No active voucher found with that code</span>
-              </div>
-            )}
-
-            {redeemSearch && redeemSearch !== 'not_found' && (
-              <div style={styles.redeemFound}>
-                <div style={styles.redeemFoundHeader}>
-                  <span style={styles.redeemFoundCode}><PrivateText placeholder="Hidden">{redeemSearch.code}</PrivateText></span>
-                  <span style={styles.redeemFoundAmount}><PrivateAmount>{fmt(remaining(redeemSearch))}</PrivateAmount></span>
-                </div>
-                <p style={styles.redeemFoundDetail}>
-                  For: <PrivateText placeholder="Client">{redeemSearch.recipient_name}</PrivateText> · From: <PrivateText placeholder="Client">{redeemSearch.purchaser_name}</PrivateText>
-                </p>
-                {redeemSearch.treatment_name && (
-                  <p style={styles.redeemFoundDetail}>Treatment: {redeemSearch.treatment_name}</p>
-                )}
-                <label style={styles.formLabel}>Amount to use (£)<input type="text" inputMode="decimal" value={redeemAmount} onChange={e => setRedeemAmount(e.target.value)} style={styles.formInput} disabled={saving} /></label>
-                <p style={styles.emptyDesc}>Only record a treatment paid for with this voucher. This reduces its remaining credit.</p>
-                <button onClick={() => handleRedeem(redeemSearch)} disabled={clientDetailsHidden || (saving)} style={styles.redeemConfirmBtn}>
-                  {saving ? 'Saving…' : 'Confirm voucher use'}
-                </button>
-              </div>
-            )}
-
-            <button  onClick={() => { if (!saving) { setShowRedeem(null); setRedeemSearch(null); setRedeemCode(''); } }} style={styles.cancelBtn}>
-              Close
-            </button>
-          </div>
-        </div>
-      )}
+  if (bLoading || loading) return <PageLoader/>;
+  if (loadFailed) return <div className="voucher-workspace"><PageHeader title="Gift vouchers"/><ErrorCard message={error}/><button className="voucher-button" onClick={() => loadData()}>Try again</button></div>;
+  return <div className="voucher-workspace" onClickCapture={event => { if (!sheet) sheetOpener.current = event.target.closest('button, a, input, select, [tabindex]'); }}>
+    <PageHeader title="Gift vouchers" action={<button className="voucher-icon-button" aria-label="Gift shop settings" onClick={() => open('settings')}><Icon name="settings" size={20}/></button>}/>
+    {!sheet && notice && <p className="voucher-notice" role="status">{notice}</p>}
+    {!sheet && error && <ErrorCard message={error} onDismiss={() => setError('')}/>}
+    <button className="voucher-shop-entry" onClick={() => shopError ? loadShop() : open(shop?.enabled ? 'shop' : 'settings')} disabled={!shop && !shopError}>
+      <span className="voucher-shop-mark"><Icon name="gift" size={23}/></span>
+      <span><strong>{shopError ? 'Gift shop unavailable' : !shop ? 'Loading your gift shop…' : shop.enabled ? 'Share your gift shop' : 'Set up your gift shop'}</strong><small>{shopError || (shop?.enabled ? 'Buyers choose a gift and pay online' : 'Let people buy a gift for someone special')}</small></span><Icon name="chevron-right" size={17}/>
+    </button>
+    <div className="voucher-actions">
+      <button className="voucher-button voucher-button--primary" disabled={hidden} onClick={() => open('create')}><Icon name="plus" size={17}/>Create gift</button>
+      <button className="voucher-button" disabled={hidden} onClick={() => beginRedeem()}><Icon name="tag" size={17}/>Use a voucher</button>
     </div>
-  );
-}
-
-function VoucherCard({ voucher, onRedeem, onCopy }) {
-  const { hidden: clientDetailsHidden } = useClientPrivacy();
-  const expiredByDate = voucher.expires_at && new Date(voucher.expires_at) < new Date();
-  const isActive = voucherIsActive(voucher);
-  const daysLeft = isActive
-    ? Math.max(0, Math.round((new Date(voucher.expires_at) - new Date()) / 86400000))
-    : 0;
-
-  return (
-    <div style={styles.voucherCard}>
-      <div style={styles.voucherTop}>
-        <div style={styles.voucherIcon}>
-          <Icon name={voucher.type === 'treatment' ? 'sparkles' : 'gift'} size={22} />
-        </div>
-        <div style={styles.voucherInfo}>
-          <span style={styles.voucherAmount}>
-            {voucher.type === 'treatment' ? voucher.treatment_name : <PrivateAmount>{fmt(remaining(voucher))}</PrivateAmount>}
-          </span>
-          <span style={styles.voucherFor}>
-            For <PrivateText placeholder="Client">{voucher.recipient_name}</PrivateText> · from <PrivateText placeholder="Client">{voucher.purchaser_name}</PrivateText>
-          </span>
-        </div>
-        <div style={{ ...styles.statusBadge,
-          background: isActive ? 'var(--success-bg, #E9F0EB)' : 'var(--bg-hover, #f3ede9)',
-          color: isActive ? 'var(--success, #386F52)' : 'var(--text-muted, #6B5D54)',
-        }}>
-          {isActive ? 'Active' : voucher.status === 'cancelled' ? 'Cancelled' : voucher.status === 'redeemed' ? 'Used' : 'Expired'}
-        </div>
-      </div>
-
-      <p style={styles.voucherDate}><PrivateAmount>{fmt(remaining(voucher))}</PrivateAmount> remaining of <PrivateAmount>{fmt(voucher.amount_cents)}</PrivateAmount></p>
-      <div style={styles.voucherCode}><PrivateText placeholder="Hidden">{voucher.code}</PrivateText></div>
-
-      {voucher.message && (
-        <p style={styles.voucherMsg}>"<PrivateText placeholder="Hidden">{voucher.message}</PrivateText>"</p>
-      )}
-
-      <div style={styles.voucherFooter}>
-        <span style={styles.voucherDate}>
-          {isActive
-            ? (voucher.expires_at ? `${daysLeft} days left` : 'No expiry')
-            : voucher.redeemed_at
-              ? `Used ${new Date(voucher.redeemed_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
-              : voucher.status === 'cancelled' ? 'Cancelled' : 'Expired'
-          }
-        </span>
-        {isActive && onCopy && <Button variant="quiet" size="sm" disabled={clientDetailsHidden} onClick={onCopy}>Copy code</Button>}
-        {isActive && onRedeem && (
-          <button disabled={clientDetailsHidden} onClick={onRedeem} style={styles.redeemSmallBtn}>Redeem</button>
-        )}
-      </div>
-      {isActive && <VoucherGiftActions voucher={voucher}/>}
+    <div className="voucher-tabs" role="tablist" aria-label="Voucher sections">
+      <button id="voucher-tab-gifts" role="tab" aria-controls="voucher-panel-gifts" tabIndex={tab === 'gifts' ? 0 : -1} onKeyDown={tabKey} aria-selected={tab === 'gifts'} onClick={() => setTab('gifts')}>Your vouchers</button>
+      <button id="voucher-tab-online" role="tab" aria-controls="voucher-panel-online" tabIndex={tab === 'online' ? 0 : -1} onKeyDown={tabKey} aria-selected={tab === 'online'} onClick={() => setTab('online')}>Online sales</button>
     </div>
-  );
+    {tab === 'gifts' ? <section id="voucher-panel-gifts" role="tabpanel" aria-labelledby="voucher-tab-gifts">
+      <div className="voucher-list-heading"><div><h2>{active.length} ready to use</h2><p><PrivateAmount>{money(totalCredit)}</PrivateAmount> credit left to spend</p></div>
+        <select aria-label="Show vouchers" value={filter} onChange={event => setFilter(event.target.value)}><option value="active">Ready to use</option><option value="past">Past vouchers</option><option value="all">All vouchers</option></select>
+      </div>
+      <label className="voucher-search"><Icon name="search" size={17}/><input aria-label="Search vouchers" type="search" placeholder={hidden ? 'Client details are hidden' : 'Search name or code'} value={hidden ? '' : search} disabled={hidden} onChange={event => setSearch(event.target.value)}/></label>
+      {visible.length ? <div className="voucher-list">{visible.map(v => <button className="voucher-row" key={v.id} onClick={() => open('detail', v)}>
+        <span className="voucher-row__icon"><Icon name={v.type === 'treatment' ? 'sparkles' : 'gift'} size={18}/></span>
+        <span className="voucher-row__person"><strong>For <PrivateText placeholder="Client">{v.recipient_name}</PrivateText></strong><small>From <PrivateText placeholder="Client">{v.purchaser_name}</PrivateText></small></span>
+        <span className="voucher-row__amount"><strong><PrivateAmount>{money(creditLeft(v))}</PrivateAmount></strong><small>{voucherIsActive(v) ? 'left to spend' : voucherState(v)}</small></span><Icon name="chevron-right" size={15}/>
+      </button>)}</div> : <div className="voucher-empty"><Icon name="gift" size={26}/><strong>{search ? 'No matching vouchers' : filter === 'past' ? 'No past vouchers' : 'No vouchers here yet'}</strong>{search ? 'Try the recipient, buyer or voucher code.' : filter === 'past' ? 'Used, expired and cancelled gifts appear here.' : 'Share your shop to sell online, or create a gift above.'}</div>}
+    </section> : <section id="voucher-panel-online" role="tabpanel" aria-labelledby="voucher-tab-online"><VoucherOnlineSales mode="orders" vouchers={vouchers} onChanged={() => loadData(false)}/></section>}
+    {sheet && <VoucherSheet title={title} focusKey={sheet} returnFocusTo={sheetOpener.current} busy={saving} onClose={close} onBack={sheet === 'send' || (sheet === 'redeem' && selected) ? () => open('detail') : undefined}
+      footer={sheet === 'create' ? <button className="voucher-button voucher-button--primary voucher-button--full" type="submit" form="create-gift-form" disabled={hidden || saving || !amountChosen}>{saving ? 'Creating…' : 'Create gift'}</button> : sheet === 'redeem' && redeemGift && redeemGift !== 'not_found' ? <button className="voucher-button voucher-button--primary voucher-button--full" type="submit" form="use-gift-form" disabled={hidden || saving || afterUse === null}>{saving ? 'Saving…' : 'Confirm voucher use'}</button> : null}>
+      {error && <p className="voucher-error" role="alert">{error}</p>}
+      {notice && <p className="voucher-notice" role="status">{notice}</p>}
+      {sheet === 'settings' && <VoucherShopSettings embedded onBusyChange={setSaving} onSaved={settings => { setShop(settings); setNotice('Gift shop settings saved.'); }}/>}
+      {sheet === 'shop' && shop?.url && <>
+        <p className="voucher-help">Buyers choose their gift, pay online and decide who receives it.</p>
+        <div className="voucher-code" style={{fontSize:12,letterSpacing:0}}>{shop.url}</div>
+        <div className="voucher-actions"><button className="voucher-button voucher-button--primary" onClick={shareShop}><Icon name="share" size={17}/>Share shop</button><button className="voucher-button" onClick={() => copy(shop.url, 'Shop link copied.')}><Icon name="copy" size={16}/>Copy link</button></div>
+        <a className="voucher-button voucher-button--quiet" href={shop.url} target="_blank" rel="noreferrer">Preview the buyer’s page<Icon name="arrow-up-right" size={15}/></a>
+      </>}
+      {sheet === 'detail' && selected && <>
+        <div className={`voucher-detail-hero${voucherIsActive(selected) ? '' : ' voucher-detail-hero--past'}`}><span>{voucherState(selected)}</span><strong><PrivateAmount>{money(creditLeft(selected))}</PrivateAmount></strong><p>{voucherIsActive(selected) ? 'credit left to spend' : selected.status === 'redeemed' ? 'fully used' : 'unused credit'}</p><p>From <strong><PrivateText placeholder="Client">{selected.purchaser_name}</PrivateText></strong>{selected.treatment_name && <> · {selected.treatment_name}</>}</p></div>
+        {voucherIsActive(selected) && <div className="voucher-detail-actions"><button className="voucher-button voucher-button--primary" disabled={hidden} onClick={() => open('send')}><Icon name="send" size={16}/>Send gift</button><button className="voucher-button" disabled={hidden} onClick={() => beginRedeem(selected)}><Icon name="tag" size={16}/>Use credit</button></div>}
+        <p className="voucher-help">{selected.expires_at ? `Valid until ${voucherDate(selected.expires_at)}` : 'No expiry date'}</p>
+        <details className="voucher-details"><summary>Gift details & code</summary>
+          <div className="voucher-code"><PrivateText placeholder="Code hidden">{selected.code}</PrivateText></div>
+          <button className="voucher-button voucher-button--quiet" disabled={hidden} onClick={() => copy(selected.code, 'Voucher code copied.')}>Copy code</button>
+          <dl className="voucher-meta"><div><dt>Original value</dt><dd><PrivateAmount>{money(selected.amount_cents)}</PrivateAmount></dd></div><div><dt>Created</dt><dd>{voucherDate(selected.created_at)}</dd></div><div><dt>Source</dt><dd>{selected.purchase_order_id ? 'Online purchase' : 'Created in the app'}</dd></div>{selected.recipient_email && <div><dt>Email</dt><dd><PrivateText>{selected.recipient_email}</PrivateText></dd></div>}{selected.redeemed_at && <div><dt>Used</dt><dd>{voucherDate(selected.redeemed_at)}</dd></div>}</dl>
+          {selected.message && <p className="voucher-message"><PrivateText placeholder="Message hidden">{selected.message}</PrivateText></p>}
+        </details>
+      </>}
+      {sheet === 'send' && selected && <><p className="voucher-help">For <PrivateText placeholder="Client">{selected.recipient_name}</PrivateText> · <PrivateAmount>{money(creditLeft(selected))}</PrivateAmount> left to spend</p><VoucherGiftDelivery voucher={selected} onBusyChange={setSaving}/></>}
+      {sheet === 'create' && <form id="create-gift-form" onSubmit={handleCreate}>
+        <p className="voucher-form-note"><strong>Already taken payment?</strong>Create the gift here. This step does not charge the buyer.</p>
+        <fieldset disabled={saving || hidden} style={{border:0,padding:0,margin:0,minWidth:0}}>
+          <div className="voucher-type">{['amount','treatment'].map(type => <button type="button" key={type} aria-pressed={form.type === type} onClick={() => setField('type',type)}>{type === 'amount' ? 'An amount' : 'A treatment'}</button>)}</div>
+          {form.type === 'amount' ? <div className="voucher-amounts">{AMOUNTS.map(amount => <button type="button" key={amount} aria-pressed={form.amount_cents === amount} onClick={() => setField('amount_cents',amount)}><PrivateAmount>{money(amount)}</PrivateAmount></button>)}</div> : <label className="voucher-field">Treatment<select aria-label="Treatment" className="voucher-input" required value={form.treatment_id} onChange={event => setField('treatment_id',event.target.value)}><option value="">Choose a treatment</option>{treatments.map(t => <option key={t.id} value={t.id}>{t.name} · {hidden ? '••••' : money(t.price_cents)}</option>)}</select></label>}
+          <PrivateText placeholder="Client fields hidden"><label className="voucher-field">For<input className="voucher-input" aria-label="Recipient name" placeholder="Who's it for?" required maxLength={200} autoComplete="off" value={form.recipient_name} onChange={event => setField('recipient_name',event.target.value)}/></label><label className="voucher-field">From<input className="voucher-input" aria-label="Buyer name" placeholder="Who's buying?" required maxLength={200} autoComplete="off" value={form.buyer_name} onChange={event => setField('buyer_name',event.target.value)}/></label></PrivateText>
+          <label className="voucher-setting-row">Valid for<select aria-label="Voucher expiry" value={form.expires_months} onChange={event => setField('expires_months',Number(event.target.value))}>{[3,6,12].map(n => <option key={n} value={n}>{n} months</option>)}</select></label>
+          <details className="voucher-details"><summary>Add a message or email</summary><PrivateText placeholder="Client fields hidden"><label className="voucher-field">Personal message<textarea className="voucher-input" aria-label="Personal message" maxLength={5000} rows={3} value={form.message} onChange={event => setField('message',event.target.value)} placeholder="A note to go with their gift"/></label><label className="voucher-field">Email for later (optional)<input className="voucher-input" type="email" aria-label="Recipient email" maxLength={254} value={form.recipient_email} onChange={event => setField('recipient_email',event.target.value)}/></label><p className="voucher-help">You choose when to send the gift after creating it.</p></PrivateText></details>
+        </fieldset>
+      </form>}
+      {sheet === 'redeem' && <>
+        {!redeemGift || redeemGift === 'not_found' ? <><p className="voucher-help">Enter the code from the gift card.</p><form onSubmit={findRedeem}><PrivateText placeholder="Voucher code hidden"><label className="voucher-field">Voucher code<input aria-label="Voucher code" className="voucher-input" value={redeemCode} onChange={event => setRedeemCode(event.target.value.toUpperCase())} placeholder="GIFT-…" autoComplete="off" required/></label></PrivateText><button className="voucher-button voucher-button--primary voucher-button--full" disabled={hidden} type="submit">Find voucher</button></form>{redeemGift === 'not_found' && <p className="voucher-error" role="alert">No ready-to-use voucher matches that code.</p>}</> : <form id="use-gift-form" onSubmit={handleRedeem}>
+          <div className="voucher-detail-hero"><span>For <PrivateText placeholder="Client">{redeemGift.recipient_name}</PrivateText></span><strong><PrivateAmount>{money(creditLeft(redeemGift))}</PrivateAmount></strong><p>available to use</p>{redeemGift.treatment_name && <p>{redeemGift.treatment_name}</p>}</div>
+          <PrivateText placeholder="Amount hidden"><label className="voucher-field">Amount to use (£)<input className="voucher-input" aria-label="Amount to use (£)" type="text" inputMode="decimal" required value={redeemAmount} disabled={saving || !!redemption.current} onChange={event => setRedeemAmount(event.target.value)}/></label></PrivateText>
+          <p className="voucher-help">Record the credit used for this appointment. This does not charge a card.</p>
+          {afterUse !== null && <div className="voucher-credit-result"><span>Left after this</span><strong><PrivateAmount>{money(afterUse)}</PrivateAmount></strong></div>}
+        </form>}
+      </>}
+    </VoucherSheet>}
+  </div>;
 }
-
-const styles = {
-  page: {
-    minHeight: 'var(--shell-viewport)', background: 'var(--bg, #FBF6F1)',
-    fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif",
-    padding: '0 16px var(--scroll-pad-bottom)', maxWidth: 480, margin: '0 auto', color: 'var(--text-primary, #241B17)',
-  },
-
-  // Stats
-  statsBar: {
-    display: 'flex', alignItems: 'center', justifyContent: 'space-around',
-    background: 'var(--bg-card, #FFFCF9)', borderRadius: 16, padding: '14px 0',
-    boxShadow: 'var(--elev-1)', marginBottom: 12,
-  },
-  statItem: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 },
-  statNum: { fontSize: 18, fontWeight: 700, color: 'var(--accent, #92405e)' },
-  statLabel: { fontSize: 10, color: 'var(--text-muted, #6B5D54)', textTransform: 'uppercase', letterSpacing: '0.04em' },
-  statDivider: { width: 1, height: 28, background: 'var(--border, #E8DDD4)' },
-
-  // Quick actions
-  quickActions: { display: 'flex', gap: 8, marginBottom: 16 },
-  createBtn: {
-    flex: 1, padding: '11px 0', borderRadius: 10, border: 'none',
-    background: 'var(--accent, #92405e)', color: '#fff', fontSize: 13, fontWeight: 600,
-    cursor: 'pointer', fontFamily: 'inherit',
-  },
-  redeemBtn: {
-    flex: 1, padding: '11px 0', borderRadius: 10, border: '1.5px solid var(--border, #E8DDD4)',
-    background: 'var(--bg-card, #FFFCF9)', color: 'var(--text-secondary, #574A42)', fontSize: 13, fontWeight: 600,
-    cursor: 'pointer', fontFamily: 'inherit',
-  },
-
-  tabs: { display: 'flex', gap: 16, borderBottom: '1px solid var(--border, #E8DDD4)', marginBottom: 16 },
-  tab: {
-    padding: '10px 0', background: 'none', border: 'none',
-    borderBottom: '2px solid transparent', fontSize: 14, fontWeight: 600,
-    cursor: 'pointer', fontFamily: 'inherit',
-  },
-
-  // Voucher cards
-  voucherList: { display: 'flex', flexDirection: 'column', gap: 10 },
-  voucherCard: {
-    background: 'var(--bg-card, #FFFCF9)', borderRadius: 16, padding: 14,
-    boxShadow: 'var(--elev-1)',
-  },
-  voucherTop: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 },
-  voucherIcon: {
-    width: 38, height: 38, borderRadius: 10, background: 'var(--accent-light, #F6E7EC)',
-    display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, flexShrink: 0,
-  },
-  voucherInfo: { flex: 1, display: 'flex', flexDirection: 'column', gap: 2 },
-  voucherAmount: { fontSize: 15, fontWeight: 700, color: 'var(--text-primary, #241B17)' },
-  voucherFor: { fontSize: 11, color: 'var(--text-muted, #6B5D54)' },
-  statusBadge: { padding: '4px 10px', borderRadius: 'var(--radius-xs)', fontSize: 11, fontWeight: 600, flexShrink: 0 },
-  voucherCode: {
-    padding: '8px 12px', borderRadius: 10, background: 'var(--bg, #FBF6F1)',
-    fontSize: 14, fontWeight: 700, letterSpacing: '0.12em', color: 'var(--accent, #92405e)',
-    textAlign: 'center', marginBottom: 6,
-  },
-  voucherMsg: { fontSize: 12, color: 'var(--text-secondary, #574A42)', fontStyle: 'italic', margin: '4px 0 8px', lineHeight: 1.4 },
-  voucherFooter: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
-  voucherDate: { fontSize: 11, color: 'var(--text-muted, #6B5D54)' },
-  redeemSmallBtn: {
-    padding: '6px 14px', borderRadius: 'var(--radius-xs)', border: 'none',
-    background: 'var(--accent-light, #F6E7EC)', color: 'var(--accent, #92405e)', fontSize: 11, fontWeight: 600,
-    cursor: 'pointer', fontFamily: 'inherit',
-  },
-
-  // Create form
-  formCard: {
-    background: 'var(--bg-card, #FFFCF9)', borderRadius: 16, padding: 16,
-    boxShadow: 'var(--elev-1)',
-  },
-  formGroup: { marginBottom: 14 },
-  formLabel: { display: 'block', fontSize: 12, color: 'var(--text-muted, #6B5D54)', marginBottom: 6, fontWeight: 500 },
-  formInput: {
-    width: '100%', padding: '10px 12px', borderRadius: 10,
-    border: '1.5px solid var(--border, #E8DDD4)', fontSize: 14, fontFamily: 'inherit',
-    outline: 'none', boxSizing: 'border-box',
-  },
-  formTextarea: {
-    width: '100%', padding: '10px 12px', borderRadius: 10,
-    border: '1.5px solid var(--border, #E8DDD4)', fontSize: 14, fontFamily: 'inherit',
-    outline: 'none', boxSizing: 'border-box', resize: 'vertical',
-  },
-  formSelect: {
-    width: '100%', padding: '10px 12px', borderRadius: 10,
-    border: '1.5px solid var(--border, #E8DDD4)', fontSize: 14, fontFamily: 'inherit',
-    outline: 'none', background: 'var(--bg-card, #FFFCF9)', boxSizing: 'border-box',
-  },
-  formRow: { display: 'flex', gap: 10, marginBottom: 14 },
-  typeRow: { display: 'flex', gap: 10 },
-  typeBtn: {
-    flex: 1, padding: '12px 0', borderRadius: 10, border: '1.5px solid var(--border, #E8DDD4)',
-    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
-    cursor: 'pointer', fontFamily: 'inherit',
-  },
-  typeBtnLabel: { fontSize: 12, fontWeight: 600, color: 'var(--text-primary, #241B17)' },
-  amountGrid: { display: 'flex', flexWrap: 'wrap', gap: 8 },
-  amountChip: {
-    padding: '8px 14px', borderRadius: 10, border: '1.5px solid var(--border, #E8DDD4)',
-    fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
-  },
-  expiryRow: { display: 'flex', gap: 8 },
-  expiryChip: {
-    flex: 1, padding: '8px 0', borderRadius: 10, border: '1.5px solid var(--border, #E8DDD4)',
-    fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'center',
-  },
-
-  // Preview
-  previewCard: {
-    background: 'linear-gradient(135deg, var(--accent, #92405e) 0%, #c9315d 100%)',
-    borderRadius: 16, padding: 20, marginBottom: 14, textAlign: 'center', color: '#fff',
-  },
-  previewBrand: { fontSize: 12, opacity: 0.9, marginBottom: 12 },
-  previewAmount: { fontSize: 24, fontWeight: 700, marginBottom: 6 },
-  previewFor: { fontSize: 13, opacity: 0.85, marginBottom: 4 },
-  previewMsg: { fontSize: 12, opacity: 0.8, fontStyle: 'italic', marginBottom: 8 },
-  previewCode: {
-    display: 'inline-block', padding: '6px 16px', borderRadius: 'var(--radius-xs)',
-    background: 'rgba(255,255,255,0.2)', fontSize: 14, fontWeight: 700,
-    letterSpacing: '0.12em',
-  },
-
-  createVoucherBtn: {
-    width: '100%', padding: '12px 0', borderRadius: 10, border: 'none',
-    background: 'var(--accent, #92405e)', color: '#fff', fontSize: 14, fontWeight: 600,
-    cursor: 'pointer', fontFamily: 'inherit',
-  },
-
-  // Redeem modal
-  modalOverlay: {
-    position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)',
-    zIndex: 960, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20,
-  },
-  modalContent: {
-    background: 'var(--bg-card, #FFFCF9)', borderRadius: 16, padding: 20, width: '100%', maxWidth: 360,
-  },
-  modalTitle: { fontSize: 16, fontWeight: 600, margin: '0 0 14px', color: 'var(--text-primary, #241B17)' },
-  redeemInputRow: { display: 'flex', gap: 8, marginBottom: 14 },
-  searchBtn: {
-    padding: '10px 16px', borderRadius: 10, border: 'none',
-    background: 'var(--accent, #92405e)', color: '#fff', fontSize: 13, fontWeight: 600,
-    cursor: 'pointer', fontFamily: 'inherit',
-  },
-  redeemNotFound: {
-    display: 'flex', alignItems: 'center', gap: 8, padding: 14,
-    background: 'var(--danger-bg, #F7E4E4)', borderRadius: 10, fontSize: 13, color: 'var(--danger, #9E2B32)', marginBottom: 14,
-  },
-  redeemFound: {
-    background: 'var(--bg, #FBF6F1)', borderRadius: 10, padding: 14, marginBottom: 14,
-  },
-  redeemFoundHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
-  redeemFoundCode: { fontSize: 14, fontWeight: 700, letterSpacing: '0.1em', color: 'var(--accent, #92405e)' },
-  redeemFoundAmount: { fontSize: 16, fontWeight: 700, color: 'var(--text-primary, #241B17)' },
-  redeemFoundDetail: { fontSize: 12, color: 'var(--text-secondary, #574A42)', margin: '2px 0' },
-  redeemConfirmBtn: {
-    width: '100%', padding: '10px 0', borderRadius: 10, border: 'none',
-    background: 'var(--success, #386F52)', color: '#fff', fontSize: 13, fontWeight: 600,
-    cursor: 'pointer', fontFamily: 'inherit', marginTop: 10,
-  },
-  cancelBtn: {
-    width: '100%', padding: '10px 0', borderRadius: 10, border: 'none',
-    background: 'var(--bg-hover, #f3ede9)', color: 'var(--text-secondary, #574A42)', fontSize: 13,
-    cursor: 'pointer', fontFamily: 'inherit',
-  },
-
-  // Empty
-  loadingText: { textAlign: 'center', color: 'var(--text-muted, #6B5D54)', padding: 40, fontSize: 14 },
-  emptyState: { textAlign: 'center', padding: '40px 20px' },
-  emptyTitle: { fontSize: 16, fontWeight: 600, margin: '0 0 4px', color: 'var(--text-primary, #241B17)' },
-  emptyDesc: { fontSize: 13, color: 'var(--text-muted, #6B5D54)', margin: 0, lineHeight: 1.5 },
-};

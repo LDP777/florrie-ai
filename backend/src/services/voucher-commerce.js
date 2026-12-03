@@ -174,7 +174,9 @@ export function createVoucherCommerce({ store, stripe, send = sendEmail, now = (
   async function ownerGift(ownerId, id) {
     const voucher = await store.voucher(id), owner = await store.owner(ownerId);
     if (!owner || !voucher || voucher.beautician_id !== ownerId || await store.deleting(ownerId)) throw new VoucherCommerceError('Gift card not found.', 404);
-    return { gift_url: giftVoucherUrl(owner.booking_slug, voucher, appUrl), delivery: voucher.purchase_order_id ? null : await store.manualDelivery(id), email_ready: emailReady() };
+    return { gift_url: giftVoucherUrl(owner.booking_slug, voucher, appUrl), delivery: voucher.purchase_order_id ? null : await store.manualDelivery(id),
+      order_delivery: voucher.purchase_order_id ? (await store.deliveries(voucher.purchase_order_id)).map(({ kind, status }) => ({ kind, status })) : [],
+      email_ready: emailReady() };
   }
   async function sendManualGift(ownerId, id, input) {
     if (!emailReady()) throw new VoucherCommerceError('Email delivery is unavailable. You can still share the gift link.', 503);

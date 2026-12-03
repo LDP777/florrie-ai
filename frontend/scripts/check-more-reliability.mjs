@@ -135,13 +135,13 @@ try {
   });
   const page = await ctx.newPage(); page.setDefaultTimeout(15000);
   await page.goto(`http://127.0.0.1:${server.address().port}/vouchers`);
-  await page.getByRole('button', { name: '+ Create Voucher', exact: true }).click();
+  await page.getByRole('button', { name: 'Create gift', exact: true }).click();
   await page.getByPlaceholder("Who's buying?").fill('Test buyer');
   await page.getByPlaceholder("Who's it for?").fill('Test recipient');
-  await page.getByRole('button', { name: 'Create voucher', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Create gift', exact: true }).click();
   await page.getByText('Could not create this voucher.', { exact: false }).waitFor();
   assert.equal(await page.getByPlaceholder("Who's buying?").inputValue(), 'Test buyer');
-  assert.equal(await page.getByRole('button', { name: 'Create voucher', exact: true }).isEnabled(), true);
+  assert.equal(await page.getByRole('dialog').getByRole('button', { name: 'Create gift', exact: true }).isEnabled(), true);
   await ctx.close();
   console.log('✓ /vouchers: failed insert preserves form and does not show an active voucher');
 
