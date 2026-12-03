@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { launch } from './lib/browser.mjs';
 import { webkit } from '@playwright/test';
@@ -27,14 +27,14 @@ window.fetch=async(url,opts={})=>{const p=new URL(url,location.href).pathname,me
  return json({available:true,business_name:'Fictional Salon',expires_months:6,amounts:[2000,2500,3000,5000,7500,10000],treatments:[{id:'00000000-0000-4000-8000-000000000003',name:'Fictional treatment',price_cents:6500}]});
 };
 createRoot(document.getElementById('root')).render(<BrowserRouter><Routes><Route path="/gift-vouchers/:slug" element={<GiftVoucherShop/>}/><Route path="/gift-vouchers/:slug/gift" element={<GiftVoucherCard/>}/><Route path="/owner" element={<ClientPrivacyProvider><main style={{maxWidth:440,padding:20,margin:'auto'}}><VoucherGiftActions voucher={{id:"manual",recipient_email:"recipient@example.test"}}/><VoucherOnlineSales vouchers={[{id:'voucher',amount_cents:5000,remaining_cents:5000,status:'active'}]}/></main></ClientPrivacyProvider>}/></Routes></BrowserRouter>);
-` }, bundle: true, write: false, outfile:'voucher-fixture.js', format: 'iife', platform: 'browser', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env': '{}' },
+` }, bundle: true, write: false, external:['/florrie-landing/fonts/*'], outfile:'voucher-fixture.js', format: 'iife', platform: 'browser', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env': '{}' },
 plugins: [{ name: 'synthetic-api', setup(b) {
   b.onResolve({ filter: /\/lib\/(supabase|config)\.js$/ }, args => ({ path: args.path.split('/').pop(), namespace: 'fixture' }));
   b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ loader: 'js', contents: path === 'config.js' ? 'export const API_BASE="https://api.example.test";'
     : 'export const supabase={auth:{async getSession(){return{data:{session:{access_token:"fictional-owner"}}};},async refreshSession(){return this.getSession();}}};' }));
 } }] });
 const css = `:root{--accent:#92405e;--bg-hover:#f3ede9;--text-primary:#241b17}*{box-sizing:border-box}body{margin:0;background:#fbf6f1;font-family:'Plus Jakarta Sans',sans-serif;color:#241b17}button:disabled{opacity:.55}a{color:#92405e}.fl-btn{min-height:44px}.fl-btn--quiet{background:transparent;color:#92405e}input,textarea,select{font:inherit}`;
-const server = http.createServer((req, res) => { res.setHeader('content-type', req.url === '/fixture.js' ? 'text/javascript' : 'text/html'); res.end(req.url === '/fixture.js' ? bundle.outputFiles.find(f=>f.path.endsWith('.js')).text : `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Voucher rehearsal</title><style>${css}${bundle.outputFiles.find(f=>f.path.endsWith('.css'))?.text||''}</style><div id="root"></div><script src="/fixture.js"></script>`); });
+const server = http.createServer(async (req, res) => { if (/^\/florrie-landing\/fonts\/[a-z0-9-]+\.woff2$/.test(req.url)) { res.setHeader('content-type','font/woff2'); res.end(await readFile(root+'public'+req.url)); return; } res.setHeader('content-type', req.url === '/fixture.js' ? 'text/javascript' : 'text/html'); res.end(req.url === '/fixture.js' ? bundle.outputFiles.find(f=>f.path.endsWith('.js')).text : `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Voucher rehearsal</title><style>${css}${bundle.outputFiles.find(f=>f.path.endsWith('.css'))?.text||''}</style><div id="root"></div><script src="/fixture.js"></script>`); });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
@@ -46,10 +46,31 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   await page.exposeFunction('recordVoucherRequest', call => calls.push(call));
   await page.goto(origin + '/gift-vouchers/fictional-salon');
+  await page.getByRole('button',{name:'Continue',exact:true}).waitFor();
+  await page.evaluate(()=>document.fonts.ready);
+  assert.equal(await page.evaluate(()=>document.fonts.check('500 16px "Florrie Gift Sans"')),true);
+  for (const width of [320,390,900]) { await page.setViewportSize({width,height:844}); assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false); }
+  await page.setViewportSize({width:390,height:844});
   if (process.env.VOUCHER_SCREENSHOT_DIR) { await mkdir(process.env.VOUCHER_SCREENSHOT_DIR, { recursive: true }); await page.screenshot({ path: process.env.VOUCHER_SCREENSHOT_DIR + '/voucher-shop-value.png', fullPage: true }); }
+  await page.getByRole('button',{name:'A favourite treatment',exact:true}).click();
+  await page.getByLabel('Treatment',{exact:true}).selectOption('00000000-0000-4000-8000-000000000003');
+  assert.equal(await page.locator('.gift-card__value').textContent(),'£65');
+  await page.getByRole('button',{name:'Let them choose',exact:true}).click();
   await page.getByRole('button', { name: 'Continue', exact:true }).click();
   await page.getByLabel('Your name', { exact: true }).fill('Fictional Buyer');
   await page.getByLabel('Recipient name', { exact: true }).fill('Fictional Recipient');
+  const previewToggle=page.getByRole('button',{name:/Preview your gift/});
+  assert.equal(await previewToggle.getAttribute('aria-expanded'),'false');
+  await page.getByLabel('Recipient name',{exact:true}).fill('A'.repeat(150));
+  await page.getByLabel('A personal message',{exact:false}).fill('A lovely gift for you. '.repeat(45).slice(0,1000));
+  await previewToggle.click();
+  assert.equal(await page.getByRole('article',{name:'Gift card preview'}).isVisible(),true);
+  for(const width of [320,390]) { await page.setViewportSize({width,height:844}); assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false); }
+  await page.getByLabel('Recipient name',{exact:true}).fill('Fictional Recipient');
+  await page.getByLabel('A personal message',{exact:false}).fill('');
+  await page.getByRole('button',{name:/Close preview/}).click();
+  assert.equal(await page.getByRole('article',{name:'Gift card preview'}).isVisible(),false);
+  if (process.env.VOUCHER_SCREENSHOT_DIR) await page.screenshot({path:process.env.VOUCHER_SCREENSHOT_DIR+'/voucher-personalise-mobile.png',fullPage:true});
   await page.getByRole('button', { name: 'Continue', exact:true }).click();
   await page.getByLabel('Your email', { exact: true }).fill('buyer@example.test');
   await page.getByRole('radio', { name: /Me, so I can give it later/ }).check();

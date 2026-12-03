@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import Button from '../components/ui/Button.jsx';
 import { API_BASE } from '../lib/config.js';
 import Icon from '../components/ui/Icon';
-import GiftCard from '../components/GiftCard.jsx';
+import GiftCard, { voucherMoney } from '../components/GiftCard.jsx';
 
 const money = value => `£${(value / 100).toFixed(2)}`;
 const empty = { type: 'amount', amount_cents: 5000, treatment_id: '', purchaser_name: '', purchaser_email: '', recipient_name: '', recipient_email: '', message: '' };
@@ -31,6 +31,7 @@ export default function GiftVoucherShop() {
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [order, setOrder] = useState(null), [refresh, setRefresh] = useState(0);
   const lock = useRef(false);
   const [step, setStep] = useState(pending.current ? 3 : 1);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const formHeading = useRef(null);
   useEffect(() => { if (step > 1) formHeading.current?.focus(); }, [step]);
   const params = new URLSearchParams(window.location.search), purchase = params.get('purchase');
@@ -104,10 +105,15 @@ export default function GiftVoucherShop() {
   const field = (name, label, type = 'text', maxLength = 150) => <label className="gift-field">{label}<input required type={type} maxLength={maxLength} value={form[name]} disabled={busy || !!pending.current}
     onChange={e => update(name, e.target.value)} className="gift-input" autoComplete={name === 'purchaser_email' ? 'email' : 'off'} /></label>;
 
-  return <main className={`gift-page ${purchase ? 'gift-recipient' : ''}`}>
-    <div className="gift-brand"><Icon name="gift" size={18} />{order?.business_name || catalogue?.business_name || 'Gift vouchers'}</div>
-    <h1 className="gift-heading">Something lovely,<br/><em>just for them.</em></h1>
-    <p className="gift-subtitle">Choose a gift. Make it personal. Make their day.</p>
+  return <main className={`gift-page ${purchase ? 'gift-recipient' : 'gift-shop'}`} data-step={step}>
+    <header className="gift-shop-header">
+      <div className="gift-brand"><Icon name="gift" size={18} />{order?.business_name || catalogue?.business_name || 'Gift vouchers'}</div>
+      <span className="gift-shop-label">Gift shop</span>
+    </header>
+    <div className="gift-intro">
+      <h1 className="gift-heading">A little time,<br/><em>just for them.</em></h1>
+      <p className="gift-subtitle">A personal gift. A lovely thing to look forward to.</p>
+    </div>
     {error && <div role="alert" style={s.error}>{error}<Button style={s.quiet} onClick={() => setRefresh(n => n + 1)}>Check again</Button></div>}
     {purchase ? order ? <section style={s.card} aria-live="polite">
       <h2 style={s.heading}>{order.status === 'refunded' ? 'Payment refunded' : order.status === 'refund_pending' ? 'Refund in progress' : order.voucher?.status === 'cancelled' ? 'Voucher unavailable' : order.voucher?.status === 'redeemed' ? 'Voucher used' : voucherExpired ? 'Voucher expired' : order.voucher ? 'Your voucher is ready' : order.status === 'expired' ? 'Checkout expired' : 'Payment not completed'}</h2>
@@ -131,18 +137,32 @@ export default function GiftVoucherShop() {
     </section> : !error && <p role="status">Checking your payment…</p>
       : catalogue ? !catalogue.available ? <section style={s.card}><h2 style={s.heading}>Online vouchers are unavailable</h2><p>Contact the business to ask about a gift voucher.</p><a href={`/book/${path}`} style={s.quiet}>View the booking page</a></section>
         : <div className="gift-layout">
-          <aside className="gift-preview"><GiftCard preview business={catalogue.business_name} recipient={form.recipient_name} from={form.purchaser_name} message={form.message} amount={value} treatment={form.type === 'treatment' ? catalogue.treatments.find(t => t.id === form.treatment_id)?.name : null}/><p className="gift-hint" style={{textAlign:'center'}}>A gift card to open, print or share. No account needed.</p></aside>
+          <aside className={`gift-preview ${step > 1 ? 'gift-preview--foldable' : ''} ${previewOpen ? 'gift-preview--open' : ''}`}>
+            {step > 1 && <button className="gift-preview-toggle" type="button" aria-expanded={previewOpen} aria-controls="gift-preview-card" onClick={() => setPreviewOpen(open => !open)}>
+              <span className="gift-preview-toggle__icon"><Icon name="gift" size={19}/></span>
+              <span><strong>{form.recipient_name ? `For ${form.recipient_name}` : 'Your gift card'}</strong><small>{previewOpen ? 'Close preview' : 'Preview your gift'}</small></span>
+              <span className="gift-preview-toggle__value">{value ? voucherMoney(value) : 'For you'}</span>
+              <Icon name={previewOpen ? 'chevron-up' : 'chevron-down'} size={16}/>
+            </button>}
+            <div className="gift-preview-art" id="gift-preview-card">
+              <div className="gift-presentation">
+                <div className="gift-envelope" aria-hidden="true"><span>With love</span></div>
+                <GiftCard preview business={catalogue.business_name} recipient={form.recipient_name} from={form.purchaser_name} message={form.message} amount={value} treatment={form.type === 'treatment' ? catalogue.treatments.find(t => t.id === form.treatment_id)?.name : null}/>
+              </div>
+              <p className="gift-preview-caption"><Icon name="mail" size={13}/>Email it. Print it. Make it theirs.</p>
+            </div>
+          </aside>
           <form className="gift-form" onSubmit={checkout}>
-            <ol className="gift-steps" aria-label="Gift purchase steps">{['Your gift','Make it personal','Delivery'].map((label,index) => <li key={label} aria-current={step === index + 1 ? 'step' : undefined}>{index + 1}. {label}</li>)}</ol>
+            <ol className="gift-steps" aria-label="Gift purchase steps">{['Your gift','Personalise','Delivery'].map((label,index) => <li key={label} aria-current={step === index + 1 ? 'step' : undefined} data-complete={step > index + 1}><span>{step > index + 1 ? <Icon name="check" size={11}/> : index + 1}</span>{label}</li>)}</ol>
             <h2 ref={formHeading} tabIndex={-1}>{step === 1 ? 'What would they love?' : step === 2 ? 'Make it theirs.' : 'Where shall we send it?'}</h2>
             {pending.current && <p role="status" className="gift-hint">You have a checkout in progress. Continue with the same details to avoid buying twice.</p>}
             {pending.current && <a className="gift-quiet" href={`/gift-vouchers/${path}?purchase=${pending.current.request_id}#token=${pending.current.token}`}>Check or cancel this checkout</a>}
             <fieldset disabled={busy || !!pending.current} style={s.fieldset}>
             {step === 1 && <>
               {catalogue.treatments.length > 0 && <div className="gift-tabs">{['amount','treatment'].map(type => <button className="gift-choice" key={type} type="button" aria-pressed={form.type === type} onClick={() => update('type', type)}>{type === 'amount' ? 'Let them choose' : 'A favourite treatment'}</button>)}</div>}
-              {form.type === 'amount' ? <div className="gift-value-options">{catalogue.amounts.map(amount => <button className="gift-choice" key={amount} type="button" aria-pressed={form.amount_cents === amount} onClick={() => update('amount_cents', amount)}>{money(amount)}</button>)}</div>
-                : <label className="gift-field">Treatment<select required value={form.treatment_id} onChange={e => update('treatment_id', e.target.value)} className="gift-input"><option value="">Choose a treatment</option>{catalogue.treatments.map(t => <option key={t.id} value={t.id}>{t.name} · {money(t.price_cents)}</option>)}</select></label>}
-              <p className="gift-hint">Valid for {catalogue.expires_months} months from purchase. Any unused credit stays on the gift card.</p>
+              {form.type === 'amount' ? <div className="gift-value-options">{catalogue.amounts.map(amount => <button className="gift-choice" key={amount} type="button" aria-pressed={form.amount_cents === amount} onClick={() => update('amount_cents', amount)}>{voucherMoney(amount)}</button>)}</div>
+                : <label className="gift-field">Treatment<select aria-label="Treatment" required value={form.treatment_id} onChange={e => update('treatment_id', e.target.value)} className="gift-input"><option value="">Choose a treatment</option>{catalogue.treatments.map(t => <option key={t.id} value={t.id}>{t.name} · {money(t.price_cents)}</option>)}</select></label>}
+              <p className="gift-hint gift-validity"><Icon name="check" size={13}/>{catalogue.expires_months} months to enjoy it. Unused credit stays on the card.</p>
             </>}
             {step === 2 && <>
               {field('recipient_name', 'Recipient name')}{field('purchaser_name', 'Your name')}
@@ -162,7 +182,7 @@ export default function GiftVoucherShop() {
             {step === 3 && <p className="gift-hint">Secure card payment with Stripe. Valid for {catalogue.expires_months} months. Contact {catalogue.business_name} for help or refunds.</p>}
           </form>
         </div> : !error && <p role="status">Loading gift vouchers…</p>}
-    <p style={s.footer}>Powered by Florrie</p>
+    <p className="gift-footer">{!purchase && <span>No account needed · Secure checkout</span>}Made with <em>Florrie</em></p>
   </main>;
 }
 

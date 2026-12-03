@@ -6,7 +6,7 @@ export default function GiftCard({ business, recipient, from, message, amount, t
     <div className="gift-card__flower" aria-hidden="true"><svg viewBox="0 0 200 200"><g fill="currentColor">{[0,72,144,216,288].map(angle => <ellipse key={angle} cx="100" cy="67" rx="30" ry="48" transform={`rotate(${angle} 100 100)`} />)}</g><circle cx="100" cy="100" r="16" fill="#dbbb91" /></svg></div>
     <p className="gift-card__brand">{business}</p>
     <p className="gift-card__eyebrow">A gift for {recipient || 'someone special'}</p>
-    <div className="gift-card__value">{amount > 0 ? voucherMoney(amount) : 'For you'}</div>
+    <div className={`gift-card__value ${amount > 0 ? '' : 'gift-card__value--empty'}`}>{amount > 0 ? <><span className="gift-card__currency">£</span><span>{voucherMoney(amount).slice(1)}</span></> : 'For you'}</div>
     {treatment ? <p className="gift-card__treatment">{treatment}</p> : <p className="gift-card__treatment">A little time, just for you.</p>}
     {message && <p className="gift-card__message">{message}</p>}
     {(!preview || from) && <p className="gift-card__from">From {from || 'you'}</p>}
