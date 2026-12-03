@@ -112,6 +112,20 @@ describe('online voucher purchase', () => {
     await expect(f.service.purchase('fictional-salon', { ...input, amount_cents: 10000 })).rejects.toThrow('differ');
     await expect(f.service.status('fictional-salon', orderId, 'b'.repeat(64))).rejects.toThrow('not found');
   });
+  it('returns masked delivery destinations only to the verified buyer', async () => {
+    const f = fixture();
+    Object.assign(f.owner, { email: 'private-owner@example.test', phone: 'private-phone', social_links: { instagram: '@fictional.artist' } });
+    await f.pay();
+    const result = await f.service.status('fictional-salon', orderId, input.token);
+    expect(result).toMatchObject({ recipient_name: 'Fictional Recipient', delivery_mode: 'recipient', gift_destination: 'r***@example.test', receipt_destination: 'b***@example.test', presentation: { support_url: 'https://www.instagram.com/fictional.artist/' } });
+    expect(JSON.stringify(result)).not.toContain('private-owner');
+    expect(JSON.stringify(result)).not.toContain('private-phone');
+    expect(JSON.stringify(result)).not.toContain(input.recipient_email);
+    expect(JSON.stringify(result)).not.toContain(input.purchaser_email);
+    f.store.owner.mockClear();
+    await expect(f.service.status('fictional-salon', orderId, 'b'.repeat(64))).rejects.toThrow('not found');
+    expect(f.store.owner).not.toHaveBeenCalled();
+  });
   it('never issues an unpaid or cancelled checkout', async () => {
     const f = fixture(); await f.service.purchase('fictional-salon', input);
     expect((await f.service.status('fictional-salon', orderId, input.token)).voucher).toBe(null);

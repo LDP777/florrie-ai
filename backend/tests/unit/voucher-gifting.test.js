@@ -22,7 +22,7 @@ describe('private gift presentation',()=>{
     const url=new URL(gift.gift_url); expect(url.pathname).toBe('/gift-vouchers/fictional-salon/gift'); expect(url.search).toBe(''); expect(url.hash).toBe('#gift='+voucher.gift_token);
   });
   it('removes redemption codes for cancelled, refunded, used or expired gifts',async()=>{
-    for(const value of [{status:'cancelled'},{status:'redeemed',remaining_cents:0},{expires_at:'2026-12-01T00:00:00Z'}]) {
+    for(const value of [{status:'cancelled'},{status:'redeemed',remaining_cents:0},{status:'active',remaining_cents:0},{expires_at:'2026-12-01T00:00:00Z'}]) {
       const {service}=fixture({gift:async()=>({...voucher,...value})});
       const gift=await service.gift(owner.booking_slug,voucher.gift_token); expect(gift.code).toBeNull(); expect(gift.status).not.toBe('active');
     }

@@ -3,12 +3,13 @@ import Stripe from 'stripe';
 import { supabase } from '../config.js';
 import { sendEmail } from './notifications.js';
 import { estimateStripeFee } from '../lib/platform-fees.js';
+import { giftDeliveryMode, maskedGiftEmail, publicGiftPresentation } from '../lib/voucher-presentation.js';
 import { VOUCHER_AMOUNTS, VoucherCommerceError, giftVoucherUrl, orderFingerprint, providerId, tokenHash, verifyVoucherPayment, voucherCheckoutPayload, voucherDeliveryEmail } from '../lib/voucher-commerce.js';
 
 const checked = async query => { const { data, error } = await query; if (error) throw error; return data; };
 const first = async query => (await checked(query))?.[0] || null;
 const HOUR = 3600000;
-const ownerFields = 'id,booking_slug,business_name,first_name,stripe_account_id,stripe_onboarding_complete';
+const ownerFields = 'id,booking_slug,business_name,first_name,logo_url,social_links,stripe_account_id,stripe_onboarding_complete';
 
 export function createVoucherCommerceStore(db) {
   return {
@@ -87,7 +88,7 @@ export function createVoucherCommerce({ store, stripe, send = sendEmail, now = (
     if (!owner) throw new VoucherCommerceError('Voucher page not found.', 404);
     const shop = await store.shop(owner.id);
     const available = ready(owner) && shop?.enabled === true && !await store.deleting(owner.id);
-    return { business_name: owner.business_name || owner.first_name, available,
+    return { business_name: owner.business_name || owner.first_name, available, presentation: publicGiftPresentation(owner),
       expires_months: shop?.expires_months || 6, amounts: available ? VOUCHER_AMOUNTS : [],
       treatments: available ? await store.treatments(owner.id) : [] };
   }
@@ -155,7 +156,10 @@ export function createVoucherCommerce({ store, stripe, send = sendEmail, now = (
     order = await reconcile(order);
     const voucher = order.voucher_id ? await store.voucher(order.voucher_id) : null;
     const delivery = await store.deliveries(order.id);
+    const presentation = await store.owner(order.beautician_id).then(publicGiftPresentation).catch(() => null);
     return { purchase_id: order.id, status: order.status, business_name: order.business_name, amount_cents: order.amount_cents,
+      recipient_name: order.recipient_name, delivery_mode: giftDeliveryMode(order), paid_at: order.paid_at || null, presentation,
+      gift_destination: maskedGiftEmail(order.recipient_email), receipt_destination: maskedGiftEmail(order.purchaser_email),
       refunded_cents: order.refunded_cents, checkout_url: order.status === 'pending' && !await store.deleting(order.beautician_id) ? order.checkout_url : null,
       voucher: voucher ? { code: voucher.code, remaining_cents: voucher.remaining_cents, expires_at: voucher.expires_at, treatment_name: voucher.treatment_name, status: voucher.status, gift_url: giftVoucherUrl(slug, voucher, appUrl) } : null,
       delivery: delivery.map(d => ({ kind: d.kind, status: d.status })), attention: !!order.attention_reason };
@@ -166,9 +170,9 @@ export function createVoucherCommerce({ store, stripe, send = sendEmail, now = (
     const voucher = await store.gift(owner.id, token);
     if (!voucher) throw new VoucherCommerceError('Gift card not found. Open the full link you were sent.', 404);
     const active = voucher.status === 'active' && voucher.remaining_cents > 0 && (!voucher.expires_at || Date.parse(voucher.expires_at) > +now());
-    return { business_name: owner.business_name || owner.first_name, recipient_name: voucher.recipient_name, purchaser_name: voucher.purchaser_name,
+    return { business_name: owner.business_name || owner.first_name, presentation: publicGiftPresentation(owner), recipient_name: voucher.recipient_name, purchaser_name: voucher.purchaser_name,
       message: voucher.message, amount_cents: voucher.amount_cents, remaining_cents: voucher.remaining_cents, treatment_name: voucher.treatment_name,
-      expires_at: voucher.expires_at, status: active ? 'active' : voucher.status === 'active' ? 'expired' : voucher.status,
+      expires_at: voucher.expires_at, status: active ? 'active' : voucher.status === 'active' ? voucher.remaining_cents <= 0 ? 'redeemed' : 'expired' : voucher.status,
       code: active ? voucher.code : null, gift_url: giftVoucherUrl(slug, voucher, appUrl) };
   }
   async function ownerGift(ownerId, id) {
@@ -216,7 +220,8 @@ export function createVoucherCommerce({ store, stripe, send = sendEmail, now = (
       if (row.payload && row.payload.balance_cents !== voucher.remaining_cents) {
         await store.finishDelivery(row, { status: 'needs_review', last_error: 'Voucher balance changed after an uncertain email delivery' }); return false;
       }
-      const sending = await store.beginDelivery(row, row.payload || { mail: voucherDeliveryEmail(order, voucher, row.kind, appUrl), balance_cents: voucher.remaining_cents }, now().toISOString());
+      const presentation = row.payload ? null : await store.owner(order.beautician_id).then(publicGiftPresentation).catch(() => null);
+      const sending = await store.beginDelivery(row, row.payload || { mail: voucherDeliveryEmail(order, voucher, row.kind, appUrl, presentation), balance_cents: voucher.remaining_cents }, now().toISOString());
       if (!sending) throw new Error('Voucher delivery needs review');
       row = sending;
       // sendEmail has at most three 8-second attempts and two 1-second waits.

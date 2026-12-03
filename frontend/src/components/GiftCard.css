@@ -4,126 +4,156 @@
 @font-face{font-family:'Florrie Gift Sans';src:url('/florrie-landing/fonts/instrument-sans-latin-500-normal.woff2') format('woff2');font-style:normal;font-weight:500;font-display:swap}
 @font-face{font-family:'Florrie Gift Sans';src:url('/florrie-landing/fonts/instrument-sans-latin-600-normal.woff2') format('woff2');font-style:normal;font-weight:600;font-display:swap}
 
-.gift-page{--gift-ink:#372c30;--gift-muted:#786d6c;--gift-rose:#8c3f5d;--gift-line:#e7dcda;max-width:1040px;margin:0 auto;padding:24px 36px 36px;color:var(--gift-ink);font-family:'Florrie Gift Sans',var(--font-body,sans-serif);line-height:1.5;min-height:100dvh;box-sizing:border-box}
+.gift-page{--gift-ink:#302626;--gift-muted:#70615d;--gift-rose:#873d59;--gift-line:#e4d7d1;--gift-paper:#fbf7f2;max-width:1000px;margin:0 auto;padding:24px 32px 30px;color:var(--gift-ink);font-family:'Florrie Gift Sans',sans-serif;line-height:1.5;min-height:100dvh;box-sizing:border-box;background:var(--gift-paper)}
 .gift-page *{box-sizing:border-box}
-.gift-shop-header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:18px;border-bottom:1px solid var(--gift-line);margin-bottom:30px}
-.gift-brand{display:flex;gap:9px;align-items:center;justify-content:center;font-weight:500;font-size:15px;color:var(--gift-rose);margin-bottom:24px;overflow-wrap:anywhere}
-.gift-shop-header .gift-brand{margin:0;font-family:'Florrie Gift Serif',var(--font-display,serif);font-size:25px;line-height:1.1;font-weight:400;min-width:0}
-.gift-shop-header .gift-brand svg{flex:none;width:17px;height:17px}
-.gift-shop-label{font-size:10px;letter-spacing:.15em;text-transform:uppercase;color:var(--gift-muted);flex-shrink:0}
-.gift-heading{font-family:'Florrie Gift Serif',var(--font-display,serif);font-size:clamp(44px,6vw,62px);line-height:.98;font-weight:400;letter-spacing:-.025em;text-align:center;margin:0 0 14px}
-.gift-heading em{color:var(--gift-rose);font-weight:400}
-.gift-subtitle{text-align:center;color:var(--gift-muted);font-size:14px;margin:0 0 32px}
-.gift-layout{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:start}
-.gift-preview{position:sticky;top:32px;min-width:0;padding-top:12px}
-.gift-presentation{position:relative;padding:12px 14px 34px;isolation:isolate}
-.gift-envelope{position:absolute;inset:38px 0 0;border:1px solid #d8bdc2;border-radius:5px;background:linear-gradient(31deg,transparent 49.8%,#d6b5be55 50%,transparent 50.4%) bottom left/50% 80% no-repeat,linear-gradient(-31deg,transparent 49.8%,#d6b5be55 50%,transparent 50.4%) bottom right/50% 80% no-repeat,#ead5d8;box-shadow:0 14px 26px -20px #63374344;transform:rotate(3deg);z-index:-1}
-.gift-envelope span{position:absolute;bottom:10px;right:18px;font-family:'Florrie Gift Serif',var(--font-display,serif);font-size:15px;font-style:italic;color:#855968;transform:rotate(-3deg)}
-.gift-presentation .gift-card{transform:rotate(-3deg);box-shadow:3px 12px 28px -16px #593c4859;transition:transform .25s ease}
-.gift-preview-caption{display:flex;align-items:center;justify-content:center;gap:7px;color:var(--gift-muted);font-size:11px;margin:20px 0 0}
-.gift-preview-toggle{display:none}
-
-.gift-card{isolation:isolate;position:relative;overflow:hidden;background:#fffaf5;border:1px solid #e4d5cf;border-radius:6px;padding:26px 28px 22px;text-align:center;color:#583847;box-shadow:0 10px 32px -24px #59354355;overflow-wrap:anywhere;font-family:'Florrie Gift Sans',var(--font-body,sans-serif)}
-.gift-card::after{content:'';pointer-events:none;position:absolute;inset:8px;border:1px solid #bc9d8d4a;border-radius:2px;z-index:-1}
-.gift-card__flower{position:absolute;width:240px;right:-93px;top:-81px;color:#c9839b;opacity:.13;transform:rotate(15deg);z-index:-1}
-.gift-card__flower ellipse{opacity:.6}
-.gift-card__brand{font-family:'Florrie Gift Serif',var(--font-display,serif);font-size:28px;line-height:1.15;margin:0 0 25px;font-weight:400;letter-spacing:-.02em}
-.gift-card__eyebrow{font-size:12px;margin:0 0 7px;color:#805f6a}
-.gift-card__value{display:flex;align-items:baseline;justify-content:center;font-family:'Florrie Gift Sans',var(--font-body,sans-serif);font-size:66px;font-weight:500;letter-spacing:-.055em;line-height:1.1;font-variant-numeric:lining-nums tabular-nums;font-feature-settings:'lnum' 1,'tnum' 1}
-.gift-card__currency{font-size:.49em;letter-spacing:-.025em;align-self:flex-start;line-height:1.3;margin:7px 4px 0 0;font-weight:400}
-.gift-card__value--empty{font-family:'Florrie Gift Serif',var(--font-display,serif);font-size:54px;font-weight:400;letter-spacing:-.02em}
-.gift-card__treatment{font-size:12px;margin:9px 0 12px;line-height:1.5}
-.gift-card__message{white-space:pre-wrap;font-size:14px;line-height:1.7;margin:24px 0;color:#5e454d}
-.gift-card__from{font-size:12px;margin:12px 0}
-.gift-card__footer{display:flex;flex-direction:column;gap:10px;border-top:1px solid #e5d5d6;padding-top:18px;margin-top:24px;font-size:11px;color:#765461}
-.gift-card__code{font-family:'Florrie Gift Sans',var(--font-body,sans-serif);font-size:14px;letter-spacing:.08em;font-weight:600;color:#583847}
-.gift-card__preview-label{font-size:8px;letter-spacing:.17em;display:block;margin-top:22px;color:#876975}
-
-.gift-form{min-width:0;padding-top:14px}
-.gift-steps{display:flex;gap:12px;list-style:none;padding:0 0 20px;margin:0 0 24px;font-size:11px;color:var(--gift-muted);border-bottom:1px solid var(--gift-line)}
-.gift-steps li{display:flex;align-items:center;gap:6px;flex:1;white-space:nowrap}
-.gift-steps li:last-child{flex:0}
-.gift-steps li>span{display:flex;align-items:center;justify-content:center;width:20px;height:20px;flex-shrink:0;border:1px solid var(--gift-line);border-radius:50%;font-size:10px;font-variant-numeric:lining-nums}
-.gift-steps li[aria-current=step]{color:var(--gift-rose);font-weight:600}
-.gift-steps li[aria-current=step]>span{color:#fff;background:var(--gift-rose);border-color:var(--gift-rose)}
-.gift-steps li[data-complete=true]>span{background:#eee3e6;border-color:#eee3e6;color:var(--gift-rose)}
-.gift-form h2{font-family:'Florrie Gift Serif',var(--font-display,serif);font-size:30px;line-height:1.15;letter-spacing:-.015em;margin:0 0 19px;font-weight:400}
-.gift-form h2:focus{outline:none}
-.gift-field{display:block;font-weight:500;font-size:13px;margin:18px 0;color:inherit}
-.gift-input{display:block;width:100%;border:1px solid var(--border,#e7dcda);border-radius:10px;min-height:48px;padding:12px 14px;font:inherit;font-size:16px;line-height:1.5;color:inherit;background:var(--bg-card,#fffcf9);margin-top:7px;box-shadow:0 1px 2px #58384703}
-textarea.gift-input{resize:vertical}
-.gift-input:focus-visible,.gift-page button:focus-visible,.gift-page a:focus-visible{outline:2px solid var(--gift-rose,var(--accent,#92405e));outline-offset:3px}
-.gift-value-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:19px 0}
-.gift-choice{border:1px solid var(--gift-line,var(--border,#e7dcda));background:#fffcf9;border-radius:9px;min-height:48px;padding:10px 9px;font:inherit;font-size:17px;font-weight:500;color:inherit;cursor:pointer;font-variant-numeric:lining-nums tabular-nums;transition:background .15s,border-color .15s,color .15s}
-.gift-choice[aria-pressed=true]{border-color:var(--gift-rose,var(--accent,#92405e));color:var(--gift-rose,var(--accent,#92405e));background:#f5e8ec;box-shadow:inset 0 0 0 .5px var(--gift-rose,var(--accent,#92405e))}
-.gift-tabs{display:flex;gap:3px;padding:3px;border-radius:10px;background:#eee6e2}
-.gift-tabs>.gift-choice{flex:1;font-size:12px;font-weight:500;min-height:40px;border:0;background:transparent;border-radius:7px;box-shadow:none;padding:8px}
-.gift-tabs>.gift-choice[aria-pressed=true]{background:#fffcf9;color:var(--gift-ink);box-shadow:0 1px 4px #51313914}
-.gift-primary{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:50px;padding:14px 18px;border:1px solid #70334b;border-radius:12px;background:#8c3f5d;color:#fff;font:inherit;font-size:14px;font-weight:500;text-decoration:none;cursor:pointer;text-align:center;margin:22px 0 0;box-shadow:0 3px 6px #5838470a,inset 0 1px 0 #ffffff20;transition:background .15s,transform .15s}
-.gift-secondary{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 16px;border:1px solid var(--border,#e7dcda);border-radius:12px;background:var(--bg-card,#fffcf9);color:var(--accent,#92405e);font:inherit;font-size:13px;text-decoration:none;cursor:pointer}
-.gift-quiet{min-height:44px;display:inline-flex;align-items:center;gap:8px;background:none;border:0;font:inherit;font-size:13px;color:var(--accent,#92405e);cursor:pointer;padding:10px 0;text-decoration:underline;text-underline-offset:4px}
-.gift-hint{font-size:12px;line-height:1.6;color:var(--text-muted,#786d6c)}
-.gift-validity{display:flex;align-items:flex-start;gap:6px;font-size:11px;margin:16px 0 0;line-height:1.6}
-.gift-validity svg{flex-shrink:0;margin-top:2px;color:var(--gift-rose)}
-.gift-delivery{display:flex;align-items:flex-start;gap:12px;padding:15px;border:1px solid var(--border,#e7dcda);border-radius:11px;margin:10px 0;font-size:13px;background:var(--bg-card,#fffcf9);cursor:pointer}
-.gift-delivery:has(input:checked){border-color:var(--gift-rose,var(--accent,#92405e));background:#f6ecef}
-.gift-delivery input{accent-color:var(--gift-rose,var(--accent,#92405e));margin-top:4px;width:16px;height:16px;flex-shrink:0}
-.gift-delivery small{display:block;font-size:11px;color:var(--text-muted,#786d6c);margin-top:4px}
-.gift-footer{text-align:center;font-size:11px;margin:34px 0 0;color:var(--gift-muted,var(--text-muted,#786d6c));line-height:1.5}
-.gift-footer>span{display:block;font-size:10px;margin-bottom:16px}
-.gift-footer em{font-family:'Florrie Gift Serif',var(--font-display,serif);font-size:18px;margin-left:3px;color:var(--gift-rose)}
-.gift-error{padding:14px;border:1px solid #bd6c64;background:#fff3f0;border-radius:12px;font-size:13px;margin:18px 0;overflow-wrap:anywhere}
+.gift-page button,.gift-page input,.gift-page select,.gift-page textarea{font-family:inherit}
+.gift-shop-header{display:flex;justify-content:space-between;align-items:center;gap:20px;border-bottom:1px solid var(--gift-line);padding:0 0 18px;margin-bottom:24px}
+.gift-brand{min-width:0;font:28px/1.1 'Florrie Gift Serif',serif;color:var(--gift-rose);overflow-wrap:anywhere}
+.gift-brand img{display:block;max-width:180px;max-height:54px;object-fit:contain}
+.gift-shop-label{font-size:10px;text-transform:uppercase;letter-spacing:.13em;color:var(--gift-muted);flex-shrink:0}
+.gift-heading{font:400 38px/1.07 'Florrie Gift Serif',serif;letter-spacing:-.02em;margin:0 0 24px;overflow-wrap:anywhere}
+.gift-heading em{font-weight:400;color:var(--gift-rose)}
+.gift-heading:focus{outline:none;box-shadow:none}
+.gift-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:64px;align-items:start}
+.gift-form{min-width:0;display:flex;flex-direction:column}
+.gift-fields,.gift-delivery-fields{padding:0;margin:0;border:0;min-width:0}
+.gift-steps{padding:0;margin:0 0 24px;display:flex;list-style:none;gap:19px;font-size:11px;color:var(--gift-muted)}
+.gift-steps li{display:flex;align-items:center;gap:6px}
+.gift-steps li>span{display:grid;place-items:center;width:20px;height:20px;flex:none;border:1px solid #d7c9c3;border-radius:50%;font-size:10px}
+.gift-steps [aria-current=step]{color:var(--gift-rose)}
+.gift-steps [aria-current=step]>span{background:var(--gift-rose);border-color:var(--gift-rose);color:#fff}
+.gift-desktop-preview{position:sticky;top:32px;text-align:center}
+.gift-mobile-preview{display:none}
+.gift-tabs{display:flex;gap:4px;background:#ede3de;padding:4px;border-radius:12px;margin-bottom:18px}
+.gift-choice{font:500 17px 'Florrie Gift Sans',sans-serif;background:#fffcf9;border:1px solid var(--gift-line);border-radius:11px;min-height:49px;padding:9px 8px;color:inherit;cursor:pointer;font-variant-numeric:lining-nums tabular-nums}
+.gift-choice[aria-pressed=true]{background:#f1e1e5;border-color:var(--gift-rose);box-shadow:inset 0 0 0 .5px var(--gift-rose);color:var(--gift-rose)}
+.gift-tabs .gift-choice{flex:1;border:0;min-height:42px;background:transparent;border-radius:9px;font-size:13px;box-shadow:none}
+.gift-tabs [aria-pressed=true]{background:#fffdfb;box-shadow:0 1px 4px #49352b0d;font-weight:600}
+.gift-value-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-bottom:22px}
+.gift-validity{display:flex;align-items:flex-start;gap:7px;margin:16px 0 0;font-size:12px;color:var(--gift-muted);line-height:1.6}
+.gift-validity svg{flex:none;margin-top:3px}
+.gift-card{position:relative;isolation:isolate;overflow:hidden;overflow-wrap:anywhere;background:#f6e8e7;border:1px solid #dfc3c7;border-radius:4px;box-shadow:0 5px 12px #663d3c09;padding:28px 26px 24px;text-align:center;color:#302626;font-family:'Florrie Gift Sans',sans-serif}
+.gift-card:after{content:'';position:absolute;inset:8px;border:1px solid #e1c3c6;z-index:-1;pointer-events:none}
+.gift-card__flower{position:absolute;right:-57px;top:19px;width:230px;color:#dfacb7;opacity:.33;z-index:-1;transform:rotate(13deg);pointer-events:none}
+.gift-card__eyebrow{font-size:10px;letter-spacing:.11em;color:#724451;text-transform:uppercase;margin:0;font-weight:400}
+.gift-card__treatment{font-size:13px;margin:22px 0 18px}
+.gift-card__balance-label{font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:#724451;margin:0 0 4px}
+.gift-card__value{font-family:'Florrie Gift Sans',sans-serif;font-weight:500;font-size:56px;line-height:1.1;letter-spacing:-.05em;font-variant-numeric:lining-nums tabular-nums;font-feature-settings:'lnum' 1,'tnum' 1}
+.gift-card__original{font-size:11px;color:#70615d;margin:8px 0 0}
+.gift-card__message{font:23px/1.3 'Florrie Gift Serif',serif;white-space:pre-wrap;overflow-wrap:anywhere;margin:26px 0 16px}
+.gift-card__from{font-size:12px;margin:0;color:#774b59}
+.gift-card__footer{font-size:11px;color:#724451;margin:26px 0 0;padding-top:18px;border-top:1px solid #dfc2c6;display:grid;gap:8px}
+.gift-card--compact{min-height:132px;padding:19px 22px;display:flex;flex-direction:column;justify-content:space-between;gap:20px;text-align:left}
+.gift-card--compact .gift-card__flower{width:115px;right:4px;top:-21px;opacity:.65}
+.gift-card__compact-row{display:flex;justify-content:space-between;align-items:flex-end;gap:14px}
+.gift-card--compact .gift-card__value{font-size:36px;flex-shrink:0}
+.gift-card__compact-note{max-width:52%;font:20px/1.1 'Florrie Gift Serif',serif;color:#754957;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-align:right}
+.gift-card--preview:not(.gift-card--compact) .gift-card__message{max-height:190px;overflow:auto;padding-right:4px}
+.gift-field{display:block;margin:0 0 17px;font-size:12px;font-weight:500}
+.gift-field small{display:block;font-size:11px;font-weight:400;color:var(--gift-muted);margin-top:6px}
+.gift-input{display:block;width:100%;margin-top:7px;border:1px solid #d9c9c2;border-radius:9px;background:#fffcf9;color:inherit;font:400 16px/1.5 'Florrie Gift Sans',sans-serif;padding:12px;min-height:48px}
+textarea.gift-input{resize:vertical;min-height:92px}
+.gift-name-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.gift-message-details{border-block:1px solid var(--gift-line);margin:0 0 20px}
+.gift-message-details summary,.gift-details summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;list-style:none;min-height:48px;font-size:13px;color:var(--gift-rose)}
+.gift-message-details summary::-webkit-details-marker,.gift-details summary::-webkit-details-marker{display:none}
+.gift-message-details summary:after,.gift-details summary:after{content:'+';font-size:20px;color:var(--gift-rose)}
+.gift-message-details[open] summary:after,.gift-details[open] summary:after{content:'−'}
+.gift-message-details summary small{font-size:11px;color:var(--gift-muted);margin-left:auto}
+.gift-message-details .gift-field{margin-bottom:14px}
+.gift-delivery-fields legend{font-size:12px;font-weight:600;margin-bottom:10px}
+.gift-delivery-choice{display:flex;gap:4px;background:#ede3de;padding:4px;border-radius:12px}
+.gift-delivery-choice label{flex:1;min-width:0;position:relative;cursor:pointer}
+.gift-delivery-choice input{position:absolute;opacity:0;width:1px;height:1px}
+.gift-delivery-choice span{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:9px;font-size:13px;padding:8px}
+.gift-delivery-choice input:checked+span{background:#fffdfb;color:var(--gift-rose);font-weight:600;box-shadow:0 1px 4px #49352b0d}
+.gift-delivery-choice input:checked+span:before{content:'✓';margin-right:7px;font-size:11px}
+.gift-delivery-choice input:focus-visible+span{outline:2px solid var(--gift-rose);outline-offset:3px}
+.gift-review-preview{position:relative;margin-bottom:12px}
+.gift-review-preview .gift-card{min-height:112px}
+.gift-review-preview .gift-card__flower{opacity:.28}
+.gift-review-list{margin:0}
+.gift-review-row,.gift-review-list>div{padding:13px 0;border-bottom:1px solid var(--gift-line);display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.gift-review-row>dl{min-width:0;margin:0}
+.gift-review-list dt{font-size:11px;color:var(--gift-muted);margin-bottom:4px}
+.gift-review-list dd{font-size:14px;margin:0;overflow-wrap:anywhere;min-width:0}
+.gift-review-email{display:block;color:var(--gift-muted);margin-top:3px}
+.gift-review-message{white-space:pre-wrap;font-size:13px;line-height:1.6;max-height:160px;overflow:auto}
+.gift-edit{min-height:44px;min-width:44px;padding:0;border:0;background:none;font:inherit;font-size:12px;color:var(--gift-rose);cursor:pointer;text-decoration:underline;text-underline-offset:3px;flex-shrink:0}
+.gift-edit--preview{position:absolute;top:7px;right:17px;font-size:11px}
+.gift-total{display:flex;justify-content:space-between;align-items:center;gap:16px;padding-top:12px;font-size:14px;margin:4px 0}
+.gift-total strong{font-size:24px;font-weight:500;font-variant-numeric:lining-nums tabular-nums}
+.gift-flow-footer{margin-top:24px;padding:15px 0 max(12px,env(safe-area-inset-bottom));border-top:1px solid var(--gift-line);background:var(--gift-paper);position:sticky;bottom:0;z-index:2}
+.gift-page[data-step='2'] .gift-flow-footer,.gift-page[data-keyboard='true'] .gift-flow-footer{position:static}
+.gift-back{display:flex;align-items:center;gap:4px;min-height:44px;background:none;border:0;color:var(--gift-rose);font:inherit;font-size:12px;padding:0 0 8px;cursor:pointer}
+.gift-primary{display:flex;align-items:center;justify-content:center;gap:12px;min-height:52px;width:100%;border:1px solid #873d59;border-radius:12px;background:#873d59;color:#fff;font:500 14px/1.4 'Florrie Gift Sans',sans-serif;text-decoration:none;text-align:center;padding:14px 16px;cursor:pointer}
+.gift-primary svg{flex-shrink:0}
+.gift-primary:hover{background:#74314b}
+.gift-footer-note{font-size:11px;text-align:center;color:var(--gift-muted);margin:10px 0 0}
+.gift-footer-note a{color:var(--gift-rose);text-underline-offset:3px}
+.gift-secondary{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 16px;border:1px solid var(--border,#d8c6c2);border-radius:11px;background:var(--bg-card,#fffaf7);color:var(--accent,#873d59);font:inherit;font-size:13px;text-decoration:none;cursor:pointer}
+.gift-quiet{min-height:44px;display:inline-flex;align-items:center;gap:7px;background:none;border:0;font:inherit;font-size:12px;color:var(--accent,#873d59);cursor:pointer;padding:10px 0;text-decoration:underline;text-underline-offset:3px}
+.gift-hint{font-size:12px;line-height:1.6;color:var(--text-muted,#70615d)}
+.gift-page .gift-hint{color:var(--gift-muted)}
+.gift-error{padding:15px;border:1px solid #bd6c64;background:#fff3f0;border-radius:12px;font-size:13px;margin:18px 0;overflow-wrap:anywhere}
+.gift-error .gift-quiet{display:flex}
 .gift-page button:disabled{opacity:.55;cursor:default}
-.gift-recipient{max-width:560px;padding-top:32px}
-.gift-recipient .gift-card{margin:28px 0}
-.gift-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin:14px 0}
-.gift-balance{display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:14px;border-bottom:1px solid var(--border,#e7dcda);padding:14px 0;margin:18px 0}
-.gift-balance strong{font-size:20px;font-weight:500;font-variant-numeric:lining-nums tabular-nums}
-
-@media(hover:hover){.gift-primary:hover{background:#79364f}.gift-choice:hover{border-color:#b78f9e}.gift-presentation:hover .gift-card{transform:rotate(-1deg) translateY(-3px)}}
-@media(max-width:650px){
- .gift-page{padding:20px 24px 28px}
- .gift-shop-header{padding-bottom:15px;margin-bottom:16px}
- .gift-shop-header .gift-brand{font-size:24px}
- .gift-heading{font-size:44px;margin-bottom:10px}
- .gift-subtitle{font-size:12px;margin-bottom:12px;max-width:280px;margin-left:auto;margin-right:auto}
- .gift-layout{grid-template-columns:1fr;gap:20px}
- .gift-preview{position:static;padding-top:0}
- .gift-presentation{max-width:330px;margin:0 auto;padding:6px 12px 22px}
- .gift-envelope{inset:32px 0 0}
- .gift-envelope span{font-size:13px;bottom:7px;right:14px}
- .gift-card--preview{padding:18px 20px 14px}
- .gift-card--preview .gift-card__brand{font-size:25px;margin-bottom:12px}
- .gift-card--preview .gift-card__value{font-size:52px}
- .gift-card--preview .gift-card__treatment{font-size:11px;margin-bottom:8px}
- .gift-card--preview .gift-card__message{max-height:110px;overflow:auto;margin:16px 0;font-size:13px}
- .gift-card--preview .gift-card__preview-label{margin-top:10px;font-size:7px}
- .gift-preview-caption{font-size:10px;margin-top:10px}
- .gift-form{padding-top:0}
- .gift-steps{font-size:10px;padding-bottom:12px;margin-bottom:14px;gap:7px}
- .gift-steps li{gap:5px}
- .gift-form h2{font-size:28px;margin-bottom:12px}
- .gift-value-options{margin:12px 0;gap:7px}
- .gift-choice{font-size:16px;min-height:46px}
- .gift-tabs>.gift-choice{font-size:11px}
- .gift-primary{margin-top:16px}
- .gift-validity{margin-top:12px}
- .gift-footer{margin-top:26px}
- .gift-footer>span{margin-bottom:12px}
- .gift-shop:not([data-step='1']) .gift-intro{display:none}
- .gift-preview--foldable{margin-top:-3px}
- .gift-preview--foldable .gift-preview-art{display:none}
- .gift-preview--open .gift-preview-art{display:block;padding-top:22px}
- .gift-preview-toggle{display:flex;align-items:center;gap:11px;width:100%;padding:12px;border:1px solid var(--gift-line);border-radius:12px;background:#fffcf9;font:inherit;text-align:left;color:inherit;cursor:pointer}
- .gift-preview-toggle__icon{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:36px;height:42px;border-radius:5px;background:#f2e4e8;color:var(--gift-rose)}
- .gift-preview-toggle>span:nth-child(2){min-width:0;flex:1}
- .gift-preview-toggle strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;font-weight:500;overflow-wrap:anywhere}
- .gift-preview-toggle small{display:block;font-size:10px;color:var(--gift-muted);margin-top:2px}
- .gift-preview-toggle__value{flex-shrink:0;font-size:22px;letter-spacing:-.04em;font-weight:500;font-variant-numeric:lining-nums tabular-nums}
- .gift-preview-toggle>svg{color:var(--gift-rose);flex-shrink:0}
- .gift-recipient{padding-top:26px}
+.gift-page button:focus-visible,.gift-page a:focus-visible,.gift-page summary:focus-visible,.gift-input:focus-visible{outline:2px solid var(--gift-rose);outline-offset:3px}
+.gift-status-panel{padding:18px;border:1px solid var(--gift-line);border-radius:12px;font-size:14px;margin:0 0 18px;overflow-wrap:anywhere}
+.gift-status-panel p{margin:0 0 10px}
+.gift-footer{text-align:center;font-size:10px;color:var(--gift-muted);margin:20px 0 0}
+.gift-footer em{font:18px 'Florrie Gift Serif',serif;color:var(--gift-rose);margin-left:3px}
+.gift-help{margin:18px 0 0;text-align:center}
+.gift-help .gift-hint{margin:8px 0 0}
+.gift-receipt-page,.gift-recipient{max-width:540px}
+.gift-paid-status{display:flex;align-items:center;gap:7px;color:#3d6655;font-size:12px;margin:0 0 17px}
+.gift-delivery-status{padding:12px 0 22px}
+.gift-delivery-status strong{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;overflow-wrap:anywhere}
+.gift-delivery-status>span{display:block;font-size:12px;color:var(--gift-muted);margin:5px 0 0 26px;overflow-wrap:anywhere}
+.gift-actions{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin:12px 0}
+.gift-link-warning{text-align:center}
+.gift-details{border-top:1px solid var(--gift-line);margin-top:20px}
+.gift-details summary{color:var(--gift-ink)}
+.gift-code{font-size:15px;letter-spacing:.08em;font-weight:600;overflow-wrap:anywhere}
+.gift-shop-header--recipient{border:0;justify-content:center;padding:4px 0 0;margin-bottom:30px}
+.gift-recipient>.gift-heading{text-align:center;margin-bottom:26px}
+.gift-recipient .gift-primary{margin-top:21px}
+.gift-recipient .gift-help{margin-top:8px}
+.gift-receipt-summary .gift-card__compact-note{font-size:22px}
+.gift-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.gift-print-only{display:none}
+@media(max-width:700px){
+ .gift-page{padding:22px 24px 28px}
+ .gift-layout{display:block}
+ .gift-desktop-preview{display:none}
+ .gift-mobile-preview{display:block}
+ .gift-heading{font-size:36px}
+ .gift-brand{font-size:26px}
+ .gift-form{min-height:calc(100svh - 190px)}
+ .gift-flow-footer{margin-top:auto;padding-top:18px}
+ .gift-page[data-step='1'] .gift-validity{margin-bottom:28px}
+ .gift-page[data-step='2'] .gift-flow-footer{margin-top:20px}
+ .gift-page[data-step='3'] .gift-total{margin-bottom:22px}
+ .gift-shop-header{margin-bottom:22px}
 }
-@media(max-width:350px){.gift-page{padding-left:18px;padding-right:18px}.gift-heading{font-size:43px}.gift-choice{font-size:15px}.gift-steps{font-size:9px}}
-@media(prefers-reduced-motion:reduce){.gift-presentation .gift-card,.gift-choice,.gift-primary{transition:none}}
-@media screen{.gift-print-balance{display:none}}
-@media print{body{background:white!important}.gift-page{padding:0;min-height:0;max-width:160mm}.gift-no-print,.gift-page>.gift-brand,.gift-page>.gift-heading,.gift-page>.gift-subtitle,.gift-page>.gift-footer,.gift-shop-header,.gift-intro{display:none!important}.gift-card{break-inside:avoid;box-shadow:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}.gift-card__message{max-height:none!important;overflow:visible!important}}
+@media(max-width:350px){
+ .gift-page{padding-left:18px;padding-right:18px}
+ .gift-heading{font-size:33px}
+ .gift-steps{gap:12px}
+ .gift-value-options{gap:7px}
+ .gift-choice{font-size:16px}
+ .gift-name-fields{grid-template-columns:minmax(0,1fr);gap:0}
+ .gift-card{padding:25px 22px}
+ .gift-card--compact{padding:19px}
+ .gift-card__value{font-size:50px}
+}
+@media(max-height:650px){.gift-flow-footer{position:static}.gift-form{min-height:0}}
+@media(prefers-reduced-motion:reduce){.gift-page *{scroll-behavior:auto!important;transition:none!important}}
+@media print{
+ body{background:white!important}
+ .gift-page{padding:0;min-height:0;max-width:160mm}
+ .gift-no-print,.gift-shop-header,.gift-page>.gift-heading,.gift-page>.gift-footer{display:none!important}
+ .gift-card{break-inside:avoid;box-shadow:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .gift-print-only{display:block;font-size:11px;line-height:1.6;margin-top:20px}
+ .gift-card__message{max-height:none!important;overflow:visible!important}
+}
