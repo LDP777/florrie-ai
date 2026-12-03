@@ -2,6 +2,18 @@
 // Dates are release dates, not commit-author dates. See docs/app-updates.md.
 export const APP_UPDATES = [
   {
+    date: '2026-12-03',
+    changes: [
+      {
+        id: 'personal-gift-cards',
+        title: 'Gift cards made for giving',
+        description: 'Share your gift shop link so anyone can buy for someone special. Add a message, email the gift, or print it to give in person. Existing vouchers can be sent too.',
+        to: '/vouchers', linkLabel: 'Open gift vouchers',
+        commits: ['9170b78'],
+      },
+    ],
+  },
+  {
     date: '2026-12-02',
     changes: [
       {
