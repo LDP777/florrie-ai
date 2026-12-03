@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-12-03',
     changes: [
       {
+        id: 'clearer-customer-gift-journey',
+        title: 'A lovelier way to give a gift',
+        description: 'Buyers can choose, personalise and check their gift before paying. The gift page shows the credit left to spend, with simple options to book, share or print.',
+        to: '/vouchers', linkLabel: 'Open your gift shop',
+        commits: ['f05d36a'],
+      },
+      {
         id: 'simpler-gift-voucher-workspace',
         title: 'Gift vouchers, easier to manage',
         description: 'Find a gift by name or code, then open it to send, print or use its credit. Online purchases now have their own list.',
