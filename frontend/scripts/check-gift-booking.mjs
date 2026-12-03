@@ -39,5 +39,16 @@ try {
     assert.deepEqual(errors,[]);
     await context.close();
   }
+  // A gift link is a private capability. The hosted-checkout shop and gift
+  // viewer must not initialise an unrelated payment SDK on their own pages.
+  for(const routePath of ['/gift-vouchers/ellindigo','/gift-vouchers/ellindigo/gift#gift=00000000-0000-4000-8000-000000000004']) {
+    const context=await browser.newContext(); const stripeRequests=[];
+    await context.route('**/*',route=>{ const url=new URL(route.request().url()); if(/stripe\.com$/.test(url.hostname))stripeRequests.push(url.hostname); return url.origin===origin&&route.request().method()==='GET'?route.continue():route.abort(); });
+    const page=await context.newPage(); await page.goto(origin+routePath); await page.getByRole('heading').first().waitFor();
+    assert.equal(await page.locator('script[src*="js.stripe.com"]').count(),0);
+    assert.deepEqual(stripeRequests,[]);
+    assert.equal(await page.getByText('Welcome to florrie.ai',{exact:true}).count(),0);
+    await context.close();
+  }
   console.log('PASS: built public booking imports and validates gifts, selects the matching treatment, rejects invalid gifts, isolates salons, and stays outside artist setup');
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}

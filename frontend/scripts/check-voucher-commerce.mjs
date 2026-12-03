@@ -18,7 +18,7 @@ window.fetch=async(url,opts={})=>{const p=new URL(url,location.href).pathname,me
  if(p.endsWith('/owner/settings')){if(method==='PUT'){if(fixture.failSettings)return json({error:'Settings save failed'},503);fixture.enabled=body.enabled;}return json({settings:{enabled:fixture.enabled,expires_months:6,ready:true,stripe_ready:true,email_ready:true,url:'https://app.example.test/gift-vouchers/fictional-salon'}});}
  if(p.endsWith('/owner/vouchers/manual/gift')) return json({gift_url:location.origin+'/gift-vouchers/fictional-salon/gift#gift='+id,email_ready:true,delivery:fixture.manualSent?{status:'sent',delivery_email:'recipient@example.test'}:null});
  if(p.endsWith('/owner/vouchers/manual/delivery')){fixture.manualSent=true;return json({gift_url:location.origin+'/gift-vouchers/fictional-salon/gift#gift='+id,email_ready:true,delivery:{status:'sent',delivery_email:body.email}});}
- if(p.endsWith('/public/fictional-salon/gift'))return json({business_name:'Fictional Salon',recipient_name:'Fictional Recipient',purchaser_name:'Fictional Buyer',message:'Happy birthday! A little time just for you.',amount_cents:5000,remaining_cents:3000,code:fixture.giftStatus==='active'?'GIFT-TEST-ONLY':null,status:fixture.giftStatus,expires_at:'2027-06-02T12:00:00Z',gift_url:location.href});
+ if(p.endsWith('/public/fictional-salon/gift'))return json({business_name:'Fictional Salon',recipient_name:'Fictional Recipient',purchaser_name:'Fictional Buyer',message:'Happy birthday! A little time just for you.',amount_cents:5000,remaining_cents:3000,code:fixture.giftStatus==='active'?'GIFT-TEST-ONLY':null,status:fixture.giftStatus,expires_at:fixture.giftStatus==='active'?'2027-06-02T12:00:00Z':null,gift_url:location.href});
  if(p.endsWith('/owner/orders'))return json({orders:[{id,status:'paid',amount_cents:5000,voucher_id:'voucher',purchaser_name:'Fictional Buyer',recipient_name:'Fictional Recipient',created_at:'2026-12-02T12:00:00Z',delivery:[{kind:'recipient',status:'sent'}]}]});
  if(p.endsWith('/delivery'))return json({pending:false});if(p.endsWith('/refund'))return json({status:'refunded'});
  if(p.endsWith('/status'))return fixture.failStatus?json({error:'Payment check unavailable'},503):json(paid());
@@ -81,6 +81,9 @@ try {
   await page.goto(origin + '/gift-vouchers/fictional-salon/gift#gift=00000000-0000-4000-8000-000000000002');
   await page.getByRole('link',{name:'Book with my gift'}).waitFor();
   await page.getByText('Credit left to enjoy').waitFor();
+  await page.emulateMedia({media:'print'});
+  assert.equal(await page.getByText('£30 remaining',{exact:true}).isVisible(),true);
+  await page.emulateMedia({media:'screen'});
   assert.equal(await page.getByText('buyer@example.test').count(),0);
   for(const width of [320,390,900]) { await page.setViewportSize({width,height:844}); assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false); }
   await page.setViewportSize({width:390,height:844});
@@ -95,6 +98,9 @@ try {
   await page.getByRole('button',{name:'Refresh balance'}).click();
   await page.getByText('This gift is no longer available.').waitFor();
   assert.equal(await page.getByRole('link',{name:'Book with my gift'}).count(),0);
+  await page.emulateMedia({media:'print'});
+  assert.equal(await page.getByText('This gift is no longer available to use.',{exact:true}).isVisible(),true);
+  await page.emulateMedia({media:'screen'});
   await page.goto(origin + '/owner');
   await page.getByRole('heading', { name: 'Sell vouchers online' }).waitFor();
   assert.equal(await page.getByRole('switch', { name: 'Online voucher sales' }).isChecked(), false);

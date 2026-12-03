@@ -45,7 +45,7 @@ export default function GiftVoucherCard() {
     <h1 className="gift-heading">A little time <em>for you.</em></h1>
     <p className="gift-subtitle">Something lovely to look forward to.</p>
     {error ? <div role="alert" className="gift-error">{error}<br/><button className="gift-quiet" onClick={() => setRefresh(n => n + 1)}>Try again</button></div> : !gift ? <p role="status">Opening your gift…</p> : <>
-      <GiftCard business={gift.business_name} recipient={gift.recipient_name} from={gift.purchaser_name} message={gift.message} amount={gift.amount_cents} treatment={gift.treatment_name} code={gift.code} expiry={gift.expires_at}/>
+      <GiftCard business={gift.business_name} recipient={gift.recipient_name} from={gift.purchaser_name} message={gift.message} amount={gift.amount_cents} treatment={gift.treatment_name} code={gift.code} expiry={gift.expires_at} balance={gift.remaining_cents} status={gift.status}/>
       <div className="gift-no-print">
         {gift.status === 'active' ? <>
           <div className="gift-balance"><span>{gift.remaining_cents < gift.amount_cents ? 'Credit left to enjoy' : 'Ready when you are'}</span><strong>{voucherMoney(gift.remaining_cents)}</strong></div>
