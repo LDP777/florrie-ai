@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import Button from '../components/ui/Button.jsx';
 import { API_BASE } from '../lib/config.js';
 import Icon from '../components/ui/Icon';
+import GiftCard from '../components/GiftCard.jsx';
 
 const money = value => `£${(value / 100).toFixed(2)}`;
 const empty = { type: 'amount', amount_cents: 5000, treatment_id: '', purchaser_name: '', purchaser_email: '', recipient_name: '', recipient_email: '', message: '' };
@@ -26,9 +27,12 @@ export default function GiftVoucherShop() {
   const key = `florrie-voucher-checkout:${slug}`;
   const pending = useRef(readSaved(key));
   const [catalogue, setCatalogue] = useState(null), [form, setForm] = useState(pending.current || empty);
-  const [sendToSelf, setSendToSelf] = useState(!!pending.current && pending.current.recipient_email === pending.current.purchaser_email);
+  const [sendToSelf, setSendToSelf] = useState(!pending.current || pending.current.recipient_email === pending.current.purchaser_email);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [order, setOrder] = useState(null), [refresh, setRefresh] = useState(0);
   const lock = useRef(false);
+  const [step, setStep] = useState(pending.current ? 3 : 1);
+  const formHeading = useRef(null);
+  useEffect(() => { if (step > 1) formHeading.current?.focus(); }, [step]);
   const params = new URLSearchParams(window.location.search), purchase = params.get('purchase');
   const token = new URLSearchParams(window.location.hash.slice(1)).get('token') || (pending.current?.request_id === purchase ? pending.current.token : null);
   const path = encodeURIComponent(slug);
@@ -59,6 +63,7 @@ export default function GiftVoucherShop() {
   const update = (field, value) => setForm(previous => ({ ...previous, [field]: value }));
   async function checkout(event) {
     event.preventDefault();
+    if (step < 3 && !pending.current) { setStep(n => n + 1); return; }
     if (lock.current) return;
     lock.current = true; setBusy(true); setError('');
     try {
@@ -96,12 +101,13 @@ export default function GiftVoucherShop() {
   }
   const value = form.type === 'treatment' ? catalogue?.treatments?.find(t => t.id === form.treatment_id)?.price_cents : form.amount_cents;
   const voucherExpired = order?.voucher?.expires_at && Date.parse(order.voucher.expires_at) <= Date.now();
-  const field = (name, label, type = 'text', maxLength = 150) => <label style={s.label}>{label}<input required type={type} maxLength={maxLength} value={form[name]} disabled={busy || !!pending.current}
-    onChange={e => update(name, e.target.value)} style={s.input} autoComplete={name === 'purchaser_email' ? 'email' : 'off'} /></label>;
+  const field = (name, label, type = 'text', maxLength = 150) => <label className="gift-field">{label}<input required type={type} maxLength={maxLength} value={form[name]} disabled={busy || !!pending.current}
+    onChange={e => update(name, e.target.value)} className="gift-input" autoComplete={name === 'purchaser_email' ? 'email' : 'off'} /></label>;
 
-  return <main style={s.page}>
-    <div style={s.brand}><Icon name="gift" size={28} /><span>Gift vouchers</span></div>
-    <h1 style={s.title}>{order?.business_name || catalogue?.business_name || 'A treat for someone you love'}</h1>
+  return <main className={`gift-page ${purchase ? 'gift-recipient' : ''}`}>
+    <div className="gift-brand"><Icon name="gift" size={18} />{order?.business_name || catalogue?.business_name || 'Gift vouchers'}</div>
+    <h1 className="gift-heading">Something lovely,<br/><em>just for them.</em></h1>
+    <p className="gift-subtitle">Choose a gift. Make it personal. Make their day.</p>
     {error && <div role="alert" style={s.error}>{error}<Button style={s.quiet} onClick={() => setRefresh(n => n + 1)}>Check again</Button></div>}
     {purchase ? order ? <section style={s.card} aria-live="polite">
       <h2 style={s.heading}>{order.status === 'refunded' ? 'Payment refunded' : order.status === 'refund_pending' ? 'Refund in progress' : order.voucher?.status === 'cancelled' ? 'Voucher unavailable' : order.voucher?.status === 'redeemed' ? 'Voucher used' : voucherExpired ? 'Voucher expired' : order.voucher ? 'Your voucher is ready' : order.status === 'expired' ? 'Checkout expired' : 'Payment not completed'}</h2>
@@ -117,37 +123,45 @@ export default function GiftVoucherShop() {
         {order.status === 'partially_refunded' && <p>The business refunded {money(order.refunded_cents)}. The balance above reflects that refund.</p>}
         <p>{voucherExpired || order.voucher.status !== 'active' ? 'This voucher cannot be used. Contact the business if you need help.' : order.delivery?.some(d => d.status === 'needs_review') ? 'The business needs to check the email delivery. Keep this code so you can use your voucher.'
           : order.delivery?.length && order.delivery.every(d => d.status === 'sent') ? 'We have sent your voucher emails. Check your spam folder if they have not arrived.' : 'We are sending your voucher emails. You can keep this code now.'}</p>
-        {order.voucher.status === 'active' && !voucherExpired && <a style={s.primary} href={`/book/${path}`}>Book with your voucher</a>}
+        {order.voucher.status === 'active' && !voucherExpired && <a className="gift-primary" href={order.voucher.gift_url || `/book/${path}`}>{order.voucher.gift_url ? 'Open, share or print gift card' : 'Book with your voucher'}</a>}
         <p style={s.hint}>Keep your code safe. Anyone with it can use the remaining credit.</p>
       </>}
       <Button style={s.quiet} onClick={() => setRefresh(n => n + 1)}>Refresh payment and delivery</Button>
       {['expired', 'refunded'].includes(order.status) && <a href={`/gift-vouchers/${path}`} style={s.quiet}>Back to gift vouchers</a>}
     </section> : !error && <p role="status">Checking your payment…</p>
       : catalogue ? !catalogue.available ? <section style={s.card}><h2 style={s.heading}>Online vouchers are unavailable</h2><p>Contact the business to ask about a gift voucher.</p><a href={`/book/${path}`} style={s.quiet}>View the booking page</a></section>
-        : <form style={s.card} onSubmit={checkout}>
-          <p>Choose a value or treatment, then choose where to send the voucher after payment.</p>
-          {pending.current && <p role="status" style={s.hint}>You have a checkout in progress. Continue with the same details to avoid buying twice.</p>}
-          {pending.current && <a style={s.quiet} href={`/gift-vouchers/${path}?purchase=${pending.current.request_id}#token=${pending.current.token}`}>Check or cancel this checkout</a>}
-          <fieldset disabled={busy || !!pending.current} style={s.fieldset}>
-            <legend style={s.label}>Choose your gift</legend>
-            <div style={s.options}>{['amount', ...(catalogue.treatments.length ? ['treatment'] : [])].map(type => <Button key={type} type="button" aria-pressed={form.type === type} onClick={() => update('type', type)} style={{ ...s.choice, ...(form.type === type ? s.selected : {}) }}>{type === 'amount' ? 'Choose a value' : 'Choose a treatment'}</Button>)}</div>
-            {form.type === 'amount' ? <div style={s.options}>{catalogue.amounts.map(amount => <Button key={amount} type="button" aria-pressed={form.amount_cents === amount} onClick={() => update('amount_cents', amount)} style={{ ...s.choice, ...(form.amount_cents === amount ? s.selected : {}) }}>{money(amount)}</Button>)}</div>
-              : <label style={s.label}>Treatment<select required value={form.treatment_id} onChange={e => update('treatment_id', e.target.value)} style={s.input}><option value="">Choose a treatment</option>{catalogue.treatments.map(t => <option key={t.id} value={t.id}>{t.name} · {money(t.price_cents)}</option>)}</select></label>}
-          </fieldset>
-          {field('purchaser_name', 'Your name')}{field('purchaser_email', 'Your email', 'email', 254)}
-          {field('recipient_name', 'Recipient name')}
-          <fieldset disabled={busy || !!pending.current} style={s.fieldset}>
-            <legend style={s.label}>Send the voucher to</legend>
-            <label style={{ display: 'flex', minHeight: 44, gap: 8, alignItems: 'center' }}><input type="radio" name="delivery" checked={!sendToSelf} onChange={() => setSendToSelf(false)} /> The recipient now</label>
-            <label style={{ display: 'flex', minHeight: 44, gap: 8, alignItems: 'center' }}><input type="radio" name="delivery" checked={sendToSelf} onChange={() => setSendToSelf(true)} /> Me, so I can give it later</label>
-          </fieldset>
-          {!sendToSelf && field('recipient_email', 'Recipient email', 'email', 254)}
-          <p style={s.hint}>{sendToSelf ? 'We will email the voucher to your email address. You can forward it or share the code when you are ready.' : 'We will email the voucher to your recipient after payment and send a copy to you.'}</p>
-          <label style={s.label}>Message (optional)<textarea value={form.message} maxLength={1000} rows={3} disabled={busy || !!pending.current} onChange={e => update('message', e.target.value)} style={s.input} /></label>
-          <p style={s.hint}>Valid for {catalogue.expires_months} months from payment, with {catalogue.business_name}. Your recipient can enter the code when booking or show it to the business.</p>
-          <Button type="submit" disabled={busy || !value} style={s.primary}>{busy ? 'Opening checkout…' : `Continue to pay ${value ? money(value) : ''}`}</Button>
-          <p style={s.hint}>Pay by card through Stripe. For questions about a refund, contact the business.</p>
-        </form> : !error && <p role="status">Loading gift vouchers…</p>}
+        : <div className="gift-layout">
+          <aside className="gift-preview"><GiftCard preview business={catalogue.business_name} recipient={form.recipient_name} from={form.purchaser_name} message={form.message} amount={value} treatment={form.type === 'treatment' ? catalogue.treatments.find(t => t.id === form.treatment_id)?.name : null}/><p className="gift-hint" style={{textAlign:'center'}}>A gift card to open, print or share. No account needed.</p></aside>
+          <form className="gift-form" onSubmit={checkout}>
+            <ol className="gift-steps" aria-label="Gift purchase steps">{['Your gift','Make it personal','Delivery'].map((label,index) => <li key={label} aria-current={step === index + 1 ? 'step' : undefined}>{index + 1}. {label}</li>)}</ol>
+            <h2 ref={formHeading} tabIndex={-1}>{step === 1 ? 'What would they love?' : step === 2 ? 'Make it theirs.' : 'Where shall we send it?'}</h2>
+            {pending.current && <p role="status" className="gift-hint">You have a checkout in progress. Continue with the same details to avoid buying twice.</p>}
+            {pending.current && <a className="gift-quiet" href={`/gift-vouchers/${path}?purchase=${pending.current.request_id}#token=${pending.current.token}`}>Check or cancel this checkout</a>}
+            <fieldset disabled={busy || !!pending.current} style={s.fieldset}>
+            {step === 1 && <>
+              {catalogue.treatments.length > 0 && <div className="gift-tabs">{['amount','treatment'].map(type => <button className="gift-choice" key={type} type="button" aria-pressed={form.type === type} onClick={() => update('type', type)}>{type === 'amount' ? 'Let them choose' : 'A favourite treatment'}</button>)}</div>}
+              {form.type === 'amount' ? <div className="gift-value-options">{catalogue.amounts.map(amount => <button className="gift-choice" key={amount} type="button" aria-pressed={form.amount_cents === amount} onClick={() => update('amount_cents', amount)}>{money(amount)}</button>)}</div>
+                : <label className="gift-field">Treatment<select required value={form.treatment_id} onChange={e => update('treatment_id', e.target.value)} className="gift-input"><option value="">Choose a treatment</option>{catalogue.treatments.map(t => <option key={t.id} value={t.id}>{t.name} · {money(t.price_cents)}</option>)}</select></label>}
+              <p className="gift-hint">Valid for {catalogue.expires_months} months from purchase. Any unused credit stays on the gift card.</p>
+            </>}
+            {step === 2 && <>
+              {field('recipient_name', 'Recipient name')}{field('purchaser_name', 'Your name')}
+              <label className="gift-field">A personal message <span style={{fontWeight:400}}>(optional)</span><textarea className="gift-input" rows={3} maxLength={1000} value={form.message} onChange={e => update('message', e.target.value)} placeholder="For your birthday, a little time just for you…"/></label>
+            </>}
+            {step === 3 && <>
+              {field('purchaser_email', 'Your email', 'email', 254)}
+              <p className="gift-hint">Your receipt goes here.</p>
+              <label className="gift-delivery"><input type="radio" name="delivery" checked={sendToSelf} onChange={() => setSendToSelf(true)}/><span>Me, so I can give it later<small>Keep the surprise. Print it or share the gift link.</small></span></label>
+              <label className="gift-delivery"><input type="radio" name="delivery" checked={!sendToSelf} onChange={() => setSendToSelf(false)}/><span>The recipient now<small>We email their gift card after payment.</small></span></label>
+              {!sendToSelf && field('recipient_email', 'Recipient email', 'email', 254)}
+              <p className="gift-hint">{sendToSelf ? 'Only you receive the gift card. Nothing is sent to the recipient.' : 'Your recipient receives the gift card. You receive a separate receipt.'}</p>
+            </>}
+            </fieldset>
+            <button type="submit" className="gift-primary" disabled={busy || !value}>{busy ? 'Opening checkout…' : step < 3 ? 'Continue' : `Continue to pay ${value ? money(value) : ''}`}<Icon name="arrow-right" size={16}/></button>
+            {step > 1 && !pending.current && <button type="button" className="gift-quiet" disabled={busy} onClick={() => setStep(n => n - 1)}>Back</button>}
+            {step === 3 && <p className="gift-hint">Secure card payment with Stripe. Valid for {catalogue.expires_months} months. Contact {catalogue.business_name} for help or refunds.</p>}
+          </form>
+        </div> : !error && <p role="status">Loading gift vouchers…</p>}
     <p style={s.footer}>Powered by Florrie</p>
   </main>;
 }

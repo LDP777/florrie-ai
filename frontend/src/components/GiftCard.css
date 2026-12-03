@@ -1,0 +1,48 @@
+.gift-page{max-width:1000px;margin:0 auto;padding:28px 22px 48px;color:var(--text-primary,#241b17);font-family:var(--font-body,'Plus Jakarta Sans',sans-serif);line-height:1.6;min-height:100dvh;box-sizing:border-box}
+.gift-page *{box-sizing:border-box}
+.gift-brand{font-size:14px;letter-spacing:.02em;color:var(--accent,#92405e);display:flex;gap:10px;align-items:center;justify-content:center;font-weight:600;margin-bottom:28px}
+.gift-heading{font-family:var(--font-display,'Playfair Display',Georgia,serif);font-size:clamp(32px,6vw,48px);line-height:1.15;font-weight:400;letter-spacing:-.035em;text-align:center;margin:0 0 12px}
+.gift-heading em{color:var(--accent,#92405e)}
+.gift-subtitle{text-align:center;color:var(--text-muted,#6b5d54);font-size:14px;margin:0 0 30px}
+.gift-layout{display:grid;grid-template-columns:1fr 1fr;gap:36px;align-items:start}
+.gift-preview{position:sticky;top:28px;min-width:0}
+.gift-card{isolation:isolate;position:relative;overflow:hidden;background:linear-gradient(140deg,#fffaf6 0%,#f6e8e7 100%);border:1px solid #e4cdd1;border-radius:20px;padding:30px 24px 22px;text-align:center;color:#582c3e;box-shadow:0 16px 38px -28px #642c4655;overflow-wrap:anywhere}
+.gift-card::after{content:'';pointer-events:none;position:absolute;inset:9px;border:1px solid #fff9;border-radius:13px;z-index:-1}
+.gift-card__flower{position:absolute;width:200px;right:-68px;top:-63px;color:#d18ca6;opacity:.14;transform:rotate(15deg);z-index:-1}
+.gift-card__flower ellipse{opacity:.65}
+.gift-card__brand{font-family:var(--font-display,'Playfair Display',Georgia,serif);font-size:23px;line-height:1.25;margin:0 0 26px}
+.gift-card__eyebrow{font-size:12px;margin:0 0 10px;color:#7b5263}
+.gift-card__value{font-family:var(--font-display,'Playfair Display',Georgia,serif);font-size:66px;letter-spacing:-.045em;line-height:1.15;font-variant-numeric:lining-nums}
+.gift-card__treatment{font-size:13px;margin:10px 0 20px}
+.gift-card__message{white-space:pre-wrap;font-size:14px;line-height:1.75;margin:24px 0;color:#5e454d}
+.gift-card__from{font-size:12px;margin:12px 0}
+.gift-card__footer{display:flex;flex-direction:column;gap:10px;border-top:1px solid #ddbec9;padding-top:18px;margin-top:26px;font-size:11px;color:#765461}
+.gift-card__code{font-size:13px;letter-spacing:.08em;font-weight:600;color:#582c3e}
+.gift-card__preview-label{font-size:8px;letter-spacing:.18em;display:block;margin-top:24px;color:#8e6b79}
+.gift-steps{display:flex;gap:6px;list-style:none;padding:0;margin:0 0 24px;font-size:11px;color:var(--text-muted,#6b5d54)}
+.gift-steps li{flex:1;border-top:2px solid var(--border,#e8ddd4);padding-top:8px}
+.gift-steps li[aria-current=step]{border-color:var(--accent,#92405e);color:var(--accent,#92405e);font-weight:700}
+.gift-form h2{font-size:19px;margin:0 0 16px;font-weight:600}
+.gift-field{display:block;font-weight:600;font-size:13px;margin:18px 0}
+.gift-input{display:block;width:100%;border:1px solid var(--border,#e8ddd4);border-radius:12px;min-height:48px;padding:12px 14px;font:inherit;font-size:16px;color:inherit;background:var(--bg-card,#fffcf9);margin-top:6px}
+.gift-input:focus-visible,.gift-page button:focus-visible,.gift-page a:focus-visible{outline:2px solid var(--accent,#92405e);outline-offset:3px}
+.gift-input textarea{resize:vertical}
+.gift-value-options{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin:16px 0}
+.gift-choice{border:1px solid var(--border,#e8ddd4);background:var(--bg-card,#fffcf9);border-radius:12px;min-height:48px;padding:10px 12px;font:inherit;font-weight:600;color:inherit;cursor:pointer}
+.gift-choice[aria-pressed=true]{border-color:var(--accent,#92405e);color:var(--accent,#92405e);background:var(--accent-light,#f6e7ec);box-shadow:inset 0 0 0 1px var(--accent,#92405e)}
+.gift-tabs{display:flex;gap:8px}.gift-tabs>*{flex:1;font-size:12px}
+.gift-primary{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:50px;padding:14px 18px;border:0;border-radius:26px;background:var(--accent,#92405e);color:#fff;font:inherit;font-weight:600;text-decoration:none;cursor:pointer;text-align:center;margin:20px 0 0}
+.gift-secondary{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 16px;border:1px solid var(--border,#e8ddd4);border-radius:24px;background:var(--bg-card,#fffcf9);color:var(--accent,#92405e);font:inherit;font-size:13px;text-decoration:none;cursor:pointer}
+.gift-quiet{min-height:44px;display:inline-flex;align-items:center;gap:8px;background:none;border:0;font:inherit;font-size:13px;color:var(--accent,#92405e);cursor:pointer;padding:10px 0;text-decoration:underline;text-underline-offset:4px}
+.gift-hint{font-size:12px;line-height:1.6;color:var(--text-muted,#6b5d54)}
+.gift-delivery{display:flex;align-items:flex-start;gap:12px;padding:14px;border:1px solid var(--border,#e8ddd4);border-radius:12px;margin:10px 0;font-size:13px;background:var(--bg-card,#fffcf9);cursor:pointer}
+.gift-delivery:has(input:checked){border-color:var(--accent,#92405e);background:var(--accent-light,#f6e7ec)}
+.gift-delivery input{accent-color:var(--accent,#92405e);margin-top:4px;width:16px;height:16px;flex-shrink:0}
+.gift-delivery small{display:block;font-size:11px;color:var(--text-muted,#6b5d54);margin-top:3px}
+.gift-footer{text-align:center;font-size:11px;margin-top:30px;color:var(--text-muted,#6b5d54)}
+.gift-error{padding:14px;border:1px solid #bd6c64;background:#fff3f0;border-radius:12px;font-size:13px;margin:18px 0;overflow-wrap:anywhere}
+.gift-page button:disabled{opacity:.55;cursor:default}
+.gift-recipient{max-width:540px}.gift-recipient .gift-card{margin:28px 0}.gift-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin:14px 0}
+.gift-balance{display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:14px;border-bottom:1px solid var(--border,#e8ddd4);padding:14px 0;margin:18px 0}
+@media(max-width:650px){.gift-page{padding:22px 20px 36px}.gift-layout{grid-template-columns:1fr;gap:26px}.gift-preview{position:static}.gift-card--preview{padding:22px 22px 18px}.gift-card--preview .gift-card__brand{margin-bottom:18px}.gift-card--preview .gift-card__value{font-size:54px}.gift-card--preview .gift-card__message{max-height:84px;overflow:auto;margin:16px 0}.gift-card--preview .gift-card__preview-label{margin-top:16px}.gift-heading{font-size:36px}.gift-brand{margin-bottom:22px}}
+@media print{body{background:white!important}.gift-page{padding:0;min-height:0;max-width:160mm}.gift-no-print,.gift-page>.gift-brand,.gift-page>.gift-heading,.gift-page>.gift-subtitle,.gift-page>.gift-footer{display:none!important}.gift-card{break-inside:avoid;box-shadow:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}.gift-card__message{max-height:none!important;overflow:visible!important}}

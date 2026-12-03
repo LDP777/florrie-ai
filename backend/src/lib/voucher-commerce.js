@@ -55,17 +55,24 @@ export function verifyVoucherPayment(order, session, intent, charge) {
 }
 
 const escape = value => String(value || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export function giftVoucherUrl(slug, voucher, appUrl) {
+  if (!voucher.gift_token) return null;
+  const url = new URL(`/gift-vouchers/${encodeURIComponent(slug)}/gift`, appUrl);
+  url.hash = `gift=${voucher.gift_token}`;
+  return url.href;
+}
 export function voucherDeliveryEmail(order, voucher, kind, appUrl) {
   const amount = `£${(voucher.remaining_cents / 100).toFixed(2)}`;
-  const expiry = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'Europe/London' }).format(new Date(voucher.expires_at));
+  const expiry = voucher.expires_at ? new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'Europe/London' }).format(new Date(voucher.expires_at)) : null;
   const url = new URL(`/book/${encodeURIComponent(order.booking_slug)}`, appUrl).href;
+  const giftUrl = giftVoucherUrl(order.booking_slug, voucher, appUrl);
   const subject = kind === 'buyer' ? `Your ${order.business_name} gift voucher receipt` : `A gift voucher for ${order.recipient_name}`;
   const intro = kind === 'buyer' ? `Thank you, ${order.purchaser_name}. You bought a ${order.business_name} voucher for ${order.recipient_name}.`
     : `${order.purchaser_name} has sent you a gift voucher for ${order.business_name}.`;
-  const details = `Value: ${amount}${voucher.treatment_name ? `, for ${voucher.treatment_name}` : ''}. Valid until ${expiry}.`;
+  const details = `Value: ${amount}${voucher.treatment_name ? `, for ${voucher.treatment_name}` : ''}.${expiry ? ` Valid until ${expiry}.` : ''}`;
   const instructions = 'Enter this code when booking, or show it to the business. Keep it safe: anyone with the code can use its remaining credit.';
   return { to: kind === 'buyer' ? order.purchaser_email : order.recipient_email, subject,
-    text: `${intro}\n\n${details}\nVoucher code: ${voucher.code}\n${order.message ? `\n${order.message}\n` : ''}\n${instructions}\nBook: ${url}\n\nContact ${order.business_name} about your voucher or a refund.`,
-    html: `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#241b17"><h1 style="font-size:24px">Gift voucher</h1><p>${escape(intro)}</p><p>${escape(details)}</p><p style="font-size:24px;font-weight:bold;letter-spacing:2px">${escape(voucher.code)}</p>${order.message ? `<p style="white-space:pre-wrap">${escape(order.message)}</p>` : ''}<p>${escape(instructions)}</p><p><a href="${escape(url)}">Book with ${escape(order.business_name)}</a></p><p>Contact ${escape(order.business_name)} about your voucher or a refund.</p></div>`,
+    text: `${intro}\n\n${details}\nVoucher code: ${voucher.code}\n${order.message ? `\n${order.message}\n` : ''}\n${giftUrl ? `Open, print or share your gift card: ${giftUrl}\n` : ''}${instructions}\nBook: ${url}\n\nContact ${order.business_name} about your voucher or a refund.`,
+    html: `<div style="background:#fbf6f1;padding:36px 18px;color:#241b17;font-family:'Plus Jakarta Sans',Arial,sans-serif"><div style="max-width:520px;margin:auto;text-align:center"><p style="font-size:13px;letter-spacing:2px">${escape(order.business_name)}</p><h1 style="font-family:'Playfair Display',Georgia,serif;font-size:36px;font-weight:400;margin:24px 0">A little time for you.</h1><p style="font-size:14px;line-height:1.7">${escape(intro)}</p><div style="border:1px solid #e3cbd3;border-radius:22px;background:#fffaf7;padding:30px 22px;margin:28px 0"><p style="color:#92405e;font-size:12px;letter-spacing:2px">A GIFT FOR ${escape(String(order.recipient_name || 'someone special').toUpperCase())}</p><p style="font-family:'Playfair Display',Georgia,serif;font-size:48px;margin:18px 0;color:#92405e">${escape(amount)}</p>${voucher.treatment_name ? `<p>${escape(voucher.treatment_name)}</p>` : ''}${order.message ? `<p style="font-size:16px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere">${escape(order.message)}</p>` : ''}<p style="font-size:13px">From ${escape(order.purchaser_name)}</p><p style="border-top:1px solid #e3cbd3;padding-top:20px;font-size:15px;letter-spacing:1px;overflow-wrap:anywhere">${escape(voucher.code)}</p>${expiry ? `<p style="font-size:12px;color:#6b5d54">Valid until ${escape(expiry)}</p>` : ''}</div><p><a href="${escape(giftUrl || url)}" style="display:inline-block;background:#92405e;color:white;border-radius:28px;padding:16px 28px;text-decoration:none;font-weight:bold">${giftUrl ? 'Open your gift card' : 'Book your treatment'}</a></p><p style="font-size:13px;line-height:1.7">${giftUrl ? 'Save it for yourself, print it or share it with someone special.<br>' : ''}${escape(instructions)}</p><p style="font-size:12px;line-height:1.7;color:#6b5d54">Contact ${escape(order.business_name)} about your voucher or a refund.<br>Sent with Florrie</p></div></div>`,
   };
 }

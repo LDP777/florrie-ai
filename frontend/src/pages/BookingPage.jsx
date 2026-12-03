@@ -1,3 +1,5 @@
+import { readBookingGift, clearBookingGift } from '../lib/gift-booking.js';
+import BookingGiftShopLink from '../components/BookingGiftShopLink.jsx';
 import { effectiveHours } from '../../../backend/src/lib/effective-hours.js';
 import { PATCH_TEST_LEAD_HOURS } from '../lib/patch-test-policy.js';
 import { cancellationNoticeHours, policyFeePercent } from '../lib/booking-policy.js';
@@ -267,6 +269,18 @@ export default function BookingPage() {
   const [discountLoading, setDiscountLoading] = useState(false);
   const [discountError, setDiscountError] = useState(null);
   const [appliedDiscount, setAppliedDiscount] = useState(null); // { code, type, discount_type, discount_value, promo_id?, voucher_id? }
+  useEffect(() => {
+    const giftCode = readBookingGift(slug);
+    if (!giftCode || isConfirmedReturn) return undefined;
+    const controller = new AbortController();
+    setDiscountInput(giftCode); setDiscountOpen(true); setDiscountLoading(true);
+    fetch(`${API_BASE}/api/booking/${slug}/validate-code`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({code:giftCode}), signal:controller.signal })
+      .then(async response => { const data = await response.json(); if (!response.ok || !data.valid) throw new Error(data.error || 'Could not apply this gift voucher.'); if (!controller.signal.aborted) setAppliedDiscount(data); })
+      .catch(error => { if (!controller.signal.aborted) setDiscountError(error.message); })
+      .finally(() => { if (!controller.signal.aborted) setDiscountLoading(false); });
+    return () => controller.abort();
+  }, [slug, isConfirmedReturn]);
+  useEffect(() => { if (success) clearBookingGift(slug); }, [success, slug]);
   // Dynamic consultation forms (loaded from form builder, falls back to defaults).
   // An ARRAY: booking brows + lashes together must ask BOTH forms, not just the first.
   const [consultationForms, setConsultationForms] = useState([]);
@@ -364,8 +378,17 @@ export default function BookingPage() {
   // Add-on totals
   const addOnTotal = selectedAddOns.reduce((sum, ao) => sum + (ao.price_cents || 0), 0);
   const addOnDuration = selectedAddOns.reduce((sum, ao) => sum + (ao.duration_minutes || 0), 0);
-  // Calculate discount
-  const discountCents = appliedDiscount
+  const giftTreatmentMatches = !appliedDiscount?.treatment_id || selectedTreatments.some(t => t.id === appliedDiscount.treatment_id);
+  const importedGiftTreatment = useRef(null);
+  useEffect(() => {
+    if (!appliedDiscount?.treatment_id || readBookingGift(slug) !== appliedDiscount.code || importedGiftTreatment.current === appliedDiscount.code) return;
+    const treatment = treatments.find(t => t.id === appliedDiscount.treatment_id);
+    if (!treatment) return;
+    importedGiftTreatment.current = appliedDiscount.code;
+    if (!selectedTreatments.length) setSelectedTreatments([treatment]);
+  }, [appliedDiscount, treatments, selectedTreatments.length, slug]);
+  // Calculate discount only for a treatment this gift can cover.
+  const discountCents = appliedDiscount && giftTreatmentMatches
     ? appliedDiscount.discount_type === 'percentage'
       ? Math.round((combinedTreatmentCents + addOnTotal) * appliedDiscount.discount_value / 100)
       : Math.min(appliedDiscount.discount_value, combinedTreatmentCents + addOnTotal)
@@ -672,6 +695,7 @@ export default function BookingPage() {
     }
   }
   function removeDiscount() {
+    clearBookingGift(slug);
     setAppliedDiscount(null);
     setDiscountInput('');
     setDiscountError(null);
@@ -980,6 +1004,7 @@ export default function BookingPage() {
 
   // Submit booking via backend API (handles client creation, conflict checks, deposits)
   async function handleBook() {
+    if (appliedDiscount?.type === 'voucher' && (!giftTreatmentMatches || selectedPackage)) { setError('Choose the treatment on your gift card, or remove the gift code to continue with this booking.'); return; }
     if (!bookingEmail) { setError('Verify your email before booking.'); setStep(2); return; }
     // Refuse before anything is created. A booking that skips the medical
     // questions is exactly the booking Ellie needs the answers for, and the
@@ -1350,6 +1375,7 @@ export default function BookingPage() {
         <h1 style={styles.businessName}>{bizName}</h1>
         <p style={{ ...styles.subtitle, color: onBrandColour, opacity: 0.85 }}>{headerTagline}</p>
       </div>
+      {appliedDiscount?.type === 'voucher' && readBookingGift(slug) === appliedDiscount.code && <p role="status" style={{textAlign:'center',fontSize:13,color:brandInk,padding:'0 16px',margin:'8px 0 16px'}}>Your <Money pence={appliedDiscount.discount_value}/> gift is ready.{appliedDiscount.treatment_name ? ` For ${appliedDiscount.treatment_name}.` : ' Choose your treatment below.'}</p>}
       {/* Progress. The health form gets a dot and a label of its own as soon as
           we know she is going to be asked for it, so it stops arriving from
           nowhere between "Your Details" and "Confirm". */}
@@ -2304,7 +2330,7 @@ export default function BookingPage() {
                   border: '1px solid var(--success, #386F52)', fontSize: 13,
                 }}>
                   <span style={{ color: 'var(--success, #386F52)', fontWeight: 600 }}>
-                    ✓ {appliedDiscount.code}, saving <Money pence={discountCents} />
+                    {giftTreatmentMatches ? <>✓ {appliedDiscount.code}, saving <Money pence={discountCents} /></> : <>This gift is for {appliedDiscount.treatment_name || 'a different treatment'}. Choose that treatment or remove the code.</>}
                   </span>
                   <button className="fl-tap" onClick={removeDiscount} style={{ background: 'none', border: 'none', fontSize: 16, color: 'var(--text-muted)',
                     cursor: 'pointer', padding: '0 4px', fontFamily: 'inherit',
@@ -2461,6 +2487,7 @@ export default function BookingPage() {
           </div>
         )}
       </div>
+      <BookingGiftShopLink slug={slug} />
       <SalonInfo beautician={beautician} reviewsData={reviewsData} brand={brand} />
       <div style={styles.footer}>
         <span style={styles.footerText}>Powered by </span>

@@ -3,7 +3,7 @@ import Stripe from 'stripe';
 import { supabase } from '../config.js';
 import { sendEmail } from './notifications.js';
 import { estimateStripeFee } from '../lib/platform-fees.js';
-import { VOUCHER_AMOUNTS, VoucherCommerceError, orderFingerprint, providerId, tokenHash, verifyVoucherPayment, voucherCheckoutPayload, voucherDeliveryEmail } from '../lib/voucher-commerce.js';
+import { VOUCHER_AMOUNTS, VoucherCommerceError, giftVoucherUrl, orderFingerprint, providerId, tokenHash, verifyVoucherPayment, voucherCheckoutPayload, voucherDeliveryEmail } from '../lib/voucher-commerce.js';
 
 const checked = async query => { const { data, error } = await query; if (error) throw error; return data; };
 const first = async query => (await checked(query))?.[0] || null;
@@ -33,6 +33,9 @@ export function createVoucherCommerceStore(db) {
     patch: (id, patch) => checked(db.from('gift_voucher_orders').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id).select().single()),
     expire: id => checked(db.from('gift_voucher_orders').update({ status: 'expired', checkout_payload: null, checkout_url: null, checked_at: new Date().toISOString() }).eq('id', id).eq('status', 'pending')),
     voucher: id => checked(db.from('gift_vouchers').select('*').eq('id', id).maybeSingle()),
+    gift: (owner, token) => checked(db.from('gift_vouchers').select('*').eq('beautician_id', owner).eq('gift_token', token).maybeSingle()),
+    manualDelivery: id => checked(db.from('gift_voucher_deliveries').select('status,sent_at,delivery_email').eq('voucher_id', id).maybeSingle()),
+    queueManual: (owner, id, input) => first(db.rpc('queue_manual_gift_voucher', { p_owner: owner, p_voucher: id, p_email: input.email, p_request: input.request_id, p_confirm: input.confirm_another_copy })),
     list: (owner, offset = 0) => checked(db.from('gift_voucher_orders').select('id,status,amount_cents,refunded_cents,voucher_id,purchaser_name,recipient_name,created_at,paid_at,attention_reason,refund_fee_status,delivery:gift_voucher_deliveries(kind,status)').eq('beautician_id', owner).order('created_at', { ascending: false }).order('id').range(offset, offset + 99)),
     deliveries: id => checked(db.from('gift_voucher_deliveries').select('*').eq('order_id', id).order('kind')),
     dueOrders: () => checked(db.from('gift_voucher_orders').select('*').or('status.in.(pending,refund_pending),refund_fee_status.eq.pending').order('checked_at').limit(10)),
@@ -154,8 +157,32 @@ export function createVoucherCommerce({ store, stripe, send = sendEmail, now = (
     const delivery = await store.deliveries(order.id);
     return { purchase_id: order.id, status: order.status, business_name: order.business_name, amount_cents: order.amount_cents,
       refunded_cents: order.refunded_cents, checkout_url: order.status === 'pending' && !await store.deleting(order.beautician_id) ? order.checkout_url : null,
-      voucher: voucher ? { code: voucher.code, remaining_cents: voucher.remaining_cents, expires_at: voucher.expires_at, treatment_name: voucher.treatment_name, status: voucher.status } : null,
+      voucher: voucher ? { code: voucher.code, remaining_cents: voucher.remaining_cents, expires_at: voucher.expires_at, treatment_name: voucher.treatment_name, status: voucher.status, gift_url: giftVoucherUrl(slug, voucher, appUrl) } : null,
       delivery: delivery.map(d => ({ kind: d.kind, status: d.status })), attention: !!order.attention_reason };
+  }
+  async function gift(slug, token) {
+    const owner = await store.bySlug(slug);
+    if (!owner || await store.deleting(owner.id)) throw new VoucherCommerceError('This gift card is unavailable. Contact the business.', 404);
+    const voucher = await store.gift(owner.id, token);
+    if (!voucher) throw new VoucherCommerceError('Gift card not found. Open the full link you were sent.', 404);
+    const active = voucher.status === 'active' && voucher.remaining_cents > 0 && (!voucher.expires_at || Date.parse(voucher.expires_at) > +now());
+    return { business_name: owner.business_name || owner.first_name, recipient_name: voucher.recipient_name, purchaser_name: voucher.purchaser_name,
+      message: voucher.message, amount_cents: voucher.amount_cents, remaining_cents: voucher.remaining_cents, treatment_name: voucher.treatment_name,
+      expires_at: voucher.expires_at, status: active ? 'active' : voucher.status === 'active' ? 'expired' : voucher.status,
+      code: active ? voucher.code : null, gift_url: giftVoucherUrl(slug, voucher, appUrl) };
+  }
+  async function ownerGift(ownerId, id) {
+    const voucher = await store.voucher(id), owner = await store.owner(ownerId);
+    if (!owner || !voucher || voucher.beautician_id !== ownerId || await store.deleting(ownerId)) throw new VoucherCommerceError('Gift card not found.', 404);
+    return { gift_url: giftVoucherUrl(owner.booking_slug, voucher, appUrl), delivery: voucher.purchase_order_id ? null : await store.manualDelivery(id), email_ready: emailReady() };
+  }
+  async function sendManualGift(ownerId, id, input) {
+    if (!emailReady()) throw new VoucherCommerceError('Email delivery is unavailable. You can still share the gift link.', 503);
+    const row = await store.queueManual(ownerId, id, input);
+    if (!row) throw new VoucherCommerceError('Gift delivery could not be queued. Try again.', 503);
+    // Once queued, provider downtime is recoverable by the outbox scheduler.
+    try { await deliver(row.id); } catch { /* The persisted status is shown below. */ }
+    return ownerGift(ownerId, id);
   }
   async function cancelCheckout(slug, id, token) {
     const order = await store.order(id); assertToken(order, slug, token);
@@ -171,7 +198,16 @@ export function createVoucherCommerce({ store, stripe, send = sendEmail, now = (
     let row = await store.claimDelivery(id);
     if (!row) return false;
     try {
-      const order = await store.order(row.order_id), voucher = order?.voucher_id && await store.voucher(order.voucher_id);
+      let order, voucher;
+      if (row.order_id) {
+        order = await store.order(row.order_id);
+        voucher = order?.voucher_id ? await store.voucher(order.voucher_id) : null;
+      } else {
+        voucher = await store.voucher(row.voucher_id);
+        const owner = voucher ? await store.owner(voucher.beautician_id) : null;
+        if (owner && voucher && !voucher.purchase_order_id) order = { ...voucher, booking_slug: owner.booking_slug, business_name: owner.business_name || owner.first_name,
+          status: 'paid', recipient_email: row.delivery_email, voucher_id: voucher.id };
+      }
       if (!order || await store.deleting(order.beautician_id) || !['paid', 'partially_refunded'].includes(order.status) || !voucher || voucher.status !== 'active' || voucher.remaining_cents <= 0) {
         await store.finishDelivery(row, { status: 'skipped' }); return false;
       }
@@ -333,10 +369,9 @@ export function createVoucherCommerce({ store, stripe, send = sendEmail, now = (
     return { checked: rows.length };
   }
   async function process() {
-    if (!stripe) return { checked: 0, sent: 0 };
     let errors = 0, sent = 0, count = 0;
     const batch = async (rows, work) => { for (let i = 0; i < rows.length; i += 4) await Promise.all(rows.slice(i, i + 4).map(work)); };
-    await batch(await store.dueOrders(), async row => {
+    await batch(stripe ? await store.dueOrders() : [], async row => {
       try { if (row.status === 'refund_pending' || row.refund_fee_status === 'pending') await finishRefund(row); else await reconcile(row); count++; }
       catch { await store.patch(row.id, { checked_at: now().toISOString() }).catch(() => {}); errors++; }
     });
@@ -348,7 +383,7 @@ export function createVoucherCommerce({ store, stripe, send = sendEmail, now = (
     if (errors) throw new Error(`${errors} voucher operations need retry`);
     return { checked: count, sent };
   }
-  return { settings, saveSettings, catalogue, purchase, status, cancelCheckout, reconcile, deliver, deliverOrder, retryDelivery, refund, orders, handleEvent, process, deletionInventory, closeOwnerCheckouts };
+  return { settings, saveSettings, catalogue, purchase, status, gift, ownerGift, sendManualGift, cancelCheckout, reconcile, deliver, deliverOrder, retryDelivery, refund, orders, handleEvent, process, deletionInventory, closeOwnerCheckouts };
 }
 
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY, { timeout: 15000, maxNetworkRetries: 1 }) : null;

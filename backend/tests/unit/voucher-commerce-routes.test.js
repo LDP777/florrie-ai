@@ -10,7 +10,7 @@ import { VoucherCommerceError } from '../../src/lib/voucher-commerce.js';
 const owner = '00000000-0000-4000-8000-000000000001', id = '00000000-0000-4000-8000-000000000002', token = 'a'.repeat(64);
 let server, base, service;
 beforeEach(async () => {
-  service = Object.fromEntries(['settings', 'saveSettings', 'orders', 'refund', 'retryDelivery', 'catalogue', 'purchase', 'status', 'cancelCheckout'].map(name => [name, vi.fn(async () => ({ status: 'ok' }))]));
+  service = Object.fromEntries(['settings', 'saveSettings', 'orders', 'refund', 'retryDelivery', 'catalogue', 'purchase', 'status', 'cancelCheckout', 'gift', 'ownerGift', 'sendManualGift'].map(name => [name, vi.fn(async () => ({ status: 'ok' }))]));
   const app = express(); app.use(express.json());
   app.use('/api/voucher-commerce', createVoucherCommerceRouter(service, (req, res, next) => {
     if (req.get('Authorization') !== 'Bearer fictional') return res.status(401).json({ error: 'Sign in' });
@@ -56,4 +56,16 @@ describe('voucher commerce HTTP boundary', () => {
     service.status.mockRejectedValue(new VoucherCommerceError('Voucher purchase not found.', 404));
     expect((await request(`/public/fictional-salon/orders/${id}/status`, { token })).status).toBe(404);
   });
+  it('keeps gift access private and scopes owner delivery to the authenticated artist', async () => {
+    expect((await request('/public/fictional-salon/gift',{})).status).toBe(400);
+    const response=await request('/public/fictional-salon/gift',{token:id});
+    expect(response.status).toBe(200); expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(service.gift).toHaveBeenCalledWith('fictional-salon',id);
+    expect((await request(`/owner/vouchers/${id}/gift`)).status).toBe(401);
+    expect((await request(`/owner/vouchers/${id}/delivery`,{email:'buyer@example.test',request_id:id})).status).toBe(401);
+    expect((await request(`/owner/vouchers/${id}/delivery`,{email:'buyer@example.test',request_id:id,beautician_id:'other'},true)).status).toBe(400);
+    await request(`/owner/vouchers/${id}/delivery`,{email:'BUYER@example.test',request_id:id},true);
+    expect(service.sendManualGift).toHaveBeenCalledWith(owner,id,{email:'buyer@example.test',request_id:id,confirm_another_copy:false});
+  });
+
 });

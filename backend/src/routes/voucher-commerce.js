@@ -24,6 +24,11 @@ export function createVoucherCommerceRouter(service = voucherCommerce, auth = re
   const id = value => z.uuid().parse(value);
   const slug = value => z.string().regex(/^[a-zA-Z0-9_-]{1,120}$/).parse(value);
   router.get('/owner/settings', auth, run(async (req, res) => res.json({ settings: await service.settings(req.beautician.id) })));
+  router.get('/owner/vouchers/:id/gift', auth, run(async (req, res) => res.json(await service.ownerGift(req.beautician.id, id(req.params.id)))));
+  router.post('/owner/vouchers/:id/delivery', auth, run(async (req, res) => {
+    const input = z.object({ email: z.email().max(254).transform(value => value.toLowerCase()), request_id: z.uuid(), confirm_another_copy: z.boolean().default(false) }).strict().parse(req.body);
+    res.json(await service.sendManualGift(req.beautician.id, id(req.params.id), input));
+  }));
   router.put('/owner/settings', auth, run(async (req, res) => res.json({ settings: await service.saveSettings(req.beautician.id, voucherShopSchema.parse(req.body)) })));
   router.get('/owner/orders', auth, run(async (req, res) => {
     const offset = z.coerce.number().int().min(0).max(100000).default(0).parse(req.query.offset);
@@ -39,6 +44,10 @@ export function createVoucherCommerceRouter(service = voucherCommerce, auth = re
   }));
   router.use('/public', publicLimit);
   router.get('/public/:slug', run(async (req, res) => res.json(await service.catalogue(slug(req.params.slug)))));
+  router.post('/public/:slug/gift', run(async (req, res) => {
+    const input = z.object({ token: z.uuid() }).strict().parse(req.body);
+    res.json(await service.gift(slug(req.params.slug), input.token));
+  }));
   router.post('/public/:slug/orders', checkoutLimit, run(async (req, res) => {
     res.json(await service.purchase(slug(req.params.slug), voucherOrderSchema.parse(req.body)));
   }));

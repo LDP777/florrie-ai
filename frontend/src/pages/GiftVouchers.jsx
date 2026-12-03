@@ -1,3 +1,4 @@
+import VoucherGiftActions, { VoucherShopLink } from '../components/VoucherGiftActions.jsx';
 import { PrivateAmount, PrivateText, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import { voucherIsActive } from './more-reliability.js';
 import { useState, useEffect, useRef } from 'react';
@@ -97,7 +98,7 @@ export default function GiftVouchers() {
       setVouchers(prev => [giftVoucher, ...prev.filter(v => v.id !== giftVoucher.id)]);
       createId.current = null;
       setForm({ type: 'amount', amount_cents: 5000, treatment_id: '', buyer_name: '', recipient_name: '', recipient_email: '', message: '', expires_months: 6 });
-      setShowCreate(false); setTab('active'); setNotice('Voucher created. Copy its code to share it.');
+      setShowCreate(false); setTab('active'); setNotice('Voucher created. Open Share or send gift to give it to someone.');
     } catch (err) { setError(err.message || 'Could not create this voucher. Your details are still here.'); }
     finally { lock.current = false; setSaving(false); }
   }
@@ -163,6 +164,7 @@ export default function GiftVouchers() {
         </div>
       </div>
 
+      <VoucherShopLink refreshKey={tab} onSettings={() => setTab('online')} />
       {/* Quick actions */}
       <div style={styles.quickActions}>
         <button disabled={clientDetailsHidden} onClick={() => { setShowCreate(true); setTab('create'); }} style={styles.createBtn}>
@@ -199,7 +201,7 @@ export default function GiftVouchers() {
             <div style={styles.emptyState}>
               <span style={{ fontSize: 32, display: 'block', marginBottom: 8 }}><Icon name="gift" size={32} /></span>
               <p style={styles.emptyTitle}>No active vouchers</p>
-              <p style={styles.emptyDesc}>Create a voucher, then share its code with the recipient.</p>
+              <p style={styles.emptyDesc}>Create a gift card to send, print or share with someone special.</p>
             </div>
           ) : (
             <div style={styles.voucherList}>
@@ -214,7 +216,7 @@ export default function GiftVouchers() {
       {/* === CREATE TAB === */}
       {tab === 'create' && (
         <div style={styles.formCard}>
-          <p style={styles.emptyDesc}>Arrange payment with the buyer first. Creating a voucher does not charge a card or send an email. Clients can use the code on your booking page.</p>
+          <p style={styles.emptyDesc}>Arrange payment with the buyer first. Create the gift card here, then choose Share or send gift. For online payments, share your gift shop link instead.</p>
           <div style={styles.formGroup}>
             <label style={styles.formLabel}>Voucher type</label>
             <div style={styles.typeRow}>
@@ -481,6 +483,7 @@ function VoucherCard({ voucher, onRedeem, onCopy }) {
           <button disabled={clientDetailsHidden} onClick={onRedeem} style={styles.redeemSmallBtn}>Redeem</button>
         )}
       </div>
+      {isActive && <VoucherGiftActions voucher={voucher}/>}
     </div>
   );
 }

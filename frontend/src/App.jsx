@@ -56,6 +56,7 @@ const Team = lazy(() => import('./pages/Team.jsx'));
 const SharedSalon = lazy(() => import('./pages/SharedSalon.jsx'));
 const PublicMembership = lazy(() => import('./pages/PublicMembership.jsx'));
 const GiftVoucherShop = lazy(() => import('./pages/GiftVoucherShop.jsx'));
+const GiftVoucherCard = lazy(() => import('./pages/GiftVoucherCard.jsx'));
 const Insights = lazy(() => import('./pages/Insights.jsx'));
 const Analytics = lazy(() => import('./pages/Analytics.jsx'));
 // Waitlist removed , use WaitlistPro (/waitlist-pro) instead
@@ -292,6 +293,7 @@ const PUBLIC_ROUTES = [
   ['/memberships/manage', PublicMembership],
   ['/memberships/:planId', PublicMembership],
   ['/gift-vouchers/:slug', GiftVoucherShop],
+  ['/gift-vouchers/:slug/gift', GiftVoucherCard],
   ['/privacy', PrivacyPolicy],
   ['/support', Support],
   ['/terms', TermsPage],

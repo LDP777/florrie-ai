@@ -15,7 +15,7 @@ CREATE UNIQUE INDEX receipt ON transactions(stripe_payment_intent_id) WHERE type
 CREATE TABLE gift_vouchers(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),beautician_id uuid REFERENCES beauticians ON DELETE CASCADE,code text,amount_cents integer,remaining_cents integer,purchaser_name text,purchaser_email text,recipient_name text,recipient_email text,message text,status text,purchased_at timestamptz,expires_at timestamptz,redeemed_at timestamptz);
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 `);
-for (const file of ['20261201232341_voucher_balance_integrity.sql', '20261202005346_gift_voucher_commerce.sql']) await db.exec(await readFile(new URL(`../../supabase/migrations/${file}`, import.meta.url), 'utf8'));
+for (const file of ['20261201232341_voucher_balance_integrity.sql', '20261202005346_gift_voucher_commerce.sql', '20261202235103_gift_voucher_gifting.sql']) await db.exec(await readFile(new URL(`../../supabase/migrations/${file}`, import.meta.url), 'utf8'));
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 await db.query('INSERT INTO beauticians(id,auth_id) VALUES($1,$1),($2,$2)', [id(1), id(2)]);
 const row = async (table, key) => (await db.query(`SELECT * FROM ${table} WHERE id=$1`, [key])).rows[0];
@@ -128,5 +128,47 @@ await db.query("UPDATE gift_voucher_orders SET status='expired' WHERE id=$1", [i
 await db.query('DELETE FROM beauticians WHERE id=$1', [id(1)]);
 assert.equal((await db.query('SELECT count(*)::int n FROM gift_voucher_orders')).rows[0].n, 1);
 assert.equal((await db.query('SELECT count(*)::int n FROM gift_vouchers')).rows[0].n, 1);
+// Manual gifts use the same leased outbox but never manufacture a paid order.
+await db.query("INSERT INTO gift_vouchers(id,beautician_id,code,amount_cents,remaining_cents,status,expires_at) VALUES($1,$2,'MANUAL-FICTIONAL',5000,5000,'active',now()+interval '6 months')",[id(800),id(2)]);
+const manual = await row('gift_vouchers',id(800));
+assert.match(manual.gift_token,/^[a-f0-9-]{36}$/);
+assert.notEqual(manual.gift_token,(await balance(20)).gift_token);
+const queue = (request, owner=id(2), email='recipient@example.test',confirm=false) => db.query('SELECT * FROM queue_manual_gift_voucher($1,$2,$3,$4,$5)',[owner,id(800),email,id(request),confirm]);
+await assert.rejects(queue(801,id(1)),/unavailable/);
+await assert.rejects(queue(801,id(2),'invalid'),/email/);
+const firstManual = (await queue(801)).rows[0];
+assert.equal(firstManual.order_id,null);
+assert.equal((await queue(801)).rows[0].id,firstManual.id);
+await assert.rejects(queue(801,id(2),'different@example.test'),/changed/);
+assert.equal((await db.query('SELECT count(*)::int n FROM gift_voucher_deliveries WHERE voucher_id=$1',[id(800)])).rows[0].n,1);
+let manualClaimed=(await db.query('SELECT * FROM claim_gift_voucher_delivery($1,$2)',[firstManual.id,id(802)])).rows[0];
+assert.equal((await db.query('SELECT * FROM claim_gift_voucher_delivery($1,$2)',[firstManual.id,id(803)])).rows.length,0);
+await assert.rejects(queue(804),/progress/);
+await assert.rejects(db.query('SELECT * FROM begin_gift_voucher_delivery($1,$2,$3)',[firstManual.id,manualClaimed.lease_token,{mail:{to:'wrong@example.test'},balance_cents:5000}]),/content/);
+const manualPayload={mail:{to:'recipient@example.test',subject:'Fictional gift',html:'Private gift card'},balance_cents:5000};
+await db.query('SELECT * FROM begin_gift_voucher_delivery($1,$2,$3)',[firstManual.id,manualClaimed.lease_token,manualPayload]);
+await db.query("UPDATE gift_voucher_deliveries SET status='sent',sent_at=now(),lease_token=null,lease_until=null WHERE id=$1",[firstManual.id]);
+assert.equal((await queue(801)).rows[0].status,'sent','retry after lost response does not send again');
+await assert.rejects(queue(805),/Confirm/);
+assert.equal((await queue(805,id(2),'buyer@example.test',true)).rows[0].generation,1);
+assert.equal((await queue(801)).rows[0].generation,1,'an old request cannot reset a newer delivery');
+await assert.rejects(queue(806,id(2),'third@example.test'),/pending/);
+manualClaimed=(await db.query('SELECT * FROM claim_gift_voucher_delivery($1,$2)',[firstManual.id,id(807)])).rows[0];
+await db.query('SELECT * FROM begin_gift_voucher_delivery($1,$2,$3)',[firstManual.id,manualClaimed.lease_token,{...manualPayload,mail:{...manualPayload.mail,to:'buyer@example.test'}}]);
+await db.query("UPDATE gift_voucher_deliveries SET lease_until=now()-interval '1 second',first_attempt_at=now()-interval '24 hours' WHERE id=$1",[firstManual.id]);
+assert.equal((await db.query('SELECT * FROM claim_gift_voucher_delivery($1,$2)',[firstManual.id,id(808)])).rows.length,0);
+assert.equal((await row('gift_voucher_deliveries',firstManual.id)).status,'needs_review');
+await queue(809,id(2),'buyer@example.test',true);
+await db.query('INSERT INTO account_deletions(beautician_id) VALUES($1)',[id(2)]);
+assert.equal((await db.query('SELECT * FROM claim_gift_voucher_delivery($1,$2)',[firstManual.id,id(810)])).rows.length,0);
+assert.equal((await row('gift_voucher_deliveries',firstManual.id)).status,'skipped');
+for(const role of ['anon','authenticated']) {
+ await db.exec(`SET ROLE ${role}`);
+ await assert.rejects(db.query('SELECT * FROM gift_voucher_delivery_requests'),/permission denied/);
+ await assert.rejects(queue(811),/permission denied/);
+ await db.exec('RESET ROLE');
+}
+await db.query('DELETE FROM gift_vouchers WHERE id=$1',[id(800)]);
+assert.equal((await db.query('SELECT count(*)::int n FROM gift_voucher_delivery_requests WHERE voucher_id=$1',[id(800)])).rows[0].n,0);
 await db.close();
 console.log('PASS: voucher ownership, atomic issuance/ledger/outbox, webhook replay, payment mismatch, refund/redeem exclusion, partial and early refunds, delivery leases/window, explicit resend, API grants and deletion isolation');
