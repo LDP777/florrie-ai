@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-12-03',
     changes: [
       {
+        id: 'simpler-gift-voucher-workspace',
+        title: 'Gift vouchers, easier to manage',
+        description: 'Find a gift by name or code, then open it to send, print or use its credit. Online purchases now have their own list.',
+        to: '/vouchers', linkLabel: 'Open gift vouchers',
+        commits: ['02511b2'],
+      },
+      {
         id: 'personal-gift-cards',
         title: 'Gift cards made for giving',
         description: 'Share your gift shop link so anyone can buy for someone special. Add a message, email the gift, or print it to give in person. Existing vouchers can be sent too.',
