@@ -21,6 +21,7 @@ import {
   paramsFor,
   specFor,
 } from '../lib/whatsapp-templates.js';
+import { instagramBookingKey, receiptMessageId } from '../lib/instagram-booking-key.js';
 import { authorship } from '../lib/authorship.js';
 import { deDash } from '../lib/text.js';
 import { appointmentIcs, googleCalendarUrl } from '../lib/ical.js';
@@ -2527,4 +2528,68 @@ async function logChannelFailover(beauticianId, client, failedChannel, messageTy
   } catch (err) {
     logger.warn({ err }, 'channel failover log failed (non-fatal)');
   }
+}
+
+
+// Called only with a server-retrieved or signed Stripe session, after the diary
+// transition. Instagram-only clients have no destination in the SMS/email path.
+export async function confirmInstagramCheckout(session) {
+  const meta = session?.metadata;
+  if (!meta?.instagram_booking || session.mode !== 'payment' || session.payment_status !== 'paid'
+    || session.currency !== 'gbp' || meta.payment_type !== 'deposit') return;
+  const { appointment_id: appointmentId, beautician_id: salon, client_id: clientId } = meta;
+  const { data: a, error } = await supabase.from('appointments')
+    .select('id, starts_at, status, booked_via, deposit_paid, deposit_cents, management_token, duration_minutes, extra_treatment_ids, treatments(name), clients(first_name,instagram_id,blocked_at,marketing_consent,marketing_opted_out_at,messaging_autonomy), beauticians(booking_slug,instagram_page_token)')
+    .eq('id', appointmentId).eq('beautician_id', salon).eq('client_id', clientId).maybeSingle();
+  if (error) throw error;
+  const client = a?.clients;
+  const biz = a?.beauticians;
+  if (a?.status !== 'confirmed' || a.booked_via !== 'ai_front_desk' || !a.deposit_paid
+    || !(a.deposit_cents > 0) || a.deposit_cents !== session.amount_total || !a.management_token
+    || !biz?.booking_slug || client?.blocked_at
+    || instagramBookingKey(salon, clientId, client?.instagram_id) !== meta.instagram_booking) return;
+
+  const { data: inbound, error: readError } = await supabase.from('messages').select('created_at')
+    .eq('beautician_id', salon).eq('client_id', clientId).eq('channel', 'instagram')
+    .eq('direction', 'inbound').order('created_at', { ascending: false }).limit(1).maybeSingle();
+  if (readError) throw readError;
+  const age = Date.now() - Date.parse(inbound?.created_at);
+  const canReply = age >= 0 && age < 86400000 && !!biz.instagram_page_token;
+  const treatment = await wholeTreatment(a);
+  const when = new Date(a.starts_at).toLocaleString('en-GB', {
+    weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
+  });
+  const path = '/' + biz.booking_slug + '/manage/' + a.management_token;
+  const calendar = apiPublicBase();
+  const content = [
+    `You're booked for ${treatment?.name || 'your appointment'} on ${when}. Your £${(a.deposit_cents / 100).toFixed(2)} deposit is paid.`,
+    'Manage your booking\n' + frontendBase() + '/book' + path,
+    calendar && 'Add to calendar\n' + calendar + '/api/booking' + path + '/calendar',
+  ].filter(Boolean).join('\n\n');
+
+  const id = receiptMessageId(appointmentId);
+  const { error: claim } = await supabase.from('messages').insert({
+    id, beautician_id: salon, client_id: clientId, channel: 'instagram', direction: 'outbound',
+    content, send_status: 'pending', digital_employee: 'calendar', ...authorship('system'),
+  });
+  if (claim?.code === '23505') return;
+  if (claim) throw claim;
+  const receipt = canReply && await sendInstagramDM({
+    recipientId: client.instagram_id, text: content, pageToken: biz.instagram_page_token, singleAttempt: true,
+  });
+  const sent = !!receipt?.message_id;
+  const { error: saved } = await supabase.from('messages').update(sent
+    ? { send_status: 'sent', external_message_id: receipt.message_id }
+    : { send_status: 'failed', escalated: true, escalated_reason: 'instagram_booking_confirmation_failed' })
+    .eq('id', id).eq('beautician_id', salon);
+  if (saved) throw saved;
+  if (!sent) {
+    const { pushEscalation } = await import('./push-notifications.js');
+    await pushEscalation(salon, client.first_name || 'Booking', 'Deposit paid. Please check the Instagram confirmation.');
+    return;
+  }
+  const { error: stamp } = await supabase.from('appointments')
+    .update({ confirmation_sent_at: new Date().toISOString() })
+    .eq('id', appointmentId).eq('beautician_id', salon).is('confirmation_sent_at', null);
+  if (stamp) throw stamp;
 }

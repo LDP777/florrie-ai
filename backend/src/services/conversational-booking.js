@@ -27,6 +27,7 @@ import { PATCH_TEST_LEAD_HOURS } from '../lib/patch-test-policy.js';
  * whose UTC fields ARE the salon clock. Nothing here converts to local time.
  */
 import Stripe from 'stripe';
+import { instagramBookingKey } from '../lib/instagram-booking-key.js';
 import { supabase } from '../config.js';
 import logger from '../lib/logger.js';
 import * as Sentry from '@sentry/node';
@@ -197,7 +198,7 @@ function picksByPosition(message, offeredTreatments) {
 async function loadClientRecord(beauticianId, inbound) {
   const { data, error } = await supabase
     .from('clients')
-    .select('id, first_name, last_name, email, phone, stripe_customer_id, blocked_at')
+    .select('id, first_name, last_name, email, phone, instagram_id, stripe_customer_id, blocked_at')
     .eq('id', inbound.id)
     .eq('beautician_id', beauticianId)
     .maybeSingle();
@@ -656,9 +657,11 @@ function needsPatchTest(set, context) {
 }
 
 function bookingCareLine({ set, appointment, beautician, confirmed, patchTest }) {
-  if (!set.all.some(t => t.requires_consultation || t.requires_patch_test)) return '';
   const manageUrl = appointment.management_token && beautician.booking_slug
     ? `${FRONTEND_URL}/book/${beautician.booking_slug}/manage/${appointment.management_token}` : null;
+  if (!set.all.some(t => t.requires_consultation || t.requires_patch_test)) {
+    return confirmed && manageUrl ? ` Manage your booking or add it to your calendar here: ${manageUrl}` : '';
+  }
   const entry = confirmed && manageUrl
     ? ` Open the Before your appointment checklist in Manage my booking: ${manageUrl}.`
     : ' Once your booking is confirmed, open Manage my booking for your Before your appointment checklist.';
@@ -1206,7 +1209,7 @@ async function holdAndCharge({ beautician, client, set, slot, state, context, sa
 
   let checkoutUrl = null;
   try {
-    checkoutUrl = await createDepositCheckout({ beautician, client, set, appointment, depositCents, when });
+    checkoutUrl = await createDepositCheckout({ beautician, client, set, appointment, depositCents, when, channel: context.bookingChannel });
   } catch (err) {
     logger.error({ err, appointmentId: appointment.id }, 'Deposit checkout creation failed, releasing the hold');
   }
@@ -1290,7 +1293,7 @@ const ASKING_FOR_LINK = /\b(link|pay|paid|deposit|payment|didn'?t work|not worki
 async function handleHeld({ beautician, client, message, state, salonNow }) {
   const { data: appt, error } = await supabase
     .from('appointments')
-    .select('id, starts_at, status, deposit_paid')
+    .select('id, starts_at, status, deposit_paid, payment_expires_at')
     .eq('id', state.appointment_id)
     .eq('beautician_id', beautician.id)
     .maybeSingle();
@@ -1315,6 +1318,11 @@ async function handleHeld({ beautician, client, message, state, salonNow }) {
   if (!appt || ['cancelled', 'cancelled_by_client', 'cancelled_by_beautician', 'no_show'].includes(appt.status)) {
     await clearState(beautician.id, client.id);
     return handOver("Sorry, that slot was only held for a short while and it's been released now because the deposit didn't come through. Send me a message and I'll find you another time.");
+  }
+
+  if (appt.status !== 'pending' || appt.deposit_paid) return handOver(HOLDING_REPLY);
+  if (appt.payment_expires_at && Date.parse(appt.payment_expires_at) <= Date.now()) {
+    return handOver("That payment link has expired. Let me check the appointment before you pay.");
   }
 
   // Still pending. Re-send the same link, never a second hold.
@@ -1345,7 +1353,8 @@ async function handleHeld({ beautician, client, message, state, salonNow }) {
  * checkout.session.completed handler confirms the booking and fires the normal
  * confirmation. No second "charge someone" path exists here.
  */
-async function createDepositCheckout({ beautician, client, set, appointment, depositCents, when }) {
+async function createDepositCheckout({ beautician, client, set, appointment, depositCents, when, channel }) {
+  const thread = channel === 'instagram' ? instagramBookingKey(beautician.id, client.id, client.instagram_id) : null;
   let customerId = client.stripe_customer_id || null;
   if (!customerId) {
     const customer = await stripe.customers.create({
@@ -1409,10 +1418,11 @@ async function createDepositCheckout({ beautician, client, set, appointment, dep
     // Falls back to the SPA when no public API base is configured, because a
     // success_url built from nothing would break Checkout outright.
     success_url: apiPublicBase()
-      ? `${apiPublicBase()}/api/booking/confirm/{CHECKOUT_SESSION_ID}?slug=${beautician.booking_slug}&mt=${appointment.management_token}`
+      ? `${apiPublicBase()}/api/booking/confirm/{CHECKOUT_SESSION_ID}?slug=${beautician.booking_slug}&mt=${appointment.management_token}${thread ? '&source=instagram' : ''}`
       : `${FRONTEND_URL}/book/${beautician.booking_slug}/confirmed?mt=${appointment.management_token}`,
     cancel_url: `${FRONTEND_URL}/book/${beautician.booking_slug}`,
     metadata: {
+      ...(thread ? { instagram_booking: thread } : {}),
       appointment_id: appointment.id,
       beautician_id: beautician.id,
       client_id: client.id,

@@ -574,6 +574,7 @@ export async function processInboundMessage(messageId, beautician, client, messa
     let convo = null;
     if (shouldAct && !context.questionAnswer) {
       try {
+        context.bookingChannel = replyChannel;
         context.requireLiveChoice = !!bookingChoice && !context.bookingContinuation;
         convo = await advanceBookingConversation({ beautician, client, message: messageContent, classification, context });
       } catch (err) {

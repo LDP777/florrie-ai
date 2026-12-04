@@ -56,7 +56,14 @@ vi.mock('@anthropic-ai/sdk', () => ({ default: class {
     return { content: [{ type: 'text', text: 'Amazing, which treatment you thinking xxx' }] };
   } }; }
 } }));
-vi.mock('stripe', () => ({ default: class { constructor() { this.checkout = { sessions: { create: async () => { throw new Error('No payment session should be created'); } } }; } } }));
+vi.mock('stripe', () => ({ default: class {
+  customers = { create: async () => ({ id: 'cus_new' }) };
+  checkout = { sessions: { create: async params => {
+    if (!fixture.checkouts) throw new Error('No payment session should be created');
+    fixture.checkouts.push(params);
+    return { url: fixture.url };
+  } } };
+} }));
 vi.mock('../../src/lib/knowledge.js', () => ({ retrieveKnowledge: async () => [], renderKnowledgeBlock: () => '', arrivalNoteFrom: () => '', writtenNotesFrom: () => '' }));
 vi.mock('../../src/lib/free-slots.js', () => ({ getFreeSlots: async () => fixture.slots, nowInSalonWall: () => new Date('2026-10-01T11:00:00Z') }));
 vi.mock('../../src/lib/schema-probe.js', () => ({ hasColumn: async () => true }));
@@ -93,14 +100,14 @@ function seedQuestion() {
 async function receive(text = ANSWER, salon = owner) {
   const id = `answer-${fixture.db.messages.length}`;
   fixture.db.messages.push(row(id, text, { created_at: new Date().toISOString() }));
-  return processInboundMessage(id, salon, client, text, 'instagram');
+  return processInboundMessage(id, salon, fixture.db.clients[0], text, 'instagram');
 }
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW);
   __setAuthorshipAvailable(true);
   fixture.db = { clients: [{ ...client }], treatments: structuredClone(treatments), messages: [], booking_conversations: [] };
   fixture.writes = []; fixture.delivered = []; fixture.confirmed = []; fixture.modelCalls = []; fixture.reads = [];
-  fixture.interpretation = null; fixture.onInterpret = null;
+  fixture.checkouts = null; fixture.interpretation = null; fixture.onInterpret = null;
   fixture.override = 'florrie'; fixture.intent = 'general_question';
   fixture.slots = ['14:00', '16:30', '17:30'].map(time => ({ date: '2026-10-05', time, iso: `2026-10-05T${time}:00.000Z` }));
 });
@@ -146,6 +153,38 @@ describe('the front desk finishes the treatment question it actually asked', () 
     expect(fixture.modelCalls).toHaveLength(1);
     expect(fixture.writes.some(write => write.table === 'appointments')).toBe(false);
   });
+  it.each([true, false])('puts the chosen time in the diary and sends the deposit in Instagram (new client %s)', async fresh => {
+    const salon = { ...owner, autonomy: {}, confidence_threshold: 0.8, stripe_account_id: 'acct_salon', stripe_onboarding_complete: true,
+      instagram_page_token: 'fixture', payment_settings: { require_deposit: false } };
+    fixture.override = null;
+    fixture.checkouts = [];
+    fixture.url = 'https://checkout.stripe.com/c/pay/cs_test_abc#' + 'Ab123'.repeat(75);
+    Object.assign(fixture.db.clients[0], fresh ? { email: null, phone: null } : { stripe_customer_id: 'cus_returning' });
+    Object.assign(fixture.db.treatments[0], { deposit_percent: 20, requires_patch_test: true });
+    fixture.intent = 'booking_request';
+    const offer = await receive('Can I book brow lamination please?', salon);
+    expect(offer.handled).toBe(true);
+    vi.setSystemTime(new Date(NOW.getTime() + 1000));
+    fixture.intent = 'general_question';
+    const answer = await receive('16:30', salon);
+    expect(answer.handled).toBe(true);
+    expect(fixture.db.appointments).toHaveLength(1);
+    const appt = fixture.db.appointments[0];
+    expect(appt).toMatchObject({ status: 'pending', booked_via: 'ai_front_desk', deposit_cents: 700, starts_at: fixture.slots[1].iso });
+    expect(fixture.checkouts).toHaveLength(1);
+    const session = fixture.checkouts[0];
+    expect(session.customer).toBe(fresh ? 'cus_new' : 'cus_returning');
+    expect(session.line_items[0].price_data.unit_amount).toBe(700);
+    expect(session.metadata.appointment_id).toBe(appt.id);
+    expect(session.payment_intent_data.transfer_data.destination).toBe(salon.stripe_account_id);
+    expect(session.metadata.instagram_booking).toMatch(/^[a-f0-9]{64}$/);
+    const dm = fixture.delivered.at(-1);
+    expect(dm.recipientId).toBe(client.instagram_id);
+    expect(dm.text).toContain(fixture.url);
+    expect(dm.text).toContain('£7');
+    expect(fixture.confirmed).toEqual([]);
+  });
+
   it('finishes a time choice through the actual front desk and booking engine', async () => {
     fixture.intent = 'booking_request';
     expect((await receive('Can I book brow lamination please?')).handled).toBe(true);

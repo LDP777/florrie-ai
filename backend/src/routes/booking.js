@@ -20,7 +20,8 @@ import Stripe from 'stripe';
 import * as Sentry from '@sentry/node';
 import { supabase } from '../config.js';
 import { isMissingColumnError } from '../lib/junk-classifier.js';
-import { notifyBookingConfirmed } from '../services/notifications.js';
+import { matchingInstagramDeposit } from '../lib/instagram-booking-key.js';
+import { notifyBookingConfirmed, confirmInstagramCheckout } from '../services/notifications.js';
 import { pushNewBooking, pushReschedule, pushPatchTestBooked, pushTeamUpdate } from '../services/push-notifications.js';
 import { announceBookingConfirmed } from '../services/booking-confirmed-alert.js';
 import { clientCancellationIntent, announceClientCancellation } from '../services/booking-cancelled-alert.js';
@@ -402,18 +403,30 @@ router.get('/confirm/:sessionId', async (req, res) => {
   const { sessionId } = req.params;
   const slug = req.query.slug || '';
   const mt = req.query.mt;
+  const checking = () => res.status(202).set('Cache-Control', 'no-store').type('html').send(
+    '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Check your booking</title><main style="max-width:30rem;margin:12vh auto;padding:1.5rem;font:18px/1.55 system-ui"><h1>We couldn’t confirm your booking yet</h1><p>Please refresh this page in a moment. If you still see this message, contact the salon before paying again.</p></main>'
+  );
+  let instagramPayment = false;
   const done = `${FRONTEND_URL}/book/${slug}/confirmed?session_id=${sessionId}${mt ? `&mt=${mt}` : ''}`;
   try {
     if (stripe && sessionId) {
       const session = await stripe.checkout.sessions.retrieve(sessionId);
       const appointmentId = session?.metadata?.appointment_id;
       const paid = session?.payment_status === 'paid';
+      instagramPayment = !!session?.metadata?.instagram_booking;
+      if (req.query.source === 'instagram' && !instagramPayment) return checking();
+      if (instagramPayment) {
+        const hold = await matchingInstagramDeposit(supabase, session);
+        if (!hold || !['pending', 'confirmed'].includes(hold.status) || !mt || mt !== hold.management_token
+          || slug !== hold.beauticians?.booking_slug) return checking();
+      }
       if (appointmentId && paid) {
         const { data: appt } = await supabase
           .from('appointments')
           .select('id, deposit_paid')
           .eq('id', appointmentId)
           .maybeSingle();
+        if (instagramPayment && !appt) return checking();
         if (appt && !appt.deposit_paid) {
           // The status transition moved OUT of this update on 31 August 2026.
           // It is now made by announceBookingConfirmed below, conditionally, so
@@ -422,7 +435,7 @@ router.get('/confirm/:sessionId', async (req, res) => {
           // that used to do that job (`!appt.deposit_paid`, just above) is
           // one-shot: four other writers set deposit_paid true, so whichever
           // landed first disarmed it for good.
-          await supabase
+          const paymentWrite = await supabase
             .from('appointments')
             .update({
               deposit_paid: true,
@@ -430,8 +443,9 @@ router.get('/confirm/:sessionId', async (req, res) => {
               stripe_payment_intent_id: session.payment_intent || null,
             })
             .eq('id', appointmentId);
-          // The Stripe webhook has never fired in production (stripe_events is
-          // empty), so this redirect is the ONLY path that completes a booking.
+          if (instagramPayment && paymentWrite.error) return checking();
+          // The redirect can arrive before the webhook. Keep its fallback
+          // independent so a delayed webhook cannot strand a paid booking.
           // It therefore has to do the webhook's other two jobs as well, or they
           // simply never happen:
           //
@@ -539,11 +553,19 @@ router.get('/confirm/:sessionId', async (req, res) => {
         // webhook already confirmed it, this costs one no-op UPDATE and says
         // nothing.
         await announceBookingConfirmed(appointmentId, { source: 'confirm_redirect' });
+        if (instagramPayment) {
+          const confirmed = await matchingInstagramDeposit(supabase, session);
+          if (confirmed?.status !== 'confirmed' || !confirmed.deposit_paid) return checking();
+          await confirmInstagramCheckout(session).catch(() =>
+            logger.warn({ appointmentId }, 'Instagram receipt needs webhook recovery'));
+        }
       }
     }
   } catch (err) {
     logger.error({ err, sessionId }, 'confirm-redirect failed');
+    if (instagramPayment || req.query.source === 'instagram') return checking();
   }
+  if (req.query.source === 'instagram' && !instagramPayment) return checking();
   return res.redirect(302, done);
 });
 

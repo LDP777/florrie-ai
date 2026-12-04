@@ -550,6 +550,14 @@ describe('after the hold', () => {
     expect(db.booking_conversations).toHaveLength(0);
   });
 
+  it('never resends an expired link while cleanup is still pending', async () => {
+    const appt = await holdOne();
+    appt.payment_expires_at = new Date(Date.now() - 1000).toISOString();
+    const result = await say('send the link again please', 'general_question');
+    expect(result.handOver).toBe(true);
+    expect(result.reply).not.toContain('checkout.stripe.com');
+  });
+
   it('re-sends the same link rather than holding a second slot', async () => {
     await holdOne();
     const before = held().length;

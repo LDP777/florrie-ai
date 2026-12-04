@@ -58,7 +58,7 @@ import { createServer } from 'node:http';
 const db = {
   appointments: [], clients: [], treatments: [], beauticians: [],
   transactions: [], ai_actions: [], stripe_events: [], push_subscriptions: [],
-  payment_links: [], patch_tests: [],
+  payment_links: [], patch_tests: [], messages: [],
 };
 const EMBEDS = { clients: 'client_id', treatments: 'treatment_id', beauticians: 'beautician_id' };
 let idCounter = 0;
@@ -108,7 +108,7 @@ function makeBuilder(table) {
           return { data: null, error: { code: '23502', message: 'null value in column "beautician_id" violates not-null constraint' } };
         }
       }
-      if (table === 'stripe_events' || table === 'ai_actions') {
+      if (table === 'stripe_events' || table === 'ai_actions' || table === 'messages') {
         const clash = payload.find(p => db[table].some(e => e.id === p.id));
         if (clash) return { data: null, error: { code: '23505', message: 'duplicate key' } };
       }
@@ -234,7 +234,8 @@ vi.mock('../../src/lib/logger.js', () => ({
   default: { info() {}, warn() {}, error() {}, debug() {}, fatal() {}, child() { return this; } },
 }));
 const emails = [];
-vi.mock('../../src/services/notifications.js', () => ({
+vi.mock('../../src/services/notifications.js', async importOriginal => ({
+  confirmInstagramCheckout: (await importOriginal()).confirmInstagramCheckout,
   notifyBookingConfirmed: async () => true,
   sendEmail: async (a) => { emails.push(a); return true; },
   sendSMS: async () => true,
@@ -812,5 +813,95 @@ describe('new-client alerts use booking evidence', () => {
     await announceBookingConfirmed(APPT);
     expect(apnsSent.at(-1).title).toContain('New client booking');
     expect(confirmedAlerts()[0].details.new_client).toBe(true);
+  });
+});
+
+
+describe('Instagram checkout returns to the same diary booking and private thread', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  async function prepare({ accepted = true, ageHours = 0 } = {}) {
+    const { instagramBookingKey } = await import('../../src/lib/instagram-booking-key.js');
+    Object.assign(db.appointments[0], { booked_via: 'ai_front_desk', client_email: null });
+    Object.assign(db.clients[0], { instagram_id: 'recipient', phone: null, email: null });
+    Object.assign(db.beauticians[0], { booking_slug: 'studio', instagram_page_token: 'fixture' });
+    db.messages = [{ beautician_id: SALON, client_id: 'client-1', direction: 'inbound', channel: 'instagram',
+      created_at: new Date(Date.now() - ageHours * 3600000).toISOString() }];
+    const event = checkoutCompleted({ appointment_id: APPT, beautician_id: SALON, client_id: 'client-1',
+      payment_type: 'deposit', instagram_booking: instagramBookingKey(SALON, 'client-1', 'recipient') });
+    event.data.object.currency = 'gbp';
+    stripeState.sessions.cs_live = event.data.object;
+    const calls = [];
+    const http = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url, init) => {
+      if (String(url).startsWith('http://127.0.0.1:')) return http(url, init);
+      if (!String(url).startsWith('https://graph.instagram.com/')) throw Error('Unexpected external call');
+      calls.push(JSON.parse(init.body));
+      return { ok: accepted, json: async () => accepted ? { message_id: 'receipt' } : { error: 'failed' } };
+    });
+    return { event, calls, hook: () => post('/api/stripe/webhook', event, { 'stripe-signature': 'good' }),
+      redirect: () => get('/api/booking/confirm/cs_live?slug=studio&mt=mt-1') };
+  }
+  it.each(['hook','redirect'])('confirms once with both links when %s arrives first', async first => {
+    const flow = await prepare();
+    expect((await flow[first]()).status).toBe(first === 'redirect' ? 302 : 200);
+    expect(flow.calls).toHaveLength(1);
+    expect((await flow.hook()).status).toBe(200);
+    await flow.redirect();
+    expect(flow.calls).toHaveLength(1);
+    expect(flow.calls[0].recipient.id).toBe('recipient');
+    const text = flow.calls[0].message.text;
+    for (const part of ['10:30', '£15.00', '/book/studio/manage/mt-1', '/api/booking/studio/manage/mt-1/calendar']) expect(text).toContain(part);
+    expect(db.appointments).toHaveLength(1);
+    expect(db.appointments[0]).toMatchObject({ status:'confirmed', deposit_paid:true, stripe_payment_intent_id:'pi_live', confirmation_sent_at:expect.any(String) });
+    expect(db.messages.at(-1)).toMatchObject({send_status:'sent', external_message_id:'receipt'});
+    expect(bookingPushes()).toHaveLength(1);
+  });
+  it.each(['unpaid','cancelled','changed recipient','blocked','wrong salon','wrong amount'])('withholds private links for %s', async reason => {
+    const f = await prepare();
+    if (reason === 'unpaid') f.event.data.object.payment_status = 'unpaid';
+    if (reason === 'cancelled') db.appointments[0].status = 'cancelled';
+    if (reason === 'changed recipient') db.clients[0].instagram_id = 'other';
+    if (reason === 'blocked') db.clients[0].blocked_at = new Date().toISOString();
+    if (reason === 'wrong salon') f.event.data.object.metadata.beautician_id = 'other';
+    if (reason === 'wrong amount') f.event.data.object.amount_total = 1;
+    const result = await f.redirect();
+    if (['wrong amount', 'wrong salon', 'unpaid', 'cancelled'].includes(reason)) {
+      expect(result.status).toBe(202);
+      expect(db.appointments[0].deposit_paid).toBe(false);
+    }
+    expect(f.calls).toHaveLength(0);
+  });
+  it('keeps a failed payment write pending until Stripe retries', async () => {
+    const f = await prepare();
+    failDepositWrite = true;
+    expect((await f.redirect()).status).toBe(202);
+    expect(db.appointments[0].status).toBe('pending');
+    expect(f.calls).toHaveLength(0);
+    failDepositWrite = false;
+    expect((await f.hook()).status).toBe(200);
+    expect(f.calls).toHaveLength(1);
+  });
+  it('rejects a mismatched signed amount before changing the diary', async () => {
+    const f = await prepare();
+    f.event.data.object.amount_total = 1;
+    expect((await f.hook()).status).toBe(503);
+    expect(db.appointments[0].deposit_paid).toBe(false);
+    expect(f.calls).toHaveLength(0);
+  });
+  it('records late money without reopening a released slot', async () => {
+    const f = await prepare();
+    db.appointments[0].status = 'cancelled';
+    expect((await f.hook()).status).toBe(200);
+    expect(db.appointments[0].status).toBe('cancelled');
+    expect(db.transactions.filter(t => t.type === 'deposit')).toHaveLength(1);
+    expect(f.calls).toHaveLength(0);
+  });
+  it.each([0,25])('flags undelivered confirmations without undoing payment, window age %ih', async ageHours => {
+    const f = await prepare({accepted:false, ageHours});
+    expect((await f.hook()).status).toBe(200);
+    expect(f.calls).toHaveLength(ageHours ? 0 : 1);
+    expect(db.appointments[0].status).toBe('confirmed');
+    expect(db.appointments[0].confirmation_sent_at).toBeFalsy();
+    expect(db.messages.at(-1)).toMatchObject({send_status:'failed', escalated:true});
   });
 });

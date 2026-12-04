@@ -11,7 +11,8 @@ import * as Sentry from '@sentry/node';
 import { supabase } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 import { requireOwned } from '../lib/ownership.js';
-import { notifyBookingConfirmed } from '../services/notifications.js';
+import { matchingInstagramDeposit } from '../lib/instagram-booking-key.js';
+import { notifyBookingConfirmed, confirmInstagramCheckout } from '../services/notifications.js';
 import { announceBookingConfirmed } from '../services/booking-confirmed-alert.js';
 import { cleanupStripeEvents } from '../services/stripe-cleanup.js';
 import { totalApplicationFee, estimateStripeFee, getFeeDescription } from '../lib/platform-fees.js';
@@ -1376,6 +1377,7 @@ router.post('/webhook', async (req, res) => {
       paymentClaim = await claimPaymentEvent(event);
       if (paymentClaim.duplicate) {
         if (bookingPayment) await announceBookingConfirmed(paymentSession.metadata.appointment_id, { source: 'stripe_webhook_retry', claim: false });
+        if (paymentSession.metadata?.instagram_booking) await confirmInstagramCheckout(paymentSession);
         return res.json({ received: true, status: 'already_processed' });
       }
     } catch (err) {
@@ -1403,6 +1405,9 @@ router.post('/webhook', async (req, res) => {
         const session = event.data.object;
         if (session.mode !== 'payment' || session.payment_status !== 'paid') break;
 
+        const instagramHold = session.metadata?.instagram_booking
+          ? await matchingInstagramDeposit(supabase, session) : null;
+        if (session.metadata?.instagram_booking && !instagramHold) throw new Error('Instagram deposit does not match booking');
         const isPaymentLink = session.metadata?.type === 'payment_link';
         const appointmentId = session.metadata?.appointment_id;
         const beauticianId = session.metadata?.beautician_id;
@@ -1483,7 +1488,10 @@ router.post('/webhook', async (req, res) => {
           // Database failures return 503 and leave the event safe to retry.
           const paidWrite = await supabase
             .from('appointments')
-            .update({ deposit_status: 'paid', deposit_paid: true })
+            .update({
+              deposit_status: 'paid', deposit_paid: true,
+              ...(instagramHold ? { stripe_payment_intent_id: session.payment_intent } : {}),
+            })
             .eq('id', appointmentId).select('id');
           if (paidWrite.error || !paidWrite.data?.length) throw new Error('Could not record paid booking');
           await confirmWithDurableIntent(appointmentId, 'stripe_webhook');
@@ -1543,6 +1551,16 @@ router.post('/webhook', async (req, res) => {
           }
 
           await savePaymentMethodOnAppointment();
+
+          // A late payment still belongs in Money, but never promise a released slot.
+          if (instagramHold && !['pending', 'confirmed'].includes(instagramHold.status)) {
+            Sentry.captureMessage('Instagram payment needs review after appointment closed', {
+              level: 'error', extra: { appointmentId, beauticianId },
+            });
+            break;
+          }
+          // Keep the payment ledger independent of Instagram delivery.
+          if (session.metadata?.instagram_booking) await confirmInstagramCheckout(session);
 
           // Send booking confirmation now that payment is confirmed
           notifyBookingConfirmed(appointmentId).catch(err =>
