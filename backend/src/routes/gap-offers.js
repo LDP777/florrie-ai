@@ -8,9 +8,10 @@ import {
   currentGapCalendar,
   gapRequest,
   selectCurrentGaps,
-  treatmentFitsBookingGap,
+  bookingStartRange,
+  salonWallNow,
 } from '../lib/gap-availability.js';
-import { getGapFillSuggestions } from '../services/gap-fill-engine.js';
+import { matchGapClients } from '../lib/gap-offer-matches.js';
 import { evaluateOutbound, GUARD } from '../lib/outbound-guard.js';
 import { inMarketingQuietHours } from '../lib/marketing-guard.js';
 import {
@@ -121,7 +122,7 @@ async function availability(owner, input, exact = true) {
     checked(
       supabase
         .from('treatments')
-        .select('name,duration_minutes,buffer_minutes,price_cents,booking_enabled')
+        .select('id,name,duration_minutes,buffer_minutes,price_cents,booking_enabled')
         .eq('beautician_id', owner.id)
         .eq('is_active', true)
         .eq('booking_enabled', true),
@@ -142,22 +143,28 @@ async function availability(owner, input, exact = true) {
         .filter((g) => g.duration_minutes > 0);
   const available = gaps
     .map((gap) => {
-      const fits = menu.filter((t) => treatmentFitsBookingGap(t, { ...calendar, gaps: [gap] }, now));
+      const fits = menu.flatMap((t) => {
+        const range = bookingStartRange(t, calendar.beautician, gap, now);
+        return range ? [{ id: t.id, name: t.name, ...range }] : [];
+      });
       const horizon = Number(calendar.beautician.booking_policy?.max_advance_days) || 365;
       const manual =
         gap.date === first || !owner.booking_slug || Date.parse(gap.date) > Date.parse(first) + horizon * day;
-      return { ...gap, fits: fits.map((t) => t.name), manual };
+      return { ...gap, fits, manual };
     })
     .filter((g) => g.fits.length);
   if (exact && !available.length)
     throw invalid('This opening no longer fits a bookable treatment. Choose another time.');
-  return { calendar, available, target };
+  return { available, now: salonWallNow(now, calendar.beautician.timezone) };
 }
 router.post(
   '/times',
   route(async (owner, input) => ({
     first: today(owner, new Date()),
-    gaps: (await availability(owner, input, false)).available,
+    gaps: (await availability(owner, input, false)).available.map((g) => ({
+      ...g,
+      fits: g.fits.map((t) => t.name),
+    })),
   })),
 );
 
@@ -245,36 +252,62 @@ function booking(owner, gap) {
 function business(owner) {
   return owner.business_name || owner.first_name || 'Your salon';
 }
+async function rankedPeople(owner, people, gap, now) {
+  if (!people.length) return [];
+  const since = new Date(+now - 365 * day).toISOString();
+  const requests = await pages(() =>
+    supabase
+      .from('waitlist')
+      .select(
+        'client_id,treatment_id,preferred_days,preferred_time,preferred_time_start,preferred_time_end,created_at,expires_at,max_wait_days',
+      )
+      .eq('beautician_id', owner.id)
+      .in('status', ['active', 'waiting'])
+      .is('notified_at', null)
+      .order('created_at')
+      .order('id'),
+  );
+  const appointments = [];
+  // Limit URL length and only read booking history for contactable clients.
+  for (let offset = 0; offset < people.length; offset += 75) {
+    const ids = people.slice(offset, offset + 75).map((p) => p.id);
+    const visits = await pages(() =>
+      supabase
+        .from('appointments')
+        .select('client_id,treatment_id,starts_at,ends_at,status')
+        .eq('beautician_id', owner.id)
+        .in('client_id', ids)
+        .gte('starts_at', since)
+        .in('status', ['completed', 'confirmed', 'pending'])
+        .order('id'),
+    );
+    appointments.push(...visits);
+  }
+  return matchGapClients(people, gap, requests, appointments, now);
+}
+
 router.post(
   '/people',
   route(async (owner, input) => {
     const {
-      calendar,
       available: [gap],
-      target,
+      now,
     } = await availability(owner, input);
-    const [people, groups] = await Promise.all([
-      audience(owner),
-      getGapFillSuggestions(owner.id, { calendar, target, limit: Infinity }),
-    ]);
-    const matches = new Map(
-      (groups[0]?.matches || [])
-        .filter((m) => gap.fits.includes(m.treatment?.name))
-        .map((m) => [m.client.id, m]),
-    );
-    const rows = people
-      .map(({ id, name, channel }) => {
-        const match = matches.get(id);
-        return { id, name, channel, reason: match?.reason, waiting: match?.type === 'waitlist' };
-      })
-      .sort(
-        (a, b) =>
-          Number(b.waiting) - Number(a.waiting) ||
-          Number(!!b.reason) - Number(!!a.reason) ||
-          a.name.localeCompare(b.name),
-      );
+    const people = await audience(owner);
+    let rows;
+    let suggestionsUnavailable = false;
+    try {
+      rows = await rankedPeople(owner, people, gap, now);
+    } catch (error) {
+      logger.warn({ owner: owner.id, code: error.code }, 'Gap recommendations unavailable');
+      suggestionsUnavailable = true;
+      rows = people
+        .map(({ id, name, channel }) => ({ id, name, channel }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    }
     return {
       people: rows,
+      suggestionsUnavailable,
       message:
         'I have some space on ' +
         gap.dayLabel +

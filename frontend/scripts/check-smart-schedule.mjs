@@ -71,6 +71,7 @@ try {
   const sheet=page.getByRole('dialog');
   const click=name=>sheet.getByRole('button',{name,exact:true}).click();
   await click('Select 2 suggested');
+  assert.equal(await sheet.getByRole('button',{name:/^Select /}).count(),0,'never bulk-select unrelated clients after the suggestions');
   await sheet.getByLabel(/Lily Evans/).uncheck();
   await sheet.getByRole('searchbox').fill('sof');
   await sheet.getByLabel(/Sofia Hart/).check();

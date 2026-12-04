@@ -188,13 +188,13 @@ function identityKey(c) {
   return 'n:' + `${c.first_name || ''}|${c.last_name || ''}`.trim().toLowerCase();
 }
 
-export async function getGapFillSuggestions(beauticianId, { target = {}, strict = false, calendar: providedCalendar, limit = 3 } = {}) {
+export async function getGapFillSuggestions(beauticianId, { target = {}, strict = false } = {}) {
   const suggestions = [];
 
   try {
     // Restrict before assigning clients to gaps, so an earlier gap cannot
     // consume all the candidates for the exact later time selected in Schedule.
-    const calendar = providedCalendar || await currentGapCalendar(beauticianId);
+    const calendar = await currentGapCalendar(beauticianId);
     const gaps = selectCurrentGaps(calendar.gaps, target);
     if (gaps.length === 0) return suggestions;
 
@@ -266,7 +266,7 @@ export async function getGapFillSuggestions(beauticianId, { target = {}, strict 
             end: gap.end,
             duration_minutes: gap.duration_minutes,
           },
-          matches: gapSuggestions.slice(0, limit),
+          matches: gapSuggestions.slice(0, 3),
         });
       }
     }

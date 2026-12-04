@@ -27,7 +27,7 @@ export function gapRequest(body = {}) {
   return { date, start, end };
 }
 
-function salonWallNow(now, timezone) {
+export function salonWallNow(now, timezone) {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: timezone || 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
@@ -38,23 +38,31 @@ function salonWallNow(now, timezone) {
 /** A diary gap is not an online booking opportunity until the menu and notice
  * rules also allow a start time. Keep comparisons in the salon's wall frame. */
 export function treatmentFitsBookingGap(treatment, calendar, now) {
-  if (treatment.booking_enabled !== true || !calendar?.beautician) return false;
+  return (calendar?.gaps || []).some(gap => bookingStartRange(treatment, calendar.beautician, gap, now) !== null);
+}
+
+// Valid quarter-hour start times in salon wall minutes. A long opening can
+// cover more than one preferred period, even when it starts in the morning.
+export function bookingStartRange(treatment, beautician, gap, now) {
+  if (treatment.booking_enabled !== true || !beautician) return null;
   const price = Number(treatment.price_cents);
   const duration = Number(treatment.duration_minutes), buffer = Number(treatment.buffer_minutes ?? 0);
   if (!Number.isSafeInteger(price) || price <= 0 || !Number.isFinite(duration) || duration <= 0
-    || !Number.isFinite(buffer) || buffer < 0) return false;
-  const policy = calendar.beautician.booking_policy || {};
+    || !Number.isFinite(buffer) || buffer < 0) return null;
+  const policy = beautician.booking_policy || {};
   const notice = Number(policy.min_booking_hours ?? 0), advance = Number(policy.max_advance_days ?? 0);
-  if (!Number.isFinite(notice) || notice < 0 || !Number.isFinite(advance) || advance < 0) return false;
+  if (!Number.isFinite(notice) || notice < 0 || !Number.isFinite(advance) || advance < 0) return null;
   let wallNow;
-  try { wallNow = salonWallNow(now, calendar.beautician.timezone).getTime(); } catch { return false; }
+  try { wallNow = salonWallNow(now, beautician.timezone).getTime(); } catch { return null; }
   const earliest = wallNow + notice * 60 * MINUTE;
   const latest = advance > 0 ? wallNow + advance * DAY : Infinity;
-  return (calendar.gaps || []).some(gap => {
-    const start = wallStamp(`${gap.date}T${gap.start}:00`), end = wallStamp(`${gap.date}T${gap.end}:00`);
-    const candidate = Math.ceil(Math.max(start, earliest) / (15 * MINUTE)) * 15 * MINUTE;
-    return Number.isFinite(candidate) && candidate <= latest && candidate + (duration + buffer) * MINUTE <= end;
-  });
+  const midnight = Date.parse(gap.date + 'T00:00:00Z');
+  const start = wallStamp(`${gap.date}T${gap.start}:00`);
+  const end = wallStamp(`${gap.date}T${gap.end}:00`);
+  const first = Math.ceil(Math.max(start, earliest) / (15 * MINUTE)) * 15 * MINUTE;
+  const last = Math.floor(Math.min(latest, end - (duration + buffer) * MINUTE) / (15 * MINUTE)) * 15 * MINUTE;
+  if (!Number.isFinite(first) || !Number.isFinite(last) || first > last) return null;
+  return { first: (first - midnight) / MINUTE, last: (last - midnight) / MINUTE };
 }
 
 function wallStamp(value) {

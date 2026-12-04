@@ -93,7 +93,7 @@ export default function GapOffer({ date, initialGap, onClose, returnTo }) {
   const people = info?.people || [];
   const visible = people.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()));
   const suggested = visible.filter((p) => p.reason);
-  const suggest = !query.trim() && suggested.some((p) => !selected.includes(p.id));
+  const suggest = !query.trim();
   const picks = suggest ? suggested : visible;
   const add = picks.filter((p) => !selected.includes(p.id)).slice(0, 20 - selected.length);
   const ready = rows.filter((r) => r.approval);
@@ -286,7 +286,14 @@ export default function GapOffer({ date, initialGap, onClose, returnTo }) {
                     </button>
                   )}
                 </div>
-                <small>Choose up to 20 clients. Only people who opted in appear here.</small>
+                {suggest && !suggested.length && (
+                  <small>
+                    {info.suggestionsUnavailable
+                      ? 'Couldn’t check booking patterns. Choose clients by name.'
+                      : 'No clear matches for this time. Choose clients by name.'}
+                  </small>
+                )}
+                <small>Choose up to 20. Everyone listed has opted in.</small>
               </>
             )}
             {!visible.length && (
@@ -299,7 +306,7 @@ export default function GapOffer({ date, initialGap, onClose, returnTo }) {
             {visible.map((p, i) => (
               <div key={p.id}>
                 {(!i || !!visible[i - 1].reason !== !!p.reason) && (
-                  <h3>{p.reason ? 'Suggested for this gap' : 'Clients'}</h3>
+                  <h3>{p.reason ? 'Best matches for this gap' : 'Choose by name'}</h3>
                 )}
                 <label className="gap-person">
                   <input
@@ -311,6 +318,7 @@ export default function GapOffer({ date, initialGap, onClose, returnTo }) {
                   <span>
                     <strong>{p.name}</strong>
                     {p.reason && <small>{p.reason}</small>}
+                    {p.alreadyBooked && <small>Already has an appointment</small>}
                   </span>
                   <small>{channels[p.channel]}</small>
                 </label>

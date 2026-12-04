@@ -12,15 +12,6 @@ vi.mock('../../src/middleware/auth.js', () => ({
   },
 }));
 vi.mock('../../src/middleware/require-plan.js', () => ({ paywall: (req, res, next) => next() }));
-vi.mock('../../src/services/gap-fill-engine.js', () => ({
-  getGapFillSuggestions: async () => [
-    {
-      matches: [
-        { type: 'waitlist', client: state.alice, treatment: { name: 'Brows' }, reason: 'Waiting for brows' },
-      ],
-    },
-  ],
-}));
 vi.mock('../../src/lib/gap-availability.js', async (original) => ({
   ...(await original()),
   currentGapCalendar: async () => state.calendar,
@@ -87,11 +78,16 @@ beforeEach(() => {
   };
   state.db = {
     clients: [state.alice],
+    appointments: [],
+    waitlist: [
+      { beautician_id: state.owner.id, client_id: state.alice.id, treatment_id: 'brows', status: 'waiting' },
+    ],
     messages: [],
     outbound_sends: [],
     treatments: [
       {
         beautician_id: state.owner.id,
+        id: 'brows',
         name: 'Brows',
         is_active: true,
         booking_enabled: true,
@@ -225,4 +221,102 @@ it('holds uncertain sends and never retries on another channel', async () => {
   expect((await call('send', body)).status).toBe('unknown');
   expect((await call('send', body)).status).toBe('skipped');
   expect(state.send).toHaveBeenCalledTimes(1);
+});
+
+function addClient(name) {
+  const client = { ...state.alice, id: randomUUID(), first_name: name, email: name + '@example.org' };
+  state.db.clients.push(client);
+  return client.id;
+}
+
+function visit(id, daysBeforeGap, hour = 11, overrides = {}) {
+  const start = new Date(Date.parse(date) - daysBeforeGap * 86400000 + hour * 3600000);
+  state.db.appointments.push({
+    beautician_id: state.owner.id,
+    client_id: id,
+    treatment_id: 'brows',
+    status: 'completed',
+    starts_at: start.toISOString(),
+    ends_at: new Date(+start + 2700000).toISOString(),
+    ...overrides,
+  });
+}
+
+it('ranks an explicit request first, then regulars due for this treatment by day and time fit', async () => {
+  const zoe = addClient('Zoe'),
+    amy = addClient('Amy');
+  for (const days of [28, 56, 84]) {
+    visit(zoe, days);
+    visit(amy, days, 17);
+  }
+  const { people } = await call('people', time);
+  expect(people.map((p) => p.name)).toEqual(['Alice', 'Zoe', 'Amy']);
+  expect(people[1].reason).toMatch(/Brows about every 4 weeks/);
+  expect(people[1].reason).toContain(
+    new Date(date).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' }),
+  );
+});
+
+it('keeps weak, mismatched and already booked names searchable without suggesting them', async () => {
+  state.db.waitlist = [];
+  const once = addClient('Once'),
+    booked = addClient('Booked'),
+    different = addClient('Different'),
+    early = addClient('Early');
+  visit(once, 28);
+  visit(once, 28);
+  visit(once, 56);
+  for (const days of [28, 56, 84]) {
+    visit(booked, days);
+    visit(different, days, 11, { treatment_id: 'other' });
+    visit(early, days - 16);
+    visit(once, days, 11, { beautician_id: randomUUID() });
+  }
+  visit(booked, -3, 11, { status: 'confirmed' });
+  const { people } = await call('people', time);
+  expect(people).toHaveLength(5);
+  expect(people.find((p) => p.id === booked).alreadyBooked).toBe(true);
+  expect(people.filter((p) => p.reason)).toEqual([]);
+});
+
+it('tests actual treatment starts across noon, including buffers and explicit waitlist preferences', async () => {
+  state.db.waitlist[0].preferred_time = 'afternoon';
+  for (const days of [28, 56, 84]) visit(state.alice.id, days);
+  expect((await call('people', time)).people[0].reason).toBeUndefined();
+  state.calendar.gaps[0].end = '13:00';
+  const longer = { ...time, end_time: '13:00' };
+  expect((await call('people', longer)).people[0].waiting).toBe(true);
+  state.db.treatments[0].buffer_minutes = 20;
+  expect((await call('people', longer)).people[0].reason).toBeUndefined();
+});
+
+it('caps the shortlist and offers manual selection when the history lookup fails', async () => {
+  for (let i = 0; i < 7; i++) {
+    const id = addClient('Regular' + i);
+    for (const days of [28, 56, 84]) visit(id, days);
+  }
+  const { people } = await call('people', time);
+  expect(people.filter((p) => p.reason)).toHaveLength(5);
+  expect(people).toHaveLength(8);
+  const from = state.from;
+  state.from = (table) => {
+    if (table === 'appointments') throw Error('Unavailable');
+    return from(table);
+  };
+  const fallback = await call('people', time);
+  expect(fallback.suggestionsUnavailable).toBe(true);
+  expect(fallback.people).toHaveLength(8);
+  expect(fallback.people.some((p) => p.reason)).toBe(false);
+  expect(state.send).not.toHaveBeenCalled();
+});
+
+it('respects explicit start windows and how long the client wants to wait', async () => {
+  const request = state.db.waitlist[0];
+  request.preferred_time_start = '11:16:00';
+  expect((await call('people', time)).people[0].reason).toBeUndefined();
+  request.preferred_time_start = '11:15:00';
+  expect((await call('people', time)).people[0].waiting).toBe(true);
+  request.created_at = new Date().toISOString();
+  request.max_wait_days = 2;
+  expect((await call('people', time)).people[0].reason).toBeUndefined();
 });
