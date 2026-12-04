@@ -7,9 +7,9 @@ export const APP_UPDATES = [
       {
         id: 'offer-a-diary-gap',
         title: 'Offer a gap to several clients',
-        description: 'Tap Offer a gap in your calendar. Pick a time, tick the people you want and check your message. Each person gets a private invitation.',
+        description: 'Tap Offer a gap in your calendar. Florrie suggests up to five clients and shows why the time suits them. Choose who gets a private invitation.',
         to: '/calendar/week', linkLabel: 'Open your calendar',
-        commits: ['4916b07'],
+        commits: ['4916b07', 'eb135ef'],
       },
     ],
   },
