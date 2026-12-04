@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-12-04',
     changes: [
       {
+        id: 'clearer-booking-replies',
+        title: 'Smarter booking replies',
+        description: 'Florrie can follow up when a client picks a time you offered. If they need to leave by a certain time, she checks which appointments fit and asks them to confirm.',
+        to: '/inbox', linkLabel: 'Open Inbox',
+        commits: ['e3c9b1f', 'b4947a6'],
+      },
+      {
         id: 'offer-a-diary-gap',
         title: 'Offer a gap to several clients',
         description: 'Tap Offer a gap in your calendar to see up to five matches. Florrie checks recent visits, including brow extras. Search by name to choose someone else.',
