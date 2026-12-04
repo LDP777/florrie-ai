@@ -2,6 +2,18 @@
 // Dates are release dates, not commit-author dates. See docs/app-updates.md.
 export const APP_UPDATES = [
   {
+    date: '2026-12-04',
+    changes: [
+      {
+        id: 'offer-a-diary-gap',
+        title: 'Offer a gap to several clients',
+        description: 'Tap Offer a gap in your calendar. Pick a time, tick the people you want and check your message. Each person gets a private invitation.',
+        to: '/calendar/week', linkLabel: 'Open your calendar',
+        commits: ['4916b07'],
+      },
+    ],
+  },
+  {
     date: '2026-12-03',
     changes: [
       {

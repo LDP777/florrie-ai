@@ -343,17 +343,20 @@ export default function GapOffer({ date, initialGap, onClose, returnTo }) {
                 <p>Send separately to {count(ready.length)}. The time stays open until someone books.</p>
                 <label>
                   Preview for
-                  <select
-                    className="gap-input"
-                    value={preview}
-                    onChange={(e) => setPreview(Number(e.target.value))}
-                  >
-                    {ready.map((r, i) => (
-                      <option key={r.id} value={i}>
-                        {r.name} · {channels[r.channel]}
-                      </option>
-                    ))}
-                  </select>
+                  <span className="gap-preview-choice">
+                    <select
+                      className="gap-input"
+                      value={preview}
+                      onChange={(e) => setPreview(Number(e.target.value))}
+                    >
+                      {ready.map((r, i) => (
+                        <option key={r.id} value={i}>
+                          {r.name} · {channels[r.channel]}
+                        </option>
+                      ))}
+                    </select>
+                    <Icon name="chevron-down" size={18} />
+                  </span>
                 </label>
                 <div className="gap-preview">
                   {ready[preview].body}

@@ -216,3 +216,20 @@
 .gap-toolbar .gap-launch:active {
   background: #ead1da;
 }
+
+.gap-preview-choice {
+  display: block;
+  position: relative;
+}
+.gap-preview-choice select {
+  appearance: none;
+  height: 48px;
+  padding-right: 42px;
+  text-overflow: ellipsis;
+}
+.gap-preview-choice svg {
+  position: absolute;
+  right: 14px;
+  top: 15px;
+  pointer-events: none;
+}
