@@ -30,6 +30,7 @@ import Stripe from 'stripe';
 import { supabase } from '../config.js';
 import logger from '../lib/logger.js';
 import * as Sentry from '@sentry/node';
+import { offerKey, slotFacts } from '../lib/booking-interpretation.js';
 import { getFreeSlots, nowInSalonWall } from '../lib/free-slots.js';
 import { safeReply, HOLDING_REPLY } from '../lib/reply-claims-guard.js';
 import { totalApplicationFee } from '../lib/platform-fees.js';
@@ -263,7 +264,7 @@ async function saveState(beauticianId, clientId, patch) {
     logger.error({ err: error, beauticianId, clientId }, 'booking_conversations write failed');
     return false;
   }
-  return true;
+  return row.step === 'awaiting_pick' && row.offered.length ? offerKey(row) : true;
 }
 
 async function clearState(beauticianId, clientId) {
@@ -389,6 +390,9 @@ export async function advanceBookingConversation({ beautician, client: inbound, 
   if (client.blocked_at) return null;
 
   const state = await loadState(beautician.id, client.id);
+  if (context?.expectedOffer && (state?.step !== 'awaiting_pick' || offerKey(state) !== context.expectedOffer)) {
+    return handOver(HOLDING_REPLY);
+  }
   const intent = classification?.intent;
 
   if (state && ABANDON_INTENTS.has(intent)) {
@@ -495,8 +499,10 @@ function handOver(reply, allowedTimes = []) {
   return { reply, allowedTimes, actionPerformed: false, handOver: true, step: null, appointmentId: null };
 }
 
-function speak(reply, { allowedTimes = [], actionPerformed = false, step = null, appointmentId = null } = {}) {
-  return { reply, allowedTimes, actionPerformed, handOver: false, step, appointmentId };
+function speak(reply, { allowedTimes = [], actionPerformed = false, step = null, appointmentId = null, key } = {}) {
+  return { reply, allowedTimes, actionPerformed, handOver: false, step, appointmentId,
+    ...(typeof key === 'string' ? { offerKey: key } : {}) };
+
 }
 
 // ---------------------------------------------------------------------------
@@ -813,7 +819,7 @@ async function offerSlots({ beautician, client, message, set, context, salonNow,
 
   const reply = `${lead} ${describeOffers(offers, today)}. ${offers.length === 1 ? 'Would that work for you?' : 'Which one suits you?'}${patchLine}`;
   return speak(guarded(reply, { allowedTimes, context: { stage: 'offer', beauticianId: beautician.id } }), {
-    allowedTimes, step: 'awaiting_pick',
+    allowedTimes, key: saved, step: 'awaiting_pick',
   });
 }
 
@@ -831,11 +837,103 @@ function describeOffers(offers, todayWallDate) {
 // Step 4 and 5: she picks, we hold, we take the deposit
 // ---------------------------------------------------------------------------
 
+export async function activeOfferOptions(beauticianId, clientId, key, treatments) {
+  const state = await loadState(beauticianId, clientId);
+  if (
+    state?.step !== 'awaiting_pick' ||
+    state.appointment_id ||
+    offerKey(state) !== key ||
+    !state.offered?.length ||
+    state.offered.length > 3
+  )
+    return null;
+  const set = setFromState(state, treatments);
+  if (!set || set.extras.length !== (state.extra_treatment_ids || []).length) return null;
+  return slotFacts(state.offered, combineTreatments(set.all).durationMinutes);
+}
+
+// A paraphrase can only narrow the choices. Read the diary again and show
+// the exact options in their new order before accepting a subsequent reply.
+async function clarifySlots({ beautician, client, set, state, context, salonNow, candidates, repeatTimes = false }) {
+  const fresh = await freeSlotsFor({
+    beautician,
+    set,
+    salonNow,
+    extraLeadHours: needsPatchTest(set, context) ? PATCH_TEST_LEAD_HOURS : 0,
+    dates: [...new Set(candidates.map((s) => s.date))],
+  });
+  const { awaitingFinish, ...prefs } = bookingPreferencesFromState(state);
+  const slots = candidates
+    .filter((s) => fresh.some((f) => f.iso === s.iso) && fitsInvitation(s, prefs, set))
+    .map(({ iso, date, time }) => ({ iso, date, time }));
+  if (!slots.length) return askAnotherDay(beautician, client, set);
+  const key = await saveState(beautician.id, client.id, {
+    step: 'awaiting_pick',
+    treatment_id: set.primary.id,
+    extra_treatment_ids: set.extras.map((t) => t.id),
+    offered: withBookingPreferences(slots, prefs),
+    asked_count: 0,
+    appointment_id: null,
+    checkout_url: null,
+  });
+  if (!key) return handOver(HOLDING_REPLY);
+  const facts = slotFacts(slots, combineTreatments(set.all).durationMinutes);
+  const today = salonNow.toISOString().slice(0, 10);
+  if (repeatTimes && slots.length > 1) {
+    const allowedTimes = slots.map(s => s.time);
+    const reply = 'Just to check, did you mean ' + joinWithOr(slots.map(s => describeSlot(s, today))) + '?';
+    return speak(guarded(reply, { allowedTimes }), { allowedTimes, key, step: 'awaiting_pick' });
+  }
+  const options = slots.map(
+    (s, i) => describeSlot(s, today) + ' (finishing around ' + formatWallTime(facts[i].finish) + ')',
+  );
+  const what = set.spoken + priceAndLength(set);
+  const reply =
+    slots.length === 1
+      ? 'Shall I book ' + what + ' for ' + options[0] + '?'
+      : 'For ' + what + ', I can do ' + joinWithOr(options) + '. Which would you like?';
+  const allowedTimes = facts.flatMap((s) => [s.start, s.finish]);
+  return speak(guarded(reply, { allowedTimes, context: { stage: 'clarify_choice' } }), {
+    allowedTimes,
+    key,
+    step: 'awaiting_pick',
+  });
+}
+
 async function handlePick({ beautician, client, message, state, context, salonNow }) {
   const offered = Array.isArray(state.offered) ? state.offered : [];
   const preferences = bookingPreferencesFromState(state);
   const treatments = bookableTreatments(context);
   const set = setFromState(state, treatments);
+
+  if (context?.askFinish) {
+    const relevant = context.narrowOptions?.map(n => offered[n - 1]) || offered;
+    const clean = relevant.map(({ iso, date, time }) => ({ iso, date, time }));
+    const key = await saveState(beautician.id, client.id, {
+      step: 'awaiting_pick',
+      treatment_id: state.treatment_id,
+      extra_treatment_ids: state.extra_treatment_ids || [],
+      offered: withBookingPreferences(clean, { ...preferences, awaitingFinish: true }),
+      asked_count: 0,
+      appointment_id: null,
+      checkout_url: null,
+    });
+    if (!key) return handOver(HOLDING_REPLY);
+    return speak('What time do you need to leave the salon by? I’ll check which appointments would fit.', {
+      key,
+      step: 'awaiting_pick',
+    });
+  }
+  // A deadline must never be mistaken for a start time, even if the
+  // conversation was interrupted or the message history could not be read.
+  if (preferences.awaitingFinish && !context?.narrowOptions) return handOver(HOLDING_REPLY);
+  if (context?.narrowOptions) {
+    if (!set || set.extras.length !== (state.extra_treatment_ids || []).length) return handOver(HOLDING_REPLY);
+    const candidates = context.narrowOptions.map((n) => offered[n - 1]);
+    if (!candidates.length && preferences.awaitingFinish) return askAnotherDay(beautician, client, set);
+    if (!candidates.length || candidates.some((s) => !s?.iso)) return handOver(HOLDING_REPLY);
+    return clarifySlots({ beautician, client, set, state, context, salonNow, candidates });
+  }
 
   // The menu changed under us, or she named a different treatment entirely,
   // or she wants something ADDED: "oh and a lip wax too" keeps what she
@@ -881,9 +979,8 @@ async function handlePick({ beautician, client, message, state, context, salonNo
   }
 
   if (choice.ambiguous) {
-    const allowedTimes = offered.map(s => s.time);
-    const reply = `Just so I don't put you in the wrong one, did you mean ${joinWithOr(choice.candidates.map(s => describeSlot(s, today)))}?`;
-    return speak(guarded(reply, { allowedTimes, context: { stage: 'ambiguous' } }), { allowedTimes, step: 'awaiting_pick' });
+    return clarifySlots({ beautician, client, set, state, context, salonNow,
+      candidates: choice.candidates, repeatTimes: true });
   }
 
   if (!choice.slot) {
@@ -903,9 +1000,12 @@ async function handlePick({ beautician, client, message, state, context, salonNo
     if (!saved) return handOver(HOLDING_REPLY);
     const allowedTimes = offered.map(s => s.time);
     const reply = `Sorry, which one would you like: ${describeOffers(offered, today)}?`;
-    return speak(guarded(reply, { allowedTimes, context: { stage: 'reask' } }), { allowedTimes, step: 'awaiting_pick' });
+    return speak(guarded(reply, { allowedTimes, context: { stage: 'reask' } }), { allowedTimes, key: saved, step: 'awaiting_pick' });
   }
 
+  if (context?.reconfirmOnly) {
+    return clarifySlots({beautician,client,set,state,context,salonNow,candidates:[choice.slot]});
+  }
   return await holdAndCharge({ beautician, client, set, slot: choice.slot, state, context, salonNow });
 }
 
@@ -934,7 +1034,7 @@ async function offerMore({ beautician, client, state, set, context, salonNow, of
   });
   if (!saved) return handOver(HOLDING_REPLY);
   const reply = `No problem. I've also got ${describeOffers(offers, salonNow.toISOString().slice(0, 10))}. Any good?`;
-  return speak(guarded(reply, { allowedTimes, context: { stage: 'offer_more' } }), { allowedTimes, step: 'awaiting_pick' });
+  return speak(guarded(reply, { allowedTimes, context: { stage: 'offer_more' } }), { allowedTimes, key: saved, step: 'awaiting_pick' });
 }
 
 /**
@@ -1178,7 +1278,7 @@ async function slotGone({ beautician, client, set, state, fresh, today, slot }) 
   });
   if (!saved) return handOver(HOLDING_REPLY);
   const reply = `I'm so sorry, that one has just gone. I've still got ${describeOffers(offers, today)}. Would one of those work?`;
-  return speak(guarded(reply, { allowedTimes, context: { stage: 'slot_gone' } }), { allowedTimes, step: 'awaiting_pick' });
+  return speak(guarded(reply, { allowedTimes, context: { stage: 'slot_gone' } }), { allowedTimes, key: saved, step: 'awaiting_pick' });
 }
 
 // ---------------------------------------------------------------------------

@@ -29,7 +29,8 @@ import { isOptOutMessage, applyOptOut, OPT_OUT_CONFIRMATION } from '../lib/opt-o
 import { getLoyaltyConfig, getClientPoints, loyaltyProximity } from './loyalty.js';
 import { getActivePromos, describePromo, getMarketingOffers } from '../lib/promos.js';
 import { recentContentForMessaging, contentLinkForMessage, renderContentReplyContext, includeContentLink } from './content-post-context.js';
-import { advanceBookingConversation } from './conversational-booking.js';
+import { finishAnswer, localInterpretation, interpretationRequest, readInterpretation, withinClientHours } from "../lib/booking-interpretation.js";
+import { advanceBookingConversation, activeOfferOptions } from './conversational-booking.js';
 import { authorship } from '../lib/authorship.js';
 import { isGroundedReply, asksForHuman, signAsFlorrie, atTheDoorPhrase, greetingReplyCheck, isBareGreeting } from '../lib/grounded-reply.js';
 import { normaliseOutcome } from '../lib/ai-actions.js';
@@ -40,7 +41,7 @@ import { hasColumn } from '../lib/schema-probe.js';
 import { isReturningVersion, describeSlot } from '../lib/booking-rules.js';
 import { isPassiveBookingInterest } from '../lib/booking-request.js';
 import { invitationContinuation, treatmentBookingContinuation, bookingChoiceContinuation } from '../lib/booking-continuation.js';
-import { participationDecision } from '../lib/conversation-participation.js';
+import { participationDecision, recentFrontDeskReply } from '../lib/conversation-participation.js';
 import { appointmentChangeIntent, planAppointmentChange } from '../lib/appointment-message-scenario.js';
 import { isBillable, billabilityEnforced } from '../lib/billable.js';
 import { clientQuestionScenario, questionMissingReply, renderClientHistory } from '../lib/client-question.js';
@@ -341,9 +342,65 @@ export async function processInboundMessage(messageId, beautician, client, messa
       : null;
     context.invitation = !questionScenario && context.conversationReadable && context.clientUpcomingReadable
       && !context.clientUpcoming.length ? invitationContinuation(participationInput) : null;
-    const bookingChoice = !questionScenario && context.conversationReadable !== false
+    let bookingChoice = !questionScenario && context.conversationReadable !== false
       ? bookingChoiceContinuation(participationInput) : null;
-    const changeIntent = questionScenario?.kind === 'training_enquiry' ? null : appointmentChangeIntent(messageContent);
+    let changeIntent = questionScenario?.kind === 'training_enquiry' ? null : appointmentChangeIntent(messageContent);
+    const autonomyOverride = await clientAutonomyOverride(beautician.id, client?.id, client);
+    const prior = context.conversationReadable && recentFrontDeskReply(participationInput);
+    const awaitingFinish = prior?.template_name?.startsWith('booking_finish/');
+    if (
+      prior?.ai_intent === INTENTS.BOOKING_REQUEST &&
+      (awaitingFinish || prior.template_name?.startsWith('booking_pick/'))
+    ) {
+      context.expectedOffer = prior.template_name;
+      // "Could I take the later one instead?" can refer to an unbooked
+      // choice. Never reinterpret an actual change or cancellation request.
+      const alternative =
+        changeIntent === 'reschedule' &&
+        context.clientUpcomingReadable &&
+        !context.clientUpcoming.length &&
+        /\b(?:instead|earlier|later)\b/i.test(messageContent) &&
+        !/\b(?:appointment|appt|booking|booked|move|change|cancel\w*|reschedul\w*|rearrang\w*)\b/i.test(
+          messageContent,
+        );
+      if (
+        (!bookingChoice || awaitingFinish) &&
+        (!changeIntent || alternative) &&
+        !questionScenario &&
+        !context.bookingContinuation &&
+        !doorstep &&
+        !asksForHuman(messageContent, beautician.first_name) &&
+        !needsAPerson(messageContent).yes &&
+        !isTrainingEnquiry(messageContent, context.conversation).yes &&
+        !['just_me', 'drafts'].includes(autonomyOverride) &&
+        !beautician.client_reminder_prefs?.paused &&
+        messageContent.length <= 400
+      ) {
+        const parsed = await interpretOfferReply(beautician, client, context, messageContent);
+        if (parsed?.kind === 'wait') {
+          return recordQuietMessage({ beautician, messageId, decision: { reason: 'client_will_reply' } });
+        }
+        if (parsed?.kind === 'review') {
+          return escalateWithDraft({
+            beautician,
+            client,
+            messageContent,
+            messageId,
+            context,
+            skipDraft: true,
+            classification: { intent: INTENTS.BOOKING_REQUEST, confidence: 0, extracted: {} },
+            reason: 'booking_choice:needs_review',
+          });
+        }
+        if (parsed?.kind === 'other') context.reconfirmOnly = true;
+        if (parsed?.kind === 'narrow' || parsed?.kind === 'ask_finish') {
+          context.askFinish = parsed.kind === 'ask_finish';
+          changeIntent = null;
+          context.narrowOptions = parsed.options;
+          bookingChoice = { questionMessageId: prior.id };
+        }
+      }
+    }
     const classification = changeIntent
       ? { intent: changeIntent, confidence: 1, extracted: {} }
       : questionScenario
@@ -351,7 +408,7 @@ export async function processInboundMessage(messageId, beautician, client, messa
         : (context.bookingContinuation || bookingChoice || context.invitation)
           ? { intent: INTENTS.BOOKING_REQUEST, confidence: 1, extracted: {} }
         : await classifyIntent(messageContent, context, beautician.id);
-    const appointmentPlan = planAppointmentChange({ message: messageContent, classification, context, beautician });
+    const appointmentPlan = context.narrowOptions ? null : planAppointmentChange({ message: messageContent, classification, context, beautician });
 
     const participation = (changeIntent || questionScenario || context.bookingContinuation || bookingChoice || context.invitation || doorstep
       || asksForHuman(messageContent, beautician.first_name))
@@ -383,10 +440,6 @@ export async function processInboundMessage(messageId, beautician, client, messa
     let groundedDecision = groundedRepliesOn
       ? isGroundedReply({ intent: classification.intent, message: messageContent, context, beauticianFirstName: beautician.first_name, arrivalNote })
       : { grounded: false, reason: 'grounded_replies_switched_off' };
-
-    // Per-client driver setting. 'just_me' / 'drafts' means she asked Florrie
-    // not to speak in this thread. 'florrie' is an explicit whitelist.
-    const autonomyOverride = await clientAutonomyOverride(beautician.id, client?.id, client);
 
     // Is Ellie already in this conversation herself. Read from the thread we
     // just loaded, so it costs nothing extra.
@@ -644,7 +697,7 @@ export async function processInboundMessage(messageId, beautician, client, messa
       // The claims guard may have replaced a question with a holding reply.
       // Only the actual booking question, not its replacement, can ground a choice.
       const bookingQuestionStep = result.response.includes('?') ? result.bookingStep : null;
-      const sent = await sendResponse(beautician, client, outgoing, classification, messageId, replyChannel, turn, bookingQuestionStep);
+      const sent = await sendResponse(beautician, client, outgoing, classification, messageId, replyChannel, turn, bookingQuestionStep, bookingQuestionStep ? convo?.offerKey : null);
       if (classification.sendHold) {
         // A committed hold/booking or confirmation resend must remain visible
         // even if a later turn makes this automated reply inappropriate.
@@ -1434,7 +1487,39 @@ export async function previewClientQuestion({ beautician, question }) {
 
 // STEP 2: CLASSIFY INTENT
 
-// Exported for isolated synthetic rehearsals; classification has no send or write.
+async function interpretOfferReply(beautician, client, context, message) {
+  // Ordinary declines and requests for other dates already have a route.
+  if (/^(?:none of (?:those|these|them)|no thanks|no thank you|anything else)\b/i.test(message)) return null;
+  try {
+    const options = await activeOfferOptions(
+      beautician.id,
+      client.id,
+      context.expectedOffer,
+      context.treatments,
+    );
+    if (!options) return { kind: 'review' };
+    if (context.expectedOffer.startsWith('booking_finish/')) return finishAnswer(message, options);
+    const local = localInterpretation(message, options);
+    if (local) return local;
+    const response = await anthropic.messages.create(interpretationRequest(message, options), {
+      beauticianId: beautician.id,
+      timeout: 6000,
+    });
+    const decision = readInterpretation(response, message, options);
+    if (!decision) return { kind: 'review' };
+    if (decision.kind === 'other' && !withinClientHours(message, options).length) return { kind: 'review' };
+    return decision;
+  } catch (error) {
+    if (error?.code?.startsWith('AI_PERMISSION_')) throw error;
+    logger.warn(
+      { beauticianId: beautician.id, status: error?.status },
+      'Could not interpret appointment choice',
+    );
+    return { kind: 'review' };
+  }
+}
+
+// Exported for isolated synthetic rehearsals. Classification has no send or write.
 export async function classifyIntent(message, context, beauticianId) {
   const treatmentNames = context.treatments.map(t => t.name).join(', ');
   const transcript = buildTranscript(context, message);
@@ -2331,7 +2416,7 @@ async function changedReplyTurn({ beautician, client, messageId, channel, turn }
   }
 }
 
-async function sendResponse(beautician, client, responseText, classification, messageId, channel = null, turn = null, bookingStep = null) {
+async function sendResponse(beautician, client, responseText, classification, messageId, channel = null, turn = null, bookingStep = null, offerKey = null) {
   if (classification?.intent !== 'marketing_opt_out') await assertAiPermission(beautician.id);
   // The channel the message ARRIVED on, passed down from processInboundMessage.
   // See the note on replyChannel there for why reading preferred_channel here
@@ -2386,6 +2471,7 @@ async function sendResponse(beautician, client, responseText, classification, me
       beautician_id: beautician.id,
       client_id: client?.id,
       channel: inboundChannel,
+      ...(offerKey ? { template_name: offerKey } : {}),
       ...(instagramMessageId ? { external_message_id: instagramMessageId } : {}),
       direction: 'outbound',
       content: responseText,

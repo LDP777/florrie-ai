@@ -9,6 +9,7 @@
  * new reason is never hidden, only unpolished.
  */
 const EXACT = {
+  'booking_choice:needs_review': 'Florrie needs your help with this booking. Check the latest reply and the diary before confirming a time.',
   'participation:answer_context_unverified': 'This looks like an answer to an earlier question, but Florrie could not verify a current conversation. Read the thread before booking anything.',
   'participation:thanks_without_request': 'This may just be a thank-you. Florrie has not sent another reply. Check whether the client needs anything.',
   thread_refresh_unavailable: 'Florrie could not check the latest messages, so she held the reply. Open the conversation before replying.',

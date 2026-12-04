@@ -48,6 +48,10 @@ vi.mock('../../src/config.js', () => ({ supabase: { from: builder } }));
 vi.mock('@anthropic-ai/sdk', () => ({ default: class {
   constructor() { this.messages = { create: async request => {
     fixture.modelCalls.push(request);
+    if (request.output_config) {
+      if (fixture.onInterpret) fixture.onInterpret();
+      return {stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify(fixture.interpretation)}]};
+    }
     if (/intent classifier/i.test(request.system)) return { content: [{ text: JSON.stringify({ intent: fixture.intent, confidence: 0.99, extracted: {}, participation: { decision: 'service', evidence: fixture.db.messages.at(-1)?.content || '' } }) }] };
     return { content: [{ type: 'text', text: 'Amazing, which treatment you thinking xxx' }] };
   } }; }
@@ -96,6 +100,7 @@ beforeEach(() => {
   __setAuthorshipAvailable(true);
   fixture.db = { clients: [{ ...client }], treatments: structuredClone(treatments), messages: [], booking_conversations: [] };
   fixture.writes = []; fixture.delivered = []; fixture.confirmed = []; fixture.modelCalls = []; fixture.reads = [];
+  fixture.interpretation = null; fixture.onInterpret = null;
   fixture.override = 'florrie'; fixture.intent = 'general_question';
   fixture.slots = ['14:00', '16:30', '17:30'].map(time => ({ date: '2026-10-05', time, iso: `2026-10-05T${time}:00.000Z` }));
 });
@@ -431,4 +436,108 @@ describe('replies to a real opening', () => {
       expect(bookingWrites()).toEqual([]);
     },
   );
+});
+
+describe('interpreting a reply to verified times', () => {
+  async function offer() {
+    fixture.intent = 'booking_request';
+    expect((await receive('Can I book brow lamination please?')).handled).toBe(true);
+    expect(fixture.db.messages.at(-1).template_name).toMatch(/^booking_pick\//);
+    vi.setSystemTime(+NOW + 1000);
+  }
+  function narrow(options, evidence) {
+    fixture.interpretation = { kind: 'narrow', options, evidence };
+  }
+  it('turns a correction into a priced confirmation, then books only the confirmed option', async () => {
+    await offer();
+    const reply = 'Scrap the middle one, could I grab the last one instead please lovely xx';
+    narrow([3], 'grab the last one');
+    const result = await receive(reply);
+    expect(result.handled).toBe(true);
+    expect(result.response).toMatch(/5.30pm/);
+    expect(result.response).toMatch(/6.15pm/);
+    expect(result.response).toContain('£35');
+    expect(fixture.db.appointments || []).toEqual([]);
+    const request = fixture.modelCalls.find((r) => r.output_config);
+    expect(request.model).toBe('claude-haiku-5-5');
+    expect(JSON.stringify(request)).not.toContain(client.email);
+    vi.setSystemTime(+NOW + 2000);
+    expect((await receive('Yes please xx')).handled).toBe(true);
+    expect(fixture.db.appointments).toMatchObject([{ starts_at: fixture.slots[2].iso, status: 'confirmed' }]);
+  });
+  it('filters finish deadlines in code and binds the next ordinal to the new list', async () => {
+    await offer();
+    const reply = 'Need to be out by 6, which would work?';
+    narrow([1, 2, 3], 'out by 6');
+    expect((await receive(reply)).handled).toBe(true);
+    expect(fixture.db.booking_conversations[0].offered.map((s) => s.time)).toEqual(['14:00', '16:30']);
+    vi.setSystemTime(+NOW + 2000);
+    expect((await receive('The last one')).handled).toBe(true);
+    expect(fixture.db.appointments[0].starts_at).toBe(fixture.slots[1].iso);
+  });
+  it('asks for a school run deadline and never books the deadline itself as a start', async () => {
+    await offer();
+    const question = await receive('Will I make the school run afterwards?');
+    expect(question.response).toMatch(/leave the salon by/i);
+    expect(fixture.db.messages.at(-1).template_name).toMatch(/^booking_finish\//);
+    vi.setSystemTime(+NOW + 2000);
+    const answer = await receive('4.30 please x');
+    expect(answer.response).toMatch(/2pm/);
+    expect(answer.response).toMatch(/2.45pm/);
+    expect(fixture.db.appointments || []).toEqual([]);
+    vi.setSystemTime(+NOW + 3000);
+    expect((await receive('Yes please xx')).handled).toBe(true);
+    expect(fixture.db.appointments[0].starts_at).toBe(fixture.slots[0].iso);
+    expect(fixture.modelCalls).toHaveLength(1);
+  });
+  it('keeps multi-person requests for the artist', async () => {
+    await offer();
+    await receive('Can I have two of those for me and mum?');
+    expect(fixture.delivered).toHaveLength(1);
+    expect(fixture.db.messages.at(-1).escalated).toBe(true);
+    expect(fixture.db.appointments || []).toEqual([]);
+  });
+  it('does not offer another time when the client will get back to us', async () => {
+    await offer();
+    await receive('I’ll get back to you when I know my shifts');
+    expect(fixture.delivered).toHaveLength(1);
+    expect(fixture.db.messages.at(-1).escalated).toBe(false);
+  });
+  it('checks the diary again before suggesting an interpreted choice', async () => {
+    await offer();
+    narrow([3], 'latest');
+    fixture.slots.pop();
+    const r = await receive('Could we do the latest of those please');
+    expect(r.response).toMatch(/another day/i);
+    expect(fixture.db.appointments || []).toEqual([]);
+  });
+  it.each([
+    'made up evidence',
+    'invalid option',
+    'different menu',
+    'owner intervened',
+    'review',
+    'malformed',
+  ])('cannot act on %s', async (reason) => {
+    await offer();
+    narrow([3], 'latest');
+    if (reason === 'made up evidence') narrow([2], 'not in the reply');
+    if (reason === 'invalid option') narrow([4], 'latest');
+    if (reason === 'different menu')
+      fixture.onInterpret = () => fixture.db.booking_conversations[0].offered.reverse();
+    if (reason === 'owner intervened')
+      fixture.onInterpret = () =>
+        fixture.db.messages.push(
+          row('human', 'I will check', {
+            direction: 'outbound',
+            authored_by: 'human',
+            created_at: new Date(+NOW + 1200).toISOString(),
+          }),
+        );
+    if (reason === 'review') fixture.interpretation = { kind: 'review', options: [], evidence: '' };
+    if (reason === 'malformed') fixture.interpretation = { book: true };
+    await receive('Could we do the latest of those please');
+    expect(fixture.delivered).toHaveLength(1);
+    expect(fixture.db.appointments || []).toEqual([]);
+  });
 });
