@@ -1,3 +1,4 @@
+import GapOffer from '../components/GapOffer.jsx';
 import { calendarHoursBounds } from '../lib/calendar-hours-bounds.js';
 import DateHoursEditor from '../components/DateHoursEditor.jsx';
 import { readDateHours, effectiveHours } from '../lib/working-hours.js';
@@ -282,9 +283,12 @@ function CalendarBookingStatus({ appointment }) {
 
 export default function CalendarView({ initialView } = {}) {
   const { hidden } = useClientPrivacy();
+  const [offerOpen, setOfferOpen] = useState(false);
+
   const navigate = useNavigate();
   const location = useLocation();
   const { beautician, loading: bLoading } = useBeautician();
+  useEffect(() => { setOfferOpen(false); }, [hidden, beautician?.id]);
   const [view, setView] = useState(() => {
     // A ?view=day deep-link (month-day tap in the full calendar) opens the day
     // view straight away so Ellie can book into it.
@@ -1031,7 +1035,19 @@ export default function CalendarView({ initialView } = {}) {
           </div>
         </details>
       </div>
-      {view === 'day' && beautician && <button className="calendar-hours-button" onClick={() => setShowDateHours(true)}>{dateHoursError ? 'Check hours for this day' : `Hours for this day · ${openingFor(currentDate) ? `${openingFor(currentDate).start}–${openingFor(currentDate).end}` : 'Closed'}`} <Icon name="chevron-right" size={13} /></button>}
+      {beautician && <div className="gap-toolbar">
+        {view === 'day' && (
+          <button className="calendar-hours-button" onClick={() => setShowDateHours(true)}>
+            {dateHoursError ? 'Check hours for this day' : `Hours for this day · ${openingFor(currentDate) ? `${openingFor(currentDate).start}–${openingFor(currentDate).end}` : 'Closed'}`}
+            <Icon name="chevron-right" size={13} />
+          </button>
+        )}
+        <button type="button" className="gap-launch" aria-haspopup="dialog" disabled={hidden}
+          onClick={() => setOfferOpen(true)}>
+          <Icon name="sparkles" size={17}/>
+          {hidden ? 'Show names to offer a gap' : 'Offer a gap'}
+        </button>
+      </div>}
       {dateHoursError && <div className="calendar-link-notice" role="alert">{dateHoursError} <Button variant="quiet" onClick={loadDatedHours}>Retry hours</Button></div>}
       {linkNotice && <div className="calendar-link-notice" role="status">{linkNotice}</div>}
       {timeBlockError && <div className="calendar-link-notice" role="alert">{timeBlockError} <Button variant="quiet" onClick={loadTimeBlocks}>Retry blocked time</Button></div>}
@@ -1366,14 +1382,8 @@ export default function CalendarView({ initialView } = {}) {
         </div>
       )}
 
-      {view === 'day' && !loading && !loadError && (
-        <button onClick={() => navigate('/smart-schedule', { state: { calendarReturnTo: `${location.pathname}${location.search}` } })}
-          style={{ ...styles.insightsPill, border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
-          <span style={styles.insightsPillIcon}><Icon name="sparkles" size={15} /></span>
-          <span style={styles.insightsPillText}>Find available time</span>
-          <Icon name="chevron-right" size={16} />
-        </button>
-      )}
+      {offerOpen && !hidden && beautician && <GapOffer key={beautician.id} date={formatDate(view === 'week' ? getWeekStart(currentDate) : currentDate)}
+        returnTo={location.pathname + location.search} onClose={() => setOfferOpen(false)}/>}
       {/* Selected appointment detail + completion flow */}
       {selectedAppointment && (
         <BookingDetailSheet view={view} onClose={() => setSelectedAppointment(null)} onWeek={() => changeCalendar(currentDate, 'week')}>
@@ -3209,9 +3219,7 @@ const styles = {
   weekRowName: { fontSize: 13, fontWeight: 600, color: COLORS.onSurface, overflowWrap: 'anywhere' },
   weekRowTreatment: { fontSize: 11, color: COLORS.stone400, overflowWrap: 'anywhere', lineHeight: 1.5 },
   weekRowPrice: { fontSize: 12, fontWeight: 700, color: COLORS.onSurface, flexShrink: 0 },
-  // Floating Insights Pill
-  insightsPillIcon: { fontSize: 14 },
-  insightsPillText: { fontSize: 12, fontWeight: 600 },
+
   // Detail Panel
   detailPanel: { background: 'var(--tone-1, #fbf1ea)', borderRadius: 22, padding: 20, marginTop: 16 },
   detailHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },

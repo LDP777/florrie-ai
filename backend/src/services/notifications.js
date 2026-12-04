@@ -922,7 +922,7 @@ async function logBookingLinkFailure({ beauticianId, clientId, appointmentId, fi
  * nudges) are written into the messages table so the client's thread shows
  * the whole conversation, not just the chatty parts. Fail-soft.
  */
-async function logOutboundToThread({ beauticianId, to, clientId, channel, templateName, templateParams, body, providerMessageId = null }) {
+export async function logOutboundToThread({ beauticianId, to, clientId, channel, templateName, templateParams, body, providerMessageId = null }) {
   try {
     if (!beauticianId) return;
     // The email/SMS callers can hand us the client id directly; otherwise match on phone.
@@ -1373,7 +1373,7 @@ export async function sendWhatsAppText({ to, body, beauticianId, deliveryTrackin
  * @param {string} text        - Message body
  * @param {string} [pageToken] - Per-beautician page token (falls back to env)
  */
-export async function sendInstagramDM({ recipientId, text, pageToken }) {
+export async function sendInstagramDM({ recipientId, text, pageToken, singleAttempt = false }) {
   // House rule choke point for Instagram. Body only; recipientId is an IGSID.
   text = deDash(text);
   const token = pageToken || process.env.INSTAGRAM_PAGE_TOKEN;
@@ -1382,13 +1382,14 @@ export async function sendInstagramDM({ recipientId, text, pageToken }) {
     return null;
   }
 
-  const maxRetries = 2;
+  const maxRetries = singleAttempt ? 0 : 2;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       const res = await fetch(
         `https://graph.instagram.com/v21.0/me/messages`,
         {
           method: 'POST',
+          ...(singleAttempt ? { signal: AbortSignal.timeout(15000) } : {}),
           headers: {
             'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/json',

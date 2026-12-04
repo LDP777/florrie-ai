@@ -66,9 +66,9 @@ function wallStamp(value) {
 }
 
 /** Appointment timestamps already contain salon wall time; do not shift them. */
-export function computeCalendarGaps(now, appointments, hours, timezone, blocks = { closedDays: new Set(), intervals: [] }) {
+export function computeCalendarGaps(now, appointments, hours, timezone, blocks = { closedDays: new Set(), intervals: [] }, startDate = null) {
   const wallNow = salonWallNow(now, timezone);
-  const firstDay = wallNow.toISOString().slice(0, 10);
+  const firstDay = startDate || wallNow.toISOString().slice(0, 10);
   const midnight = Date.parse(`${firstDay}T00:00:00Z`);
   const busy = appointments.filter(a => !IGNORED.has(a.status)).map(a => {
     const start = wallStamp(a.starts_at);
@@ -118,7 +118,7 @@ export function computeCalendarGaps(now, appointments, hours, timezone, blocks =
 }
 
 /** One fresh, fail-closed diary read shared by matching and dispatch. */
-export async function currentGapCalendar(beauticianId, now = new Date()) {
+export async function currentGapCalendar(beauticianId, now = new Date(), startDate = null) {
   try {
     const profile = await supabase.from('beauticians')
       .select('working_hours, timezone, whatsapp_phone_id, client_reminder_prefs, booking_slug, autonomy, booking_policy')
@@ -126,7 +126,7 @@ export async function currentGapCalendar(beauticianId, now = new Date()) {
     if (profile.error || !profile.data) throw new Error('Working hours unavailable');
     const beautician = profile.data;
     const wallNow = salonWallNow(now, beautician.timezone);
-    const from = new Date(`${wallNow.toISOString().slice(0, 10)}T00:00:00Z`);
+    const from = new Date(`${startDate || wallNow.toISOString().slice(0, 10)}T00:00:00Z`);
     const to = new Date(from.getTime() + 7 * DAY - 1);
     const [appointments, blocks] = await Promise.all([
       supabase.from('appointments').select('starts_at, ends_at, duration_minutes, buffer_minutes, extra_padding_minutes, status, treatment_id', { count: 'exact' })
@@ -145,7 +145,7 @@ export async function currentGapCalendar(beauticianId, now = new Date()) {
       throw new Error('Blocked time is invalid');
     }
     return { beautician, appointments: appointments.data || [],
-      gaps: computeCalendarGaps(now, appointments.data || [], beautician.working_hours || {}, beautician.timezone, blocks) };
+      gaps: computeCalendarGaps(now, appointments.data || [], beautician.working_hours || {}, beautician.timezone, blocks, startDate) };
   } catch (error) {
     throw gapError('availability_unavailable', 'Could not check the diary. Please try again.');
   }

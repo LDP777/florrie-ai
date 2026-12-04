@@ -14,7 +14,19 @@ export function useBeautician(){const [value,setValue]=useState(owner);useEffect
 Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{if(window.fixture.copyFail)throw Error('Denied');window.fixture.clipboard.push(text);}}});
 const realFetch=window.fetch;window.fetch=async(input,opts)=>{
  if(String(input).includes('/api/features/gap-fill-suggestions'))return new Response(JSON.stringify(window.fixture.ideasFail?{error:'failed'}:{suggestions:[]}),{status:window.fixture.ideasFail?503:200});
- if(String(input).includes('/api/suggestions/fill-gap')){window.fixture.offers.push(JSON.parse(opts.body));return new Response(JSON.stringify({code:'gap_unavailable',error:'That time is no longer free. Refresh Schedule to see the current gaps.'}),{status:409});}
+ if(String(input).includes('/api/gap-offers/')){
+   const body=JSON.parse(opts.body);
+   const people=[{id:'a',name:'Amelia Rose',channel:'whatsapp',reason:'On waitlist for brows'},
+     {id:'b',name:'Lily Evans',channel:'email',reason:'Due for brows'},
+     {id:'c',name:'Sofia Hart',channel:'instagram'}];
+   const reply=(data,status=200)=>new Response(JSON.stringify(data),{status});
+   if(input.endsWith('/people'))return reply({people,message:'I have a gap today.',booking:'Contact me to book.',business:'Rose Studio'});
+   if(input.endsWith('/review'))return reply({rows:body.ids.map(id=>({...people.find(p=>p.id===id),body:body.message,footer:'Stop offers',approval:id}))});
+   if(input.endsWith('/send')){
+     window.fixture.offers.push(body);
+     return body.ids[0]==='c'?reply({error:'That time is no longer free.'},409):reply({status:'sent',detail:'Sent by WhatsApp'});
+   }
+ }
  return realFetch(input,opts);
 };
 export const supabase={auth:{getSession:async()=>({data:{session:{access_token:'fixture-only'}}})},from(table){let selected='',filters=[];const q={select(x){selected=x;return q;},eq(k,v){filters.push(['eq',k,v]);return q;},gte(k,v){filters.push(['gte',k,v]);return q;},lt(k,v){filters.push(['lt',k,v]);return q;},or(x){filters.push(['or',x]);return q;},order(){return q;},limit(){return q;},abortSignal(){return q;},then(resolve,reject){
@@ -35,7 +47,7 @@ const server = http.createServer((req, res) => {
   res.setHeader('content-type', 'text/html'); res.end('<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><div id="root"></div><script src="/app.js"></script>');
 }).listen(0, '127.0.0.1');
 await new Promise(resolve => server.once('listening', resolve));
-const browser = await launch();
+const browser = process.env.BROWSER === 'webkit' ? await (await import('@playwright/test')).webkit.launch() : await launch();
 try {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'UTC' });
@@ -55,10 +67,34 @@ try {
   assert.ok(queries.find(q => q.table === 'hours_exceptions' && q.filters.some(f => f[0] === 'or')));
 
   await page.getByRole('button', { name: /09:00 to 10:00/ }).click();
-  await page.getByRole('button', { name: 'Offer this gap to matching clients', exact: true }).click();
-  await page.getByText('That time is no longer free.', { exact: false }).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.fixture.offers), [{ date: '2026-09-21', start_time: '09:00', end_time: '10:00' }]);
-  assert.equal(await page.getByText(/Offered to/).count(), 0);
+  await page.getByRole('button', {name:'Offer this gap'}).first().click();
+  const sheet=page.getByRole('dialog');
+  const click=name=>sheet.getByRole('button',{name,exact:true}).click();
+  await click('Select 2 suggested');
+  await sheet.getByLabel(/Lily Evans/).uncheck();
+  await sheet.getByRole('searchbox').fill('sof');
+  await sheet.getByLabel(/Sofia Hart/).check();
+  await sheet.getByRole('searchbox').clear();
+  assert.equal(await sheet.locator(':checked').count(),2);
+  if(process.env.GAP_SCREEN)await page.screenshot({path:process.env.GAP_SCREEN});
+  await page.setViewportSize({width:320,height:640});
+  assert.ok(await sheet.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await click('Write to 2 clients');
+  await sheet.getByRole('textbox').fill('Fancy a brow appointment?');
+  await click('Review offer');
+  await sheet.getByText('Sofia Hart',{exact:false}).first().waitFor({state:'attached'});
+  await click('Back');
+  assert.equal(await sheet.getByRole('textbox').inputValue(),'Fancy a brow appointment?');
+  await click('Review offer');
+  assert.equal(await page.evaluate(()=>window.fixture.offers.length),0);
+  await click('Send to 2 clients');
+  await sheet.getByText('That time is no longer free.').waitFor();
+  await sheet.getByText('1 sent').waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.fixture.offers),['a','c'].map(id=>({
+    date:'2026-09-21',start_time:'09:00',end_time:'10:00',ids:[id],approval:id,message:'Fancy a brow appointment?'
+  })));
+  await click('Done');
+  await page.setViewportSize({width:390,height:844});
 
   await page.getByRole('button', { name: 'Fill Ideas', exact: true }).click();
   await page.getByText('No client ideas to show', { exact: true }).waitFor();

@@ -123,6 +123,7 @@ import whatsappConfigRoutes from './routes/whatsapp-config.js';
 import whatsappEmbeddedRoutes from './routes/whatsapp-embedded.js';
 import coachRoutes from './routes/coach.js';
 import courseRoutes from './routes/courses.js';
+import gapOffers from './routes/gap-offers.js';
 import suggestionsRoutes from './routes/suggestions.js';
 import florrieThinksRoutes from './routes/florrie-thinks.js';
 import outboundRoutes from './routes/outbound.js';
@@ -420,6 +421,7 @@ app.use('/api/coach', apiLimiter, paywall, coachRoutes);
 app.use('/api/instagram/privacy', webhookLimiter, instagramPrivacyRoutes);
 app.use('/api/instagram', apiLimiter, instagramRoutes);
 app.use('/api/courses', bookingLimiter, courseRoutes); // public course enrollment API
+app.use('/api/gap-offers', apiLimiter, gapOffers);
 app.use('/api/suggestions', apiLimiter, suggestionsRoutes);
 app.use('/api/florrie-thinks', apiLimiter, florrieThinksRoutes); // the rebuilt, grounded Florrie-thinks feed
 app.use('/api/outbound', apiLimiter, paywall, outboundRoutes); // Florrie's outbox: review/approve proactive sends

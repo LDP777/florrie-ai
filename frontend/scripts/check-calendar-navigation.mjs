@@ -31,6 +31,11 @@ try {
       window.fetch = async (input, options = {}) => {
         const url = new URL(typeof input === 'string' ? input : input.url, location.href);
         const state = window.calendarFixture;
+        if (url.pathname === '/api/gap-offers/times') {
+          const {date} = JSON.parse(options.body);
+          return Response.json({first:date,gaps:[{date,start:'13:00',end:'14:00',duration_minutes:60}]});
+        }
+        if (url.pathname === '/api/gap-offers/people') return Response.json({people:[],message:'Opening'});
         const method = options.method || 'GET';
         if (['POST', 'PATCH', 'DELETE'].includes(method) && !url.pathname.startsWith('/auth/')) state.writes.push(url.pathname);
         if (url.pathname === '/rest/v1/appointments' && (url.searchParams.get('select') || '').includes('clients(')) {
@@ -100,6 +105,17 @@ try {
   await view('Day').click();
   await waitForView('Day');
   if (screenshots) await page.screenshot({ path: join(screenshots, 'calendar-day-393.png') });
+  const launchOffer = page.locator('.gap-launch');
+  await launchOffer.scrollIntoViewIfNeeded();
+  if (screenshots) await page.screenshot({path:join(screenshots,'offer-button.png')});
+  await launchOffer.click();
+  const offer = page.getByRole('dialog', {name:'Offer a gap'});
+  await offer.getByRole('button',{name:/13:00/}).click();
+  await page.getByText(/Nobody is eligible/).waitFor();
+  await page.getByRole('button',{name:'Draft an availability post'}).waitFor();
+  await page.getByRole('dialog').getByRole('button',{name:'Back'}).click();
+  await offer.getByRole('button',{name:'Close'}).click();
+  await waitForView('Day');
   await page.getByRole('button', { name: 'Next week', exact: true }).click();
   await waitForView('Day');
   assert.equal(new URL(page.url()).searchParams.get('date'), '2026-08-15');

@@ -1,3 +1,4 @@
+import GapOffer from '../components/GapOffer.jsx';
 import { PrivateAmount, useClientPrivacy, PrivateText } from '../contexts/ClientPrivacyContext.jsx';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -131,7 +132,8 @@ export default function SmartSchedule() {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(null);
   const request = useRef({ seq: 0, controller: null });
-  const fillRequests = useRef(new Map());
+  const [offerGap,setOfferGap] = useState(null);
+  useEffect(() => { setOfferGap(null); }, [hidden, beautician?.id]);
   const copyTimer = useRef(null);
   const navigate = useNavigate();
   const slug = beautician?.booking_slug || beautician?.slug;
@@ -158,7 +160,7 @@ export default function SmartSchedule() {
   }
   useEffect(() => {
     if (!profileLoading) loadData();
-    return () => { request.current.seq++; request.current.controller?.abort(); fillRequests.current.forEach(ac => ac.abort()); clearTimeout(copyTimer.current); };
+    return () => { request.current.seq++; request.current.controller?.abort(); clearTimeout(copyTimer.current); };
   }, [beautician, profileLoading]);
 
   async function readRows(query, signal) {
@@ -172,7 +174,7 @@ export default function SmartSchedule() {
     const seq = ++request.current.seq, ac = new AbortController(); request.current.controller = ac;
     const current = () => request.current.seq === seq;
     const killer = setTimeout(() => ac.abort(), 15000);
-    setLoading(true); setLoadError(null); setSelectedGap(null); setSchedule(null); setGaps([]); setFillGapState({}); setCopied(false); setCopyError(null); clearTimeout(copyTimer.current);
+    setLoading(true); setLoadError(null); setSelectedGap(null); setSchedule(null); setGaps([]); setOfferGap(null); setCopied(false); setCopyError(null); clearTimeout(copyTimer.current);
     setIdeasError(null); setIdeasLoading(true); setSuggestions({ rebook_due: [], waitlist_match: [], dormant_rescue: [] }); setAllAppts([]);
     if (!beautician || !supabase) {
       clearTimeout(killer); setLoading(false); setIdeasLoading(false); setLoadError('Could not load your business profile. Try again.'); return;
@@ -231,41 +233,6 @@ export default function SmartSchedule() {
     } finally { clearTimeout(ideasKiller); if (current()) setIdeasLoading(false); }
   }
 
-  // One tap: ask the gap-fill engine to offer this day's gap to its matched
-  // clients, THROUGH the outbound guard (so with the dial on 'ask' the offers
-  // land in the Outbox for approval, never raw sends).
-  const [fillGapState, setFillGapState] = useState({});
-  async function handleFillGap(gap) {
-    if (hidden) return;
-    if (fillRequests.current.has(gap.id) || loading || loadError) return;
-    const ac = new AbortController(), seq = request.current.seq;
-    fillRequests.current.set(gap.id, ac);
-    const killer = setTimeout(() => ac.abort(), 15000);
-    setFillGapState(prev => ({ ...prev, [gap.id]: { busy: true } }));
-    try {
-      const token = (await withAbort(supabase?.auth.getSession(), ac.signal))?.data?.session?.access_token;
-      if (!token) throw new Error('Your session could not be checked. Refresh Schedule and try again.');
-      const res = await fetch(`${API_BASE}/api/suggestions/fill-gap`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ date: gap.date, start_time: gap.start, end_time: gap.end }),
-        signal: ac.signal,
-      });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || 'failed');
-      if (seq !== request.current.seq) return;
-      let note;
-      if (d.sent > 0 && d.held > 0) note = `Offered to ${d.sent}, ${d.held} more waiting for your OK in the Outbox`;
-      else if (d.sent > 0) note = `Offered to ${d.sent} client${d.sent === 1 ? '' : 's'}`;
-      else if (d.held > 0) note = `${d.held} offer${d.held === 1 ? '' : 's'} waiting for your OK in the Outbox`;
-      else note = d.reason || 'No clients are a fit for this slot right now';
-      setFillGapState(prev => ({ ...prev, [gap.id]: { done: true, note, held: d.held > 0 } }));
-    } catch (err) {
-      logger.error('fill-gap failed:', err);
-      if (seq === request.current.seq) setFillGapState(prev => ({ ...prev, [gap.id]: { error: true, note: err.name === 'AbortError' ? 'The offer result could not be confirmed. Check Outbox before trying again.' : err.message || 'Could not check this slot. Refresh Schedule and try again.' } }));
-    } finally { clearTimeout(killer); fillRequests.current.delete(gap.id); }
-  }
-
   // Utilisation stats, over the hours that are still sellable: the rest of
   // today plus the next six days. Hours that have already gone by are not
   // capacity, so they can be neither booked nor open.
@@ -314,6 +281,7 @@ export default function SmartSchedule() {
   return (
     <div style={styles.page}>
       <div style={styles.header}>
+        {offerGap && !hidden && <GapOffer key={beautician.id} date={offerGap.date} initialGap={offerGap} onClose={() => setOfferGap(null)}/>}
         <div>
           <h1 style={styles.title}>Florrie's Schedule</h1>
           <p style={styles.subtitle}>Open time over the next 7 days</p>
@@ -391,7 +359,7 @@ export default function SmartSchedule() {
                   : gap.fitCount > 0
                   ? { label: `${gap.fitCount} treatment${gap.fitCount === 1 ? '' : 's'} fit${gap.fitCount === 1 ? 's' : ''}`, color: '#8f5500', bg: '#FFF3E0' }
                   : { label: 'Too short to book', color: 'var(--text-muted, #6B5D54)', bg: 'var(--bg-subtle, #ede7e3)' };
-                const fgs = fillGapState[gap.id] || {};
+
                 const gapSuggestions = suggestionsForGap(suggestions, gap);
                 const suggestionCount = gapSuggestions.rebook_due.length + gapSuggestions.waitlist_match.length;
                 return (
@@ -409,6 +377,10 @@ export default function SmartSchedule() {
                       </div>
                     </Button>
 
+                    {gap.fitCount > 0 && <button type="button" className="gap-launch" aria-haspopup="dialog"
+                      disabled={hidden} onClick={() => setOfferGap(gap)}>
+                      <span><Icon name="sparkles" size={18}/></span>Offer this gap<Icon name="chevron-right" size={16}/>
+                    </button>}
                     {suggestionCount > 0 && (
                       <span style={styles.gapSuggestHint}>
                         {suggestionCount} idea{suggestionCount > 1 ? 's' : ''} to fill it, tap to see
@@ -418,30 +390,6 @@ export default function SmartSchedule() {
                     {/* Expanded suggestions */}
                     {selectedGap?.id === gap.id && (
                       <div style={styles.gapExpanded}>
-                        {/* One tap: Florrie offers this slot to matched clients,
-                            through the outbound guard (Outbox approval). */}
-                        {fgs.error && <p style={styles.utilisationEmpty} role="alert"><PrivateText placeholder="Offer details hidden">{fgs.note}</PrivateText><Button variant="quiet" size="sm" onClick={loadData}>Refresh schedule</Button></p>}
-                        {fgs.done ? (
-                          <div style={{ padding: '10px 12px', borderRadius: 10, background: fgs.held ? '#FDF8EE' : 'var(--bg-subtle, #ede7e3)', fontSize: 13, color: 'var(--text-secondary, #574A42)', marginBottom: 8 }}>
-                            <PrivateText placeholder="Offer details hidden">{fgs.note}</PrivateText>
-                            {fgs.held && (
-                              <button
-                                onClick={e => { e.stopPropagation(); navigate('/outbox'); }}
-                                style={{ ...styles.fillSecondaryBtn, marginTop: 8 }}
-                              >
-                                Review in Outbox
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          <button
-                            onClick={e => { e.stopPropagation(); handleFillGap(gap); }}
-                            disabled={hidden || !!fgs.busy || gap.fitCount === 0}
-                            style={{ ...styles.offerBtn, opacity: fgs.busy ? 0.6 : 1, marginBottom: 8 }}
-                          >
-                            {fgs.busy ? 'Finding who to offer it to...' : 'Offer this gap to matching clients'}
-                          </button>
-                        )}
                         {/* Rebook due */}
                         {gapSuggestions.rebook_due.slice(0, gap.fillability === 'high' ? 2 : 1).map((s, i) => (
                           <div key={`rb-${i}`} style={styles.suggestionCard}>

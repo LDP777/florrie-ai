@@ -841,7 +841,14 @@ export default function BookingPage() {
   // Default the visible month to the month containing the earliest bookable day.
   useEffect(() => {
     if (!beautician || calMonth) return;
-    setCalMonth(startOfMonth(earliestBookable));
+    const opening = new URLSearchParams(window.location.search).get('opening');
+    const offeredDay = new Date(opening + 'T00:00:00');
+    if (offeredDay >= earliestBookable && offeredDay <= horizonDate && isoLocal(offeredDay) === opening) {
+      setCalMonth(startOfMonth(offeredDay));
+      setSelectedDate(opening);
+    } else {
+      setCalMonth(startOfMonth(earliestBookable));
+    }
   }, [beautician]); // eslint-disable-line react-hooks/exhaustive-deps
   // Fetch the month's booked blocks + closures in ONE request whenever the
   // visible month or chosen treatments change (only while on Step 1).
