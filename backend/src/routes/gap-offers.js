@@ -6,11 +6,13 @@ import { paywall } from '../middleware/require-plan.js';
 import { requireAuth } from '../middleware/auth.js';
 import {
   currentGapCalendar,
+  recentGapVisits,
   gapRequest,
   selectCurrentGaps,
   bookingStartRange,
   salonWallNow,
 } from '../lib/gap-availability.js';
+import { recentVisitNote } from '../lib/gap-visit-spacing.js';
 import { matchGapClients } from '../lib/gap-offer-matches.js';
 import { evaluateOutbound, GUARD } from '../lib/outbound-guard.js';
 import { inMarketingQuietHours } from '../lib/marketing-guard.js';
@@ -34,6 +36,7 @@ const selection = z.object({
   end_time: z.string(),
   ids: z.array(z.string().uuid()).min(1).max(20),
   message,
+  seenVisits: z.record(z.string().uuid(), z.string().max(120)).optional(),
 });
 const dispatch = selection.extend({
   ids: z.array(z.string().uuid()).length(1),
@@ -119,15 +122,15 @@ async function availability(owner, input, exact = true) {
   const first = today(owner, now);
   const [calendar, menu] = await Promise.all([
     currentGapCalendar(owner.id, now, target.date < first ? first : target.date),
-    checked(
+    pages(() =>
       supabase
         .from('treatments')
-        .select('id,name,duration_minutes,buffer_minutes,price_cents,booking_enabled')
+        .select('id,name,category,duration_minutes,buffer_minutes,price_cents,booking_enabled,is_active')
         .eq('beautician_id', owner.id)
-        .eq('is_active', true)
-        .eq('booking_enabled', true),
+        .order('id'),
     ),
   ]);
+  const bookable = menu.filter((t) => t.is_active && t.booking_enabled);
   const gaps = exact
     ? selectCurrentGaps(calendar.gaps, target)
     : calendar.gaps
@@ -143,9 +146,9 @@ async function availability(owner, input, exact = true) {
         .filter((g) => g.duration_minutes > 0);
   const available = gaps
     .map((gap) => {
-      const fits = menu.flatMap((t) => {
+      const fits = bookable.flatMap((t) => {
         const range = bookingStartRange(t, calendar.beautician, gap, now);
-        return range ? [{ id: t.id, name: t.name, ...range }] : [];
+        return range ? [{ id: t.id, name: t.name, category: t.category, ...range }] : [];
       });
       const horizon = Number(calendar.beautician.booking_policy?.max_advance_days) || 365;
       const manual =
@@ -155,7 +158,7 @@ async function availability(owner, input, exact = true) {
     .filter((g) => g.fits.length);
   if (exact && !available.length)
     throw invalid('This opening no longer fits a bookable treatment. Choose another time.');
-  return { available, now: salonWallNow(now, calendar.beautician.timezone) };
+  return { available, menu, now: salonWallNow(now, calendar.beautician.timezone) };
 }
 router.post(
   '/times',
@@ -252,7 +255,7 @@ function booking(owner, gap) {
 function business(owner) {
   return owner.business_name || owner.first_name || 'Your salon';
 }
-async function rankedPeople(owner, people, gap, now) {
+async function rankedPeople(owner, people, gap, now, menu) {
   if (!people.length) return [];
   const since = new Date(+now - 365 * day).toISOString();
   const requests = await pages(() =>
@@ -274,7 +277,7 @@ async function rankedPeople(owner, people, gap, now) {
     const visits = await pages(() =>
       supabase
         .from('appointments')
-        .select('client_id,treatment_id,starts_at,ends_at,status')
+        .select('client_id,treatment_id,extra_treatment_ids,starts_at,ends_at,status')
         .eq('beautician_id', owner.id)
         .in('client_id', ids)
         .gte('starts_at', since)
@@ -283,7 +286,7 @@ async function rankedPeople(owner, people, gap, now) {
     );
     appointments.push(...visits);
   }
-  return matchGapClients(people, gap, requests, appointments, now);
+  return matchGapClients(people, gap, requests, appointments, now, menu);
 }
 
 router.post(
@@ -292,12 +295,13 @@ router.post(
     const {
       available: [gap],
       now,
+      menu,
     } = await availability(owner, input);
     const people = await audience(owner);
     let rows;
     let suggestionsUnavailable = false;
     try {
-      rows = await rankedPeople(owner, people, gap, now);
+      rows = await rankedPeople(owner, people, gap, now, menu);
     } catch (error) {
       logger.warn({ owner: owner.id, code: error.code }, 'Gap recommendations unavailable');
       suggestionsUnavailable = true;
@@ -354,6 +358,7 @@ async function prepare(owner, input) {
   const {
     available: [gap],
   } = await availability(owner, input);
+  const last = await recentGapVisits(owner.id, gap.date, input.ids);
   const used = new Set();
   const rows = [];
   for (const id of new Set(input.ids)) {
@@ -363,6 +368,11 @@ async function prepare(owner, input) {
       continue;
     }
     const { client, channel, address, name } = person;
+    const recentVisit = recentVisitNote(last.get(id), gap.date);
+    if (recentVisit && input.seenVisits?.[id] !== recentVisit) {
+      rows.push({ id, error: recentVisit + '. Reopen the gap to choose this client individually.' });
+      continue;
+    }
     const destination = channel + '/' + address.toLowerCase();
     if (used.has(destination)) {
       rows.push({ id, error: 'Same destination as another selected client.' });
@@ -395,12 +405,13 @@ async function prepare(owner, input) {
           gap.start,
           gap.end,
           destination,
+          recentVisit,
           body,
           footer,
         ]),
       )
       .digest('hex');
-    rows.push({ id, name, channel, body, footer, approval, address });
+    rows.push({ id, name, channel, body, footer, approval, address, recentVisit });
   }
   return rows;
 }

@@ -23,7 +23,8 @@ import { getLoyaltyConfig, getClientPoints, loyaltyProximity } from './loyalty.j
 import { getActivePromos, describePromo } from '../lib/promos.js';
 import { refreshLiveActivity } from './live-activity.js';
 import logger from '../lib/logger.js';
-import { currentGapCalendar, selectCurrentGaps, assertGapAvailable } from '../lib/gap-availability.js';
+import { tooSoonForOffer } from '../lib/gap-visit-spacing.js';
+import { recentGapVisits, currentGapCalendar, selectCurrentGaps, assertGapAvailable } from '../lib/gap-availability.js';
 
 const MAX_OFFERS_PER_CYCLE = 5;    // Don't spam, cap per beautician per run
 const MAX_OFFERS_PER_GAP = 3;      // One slot goes to at most 3 people TOTAL
@@ -57,6 +58,7 @@ export async function checkGapFillOpportunities(beauticianId, threshold) {
     ]);
 
     // 5. Fetch recent gap-fill actions to avoid re-contacting
+    const lastVisits = await recentGapVisits(beauticianId, gaps[0].date);
     const recentlyContacted = await fetchRecentlyContacted(beauticianId);
 
     // 6. Match candidates to gaps
@@ -97,6 +99,7 @@ export async function checkGapFillOpportunities(beauticianId, threshold) {
         if (recentlyContacted.has(waiter.client_id)) continue;
         if (!fitsGap(waiter.treatment_duration, gap.duration_minutes)) continue;
         if (!matchesPreferences(waiter, gap)) continue;
+        if (tooSoonForOffer(lastVisits.get(waiter.client_id), gap.date, waiter.treatment)) continue;
 
         const sent = await processMatch({
           beauticianId,
@@ -120,6 +123,7 @@ export async function checkGapFillOpportunities(beauticianId, threshold) {
       for (const client of rebookPool) {
         if (offersSent >= MAX_OFFERS_PER_CYCLE || gapOffers >= MAX_OFFERS_PER_GAP) break;
         if (recentlyContacted.has(client.id)) continue;
+        if (tooSoonForOffer(lastVisits.get(client.id), gap.date)) continue;
         if (!fitsGap(client.treatment_duration, gap.duration_minutes)) continue;
 
         const sent = await processMatch({
@@ -144,6 +148,7 @@ export async function checkGapFillOpportunities(beauticianId, threshold) {
       for (const client of dormantPool) {
         if (offersSent >= MAX_OFFERS_PER_CYCLE || gapOffers >= MAX_OFFERS_PER_GAP) break;
         if (recentlyContacted.has(client.id)) continue;
+        if (tooSoonForOffer(lastVisits.get(client.id), gap.date)) continue;
         if (!fitsGap(client.treatment_duration, gap.duration_minutes)) continue;
 
         const sent = await processMatch({
@@ -204,6 +209,7 @@ export async function getGapFillSuggestions(beauticianId, { target = {}, strict 
       fetchDormantPool(beauticianId),
     ]);
 
+    const lastVisits = await recentGapVisits(beauticianId, gaps[0].date);
     const recentlyContacted = await fetchRecentlyContacted(beauticianId);
     const seen = new Set();
 
@@ -216,6 +222,7 @@ export async function getGapFillSuggestions(beauticianId, { target = {}, strict 
         if (recentlyContacted.has(waiter.client_id)) continue;
         if (!fitsGap(waiter.treatment_duration, gap.duration_minutes)) continue;
         if (!matchesPreferences(waiter, gap)) continue;
+        if (tooSoonForOffer(lastVisits.get(waiter.client_id), gap.date, waiter.treatment)) continue;
 
         gapSuggestions.push({
           type: 'waitlist',
@@ -230,6 +237,7 @@ export async function getGapFillSuggestions(beauticianId, { target = {}, strict 
       for (const client of rebookPool) {
         const idk = identityKey(client); if (seen.has(client.id) || seen.has(idk)) continue;
         if (recentlyContacted.has(client.id)) continue;
+        if (tooSoonForOffer(lastVisits.get(client.id), gap.date)) continue;
         if (!fitsGap(client.treatment_duration, gap.duration_minutes)) continue;
 
         gapSuggestions.push({
@@ -245,6 +253,7 @@ export async function getGapFillSuggestions(beauticianId, { target = {}, strict 
       for (const client of dormantPool) {
         const idk = identityKey(client); if (seen.has(client.id) || seen.has(idk)) continue;
         if (recentlyContacted.has(client.id)) continue;
+        if (tooSoonForOffer(lastVisits.get(client.id), gap.date)) continue;
         if (!fitsGap(client.treatment_duration, gap.duration_minutes)) continue;
 
         gapSuggestions.push({
@@ -318,7 +327,7 @@ async function fetchWaitlistPool(beauticianId) {
   // waitlisted client was ever matched to it.
   const { data, error } = await supabase
     .from('waitlist')
-    .select('id, client_id, preferred_days, preferred_time, treatments(name, duration_minutes, buffer_minutes), clients(id, first_name, last_name, phone, email, marketing_consent, marketing_opted_out_at, messaging_autonomy)')
+    .select('id, client_id, preferred_days, preferred_time, treatments(name, category, duration_minutes, buffer_minutes), clients(id, first_name, last_name, phone, email, marketing_consent, marketing_opted_out_at, messaging_autonomy)')
     .eq('beautician_id', beauticianId)
     .in('status', ['active', 'waiting'])
     .is('notified_at', null) // Haven't been notified yet
@@ -346,6 +355,7 @@ async function fetchWaitlistPool(beauticianId) {
     },
     treatment: {
       name: w.treatments?.name || 'Treatment',
+      category: w.treatments?.category,
       duration_minutes: w.treatments?.duration_minutes || 60,
       buffer_minutes: Math.max(0, Number(w.treatments?.buffer_minutes) || 0),
     },

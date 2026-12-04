@@ -111,7 +111,7 @@ try {
   await launchOffer.click();
   const offer = page.getByRole('dialog', {name:'Offer a gap'});
   await offer.getByRole('button',{name:/13:00/}).click();
-  await page.getByText(/Nobody is eligible/).waitFor();
+  await page.getByText(/No one to message right now/).waitFor();
   await page.getByRole('button',{name:'Draft an availability post'}).waitFor();
   await page.getByRole('dialog').getByRole('button',{name:'Back'}).click();
   await offer.getByRole('button',{name:'Close'}).click();

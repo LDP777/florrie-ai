@@ -1,3 +1,4 @@
+import { latestVisits, recentVisitNote, tooSoonForOffer } from './gap-visit-spacing.js';
 import { visitPatterns } from './client-learning.js';
 
 const dayMs = 86400000;
@@ -64,7 +65,8 @@ function compareRegular(a, b) {
   return b.preferences - a.preferences || a.distance - b.distance;
 }
 
-export function matchGapClients(people, gap, requests, appointments, now) {
+export function matchGapClients(people, gap, requests, appointments, now, treatments) {
+  const last = latestVisits(appointments, treatments);
   const weekday = weekdays[new Date(gap.date + 'T00:00:00Z').getUTCDay()];
   const menu = new Map(gap.fits.map((t) => [t.id, t]));
   const eligible = new Set(people.map((p) => p.id));
@@ -92,13 +94,14 @@ export function matchGapClients(people, gap, requests, appointments, now) {
     requested.add(id);
     const treatment = menu.get(request.treatment_id);
     if (!eligible.has(id) || booked.has(id) || waiting.has(id) || !treatment) continue;
+    if (tooSoonForOffer(last.get(id), gap.date, treatment)) continue;
     if (acceptsTime(request, weekday, treatment, gap.date))
       waiting.set(id, 'On the waitlist for ' + treatment.name);
   }
   const regulars = new Map();
   for (const visits of history.values()) {
     const { client_id: id, treatment_id } = visits.values().next().value;
-    if (booked.has(id) || requested.has(id)) continue;
+    if (booked.has(id) || requested.has(id) || tooSoonForOffer(last.get(id), gap.date)) continue;
     const match = regularMatch(visits, menu.get(treatment_id), gap.date, weekday, now);
     if (match && (!regulars.has(id) || compareRegular(match, regulars.get(id)) < 0)) regulars.set(id, match);
   }
@@ -107,7 +110,12 @@ export function matchGapClients(people, gap, requests, appointments, now) {
     ...[...regulars].sort((a, b) => compareRegular(a[1], b[1])).map(([id, m]) => [id, m.reason]),
   ];
   const suggestions = new Map(ranked.slice(0, 5));
-  const byId = new Map(people.map(({ id, name, channel }) => [id, { id, name, channel }]));
+  const byId = new Map(
+    people.map(({ id, name, channel }) => [
+      id,
+      { id, name, channel, recentVisit: recentVisitNote(last.get(id), gap.date) },
+    ]),
+  );
   const first = [...suggestions].map(([id, reason]) => ({
     ...byId.get(id),
     waiting: waiting.has(id),

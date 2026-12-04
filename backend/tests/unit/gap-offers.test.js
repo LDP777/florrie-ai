@@ -142,7 +142,7 @@ beforeEach(() => {
         return { data: rows[0] };
       },
       then(resolve) {
-        resolve(q.patch ? q.maybeSingle() : { data: rows });
+        resolve(q.patch ? q.maybeSingle() : { data: rows, count: rows.length });
       },
     };
     return q;
@@ -319,4 +319,60 @@ it('respects explicit start windows and how long the client wants to wait', asyn
   request.created_at = new Date().toISOString();
   request.max_wait_days = 2;
   expect((await call('people', time)).people[0].reason).toBeUndefined();
+});
+
+it('uses the latest brow visit across services and extras, even when the old treatment is archived', async () => {
+  state.db.waitlist = [];
+  for (const days of [28, 56, 84]) visit(state.alice.id, days);
+  expect((await call('people', time)).people[0].reason).toMatch(/Brows/);
+  state.db.treatments.push({
+    id: 'old',
+    beautician_id: state.owner.id,
+    name: 'Hybrid stain',
+    category: 'brows',
+    is_active: false,
+  });
+  visit(state.alice.id, 9, 12, { treatment_id: 'lashes', extra_treatment_ids: ['old'] });
+  const person = (await call('people', time)).people[0];
+  expect(person.reason).toBeUndefined();
+  expect(person.recentVisit).toMatch(/Brows on .*Under 3 weeks/);
+  expect((await call('review', input())).rows[0].error).toMatch(/individually/);
+  const manual = await call('review', { ...input(), seenVisits: { [person.id]: person.recentVisit } });
+  expect(manual.rows[0].recentVisit).toBe(person.recentVisit);
+  expect(manual.rows[0].approval).toBeTruthy();
+});
+
+it('rechecks a new brow visit before sending even when the client was on the waitlist', async () => {
+  const body = await approved();
+  visit(state.alice.id, 8);
+  expect((await call('people', time)).people[0].reason).toBeUndefined();
+  expect((await call('send', body)).status).toBe('skipped');
+  expect(state.send).not.toHaveBeenCalled();
+});
+
+it('measures spacing to the offered date and ignores cancelled visits and patch tests', async () => {
+  state.db.treatments.push({
+    id: 'test',
+    beautician_id: state.owner.id,
+    name: 'Brow patch test',
+    category: 'brows',
+  });
+  visit(state.alice.id, 21);
+  visit(state.alice.id, 8, 12, { status: 'cancelled' });
+  visit(state.alice.id, 9, 12, { treatment_id: 'test' });
+  expect((await call('people', time)).people[0].waiting).toBe(true);
+  visit(state.alice.id, 20);
+  expect((await call('people', time)).people[0].reason).toBeUndefined();
+});
+
+it('allows an explicit lash request after a brow visit', async () => {
+  visit(state.alice.id, 9);
+  state.db.treatments.push({
+    ...state.db.treatments[0],
+    id: 'lashes',
+    category: 'lashes',
+    name: 'Lash tint',
+  });
+  state.db.waitlist[0].treatment_id = 'lashes';
+  expect((await call('people', time)).people[0].reason).toMatch(/Lash tint/);
 });

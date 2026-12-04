@@ -117,6 +117,15 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); });
 
 describe('the woman who asked to be told', () => {
+  it('keeps a recent brow visit out of automatic gap offers even on a different brow waitlist',async()=>{
+    db.waitlist.push(waiter());
+    db.treatments=[{id:'stain',beautician_id:'b1',name:'Hybrid stain',category:'brows'}];
+    db.appointments.push({beautician_id:'b1',client_id:'c1',status:'completed',treatment_id:'stain',starts_at:'2026-09-05T10:00:00Z',ends_at:'2026-09-05T11:00:00Z'});
+    const result=await checkGapFillOpportunities('b1',0.9);
+    expect(result.matched).toBe(0);
+    expect(offers).toHaveLength(0);
+  });
+
   it('is offered the slot', async () => {
     db.waitlist.push(waiter());
 

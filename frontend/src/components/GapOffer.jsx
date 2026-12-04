@@ -45,6 +45,7 @@ export default function GapOffer({ date, initialGap, onClose, returnTo }) {
   const [first, setFirst] = useState('');
   const [times, setTimes] = useState([]);
   const [info, setInfo] = useState(null);
+  const [browse, setBrowse] = useState(false);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState([]);
   const [message, setMessage] = useState('');
@@ -69,6 +70,7 @@ export default function GapOffer({ date, initialGap, onClose, returnTo }) {
     setError('');
     setSelected([]);
     setQuery('');
+    setBrowse(false);
     setInfo(null);
     request(gap ? 'people' : 'times', gap ? time(gap) : { date: start }, controller.signal)
       .then((data) => {
@@ -91,13 +93,26 @@ export default function GapOffer({ date, initialGap, onClose, returnTo }) {
   }, [gap, start, retry]);
 
   const people = info?.people || [];
-  const visible = people.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()));
-  const suggested = visible.filter((p) => p.reason);
-  const suggest = !query.trim();
+  const search = query.trim().toLowerCase();
+  const visible = people.filter((p) =>
+    search ? p.name.toLowerCase().includes(search) : browse || p.reason || selected.includes(p.id),
+  );
+  const suggested = people.filter((p) => p.reason);
+  const suggest = !search;
   const picks = suggest ? suggested : visible;
-  const add = picks.filter((p) => !selected.includes(p.id)).slice(0, 20 - selected.length);
+  const add = picks
+    .filter((p) => !p.recentVisit && !p.alreadyBooked && !selected.includes(p.id))
+    .slice(0, 20 - selected.length);
   const ready = rows.filter((r) => r.approval);
-  const payload = () => ({ ...time(gap), message: message.trim(), ids: selected });
+  const payload = () => {
+    const seen = people.filter((p) => selected.includes(p.id) && p.recentVisit);
+    return {
+      ...time(gap),
+      message: message.trim(),
+      ids: selected,
+      ...(seen.length ? { seenVisits: Object.fromEntries(seen.map((p) => [p.id, p.recentVisit])) } : {}),
+    };
+  };
   function toggle(id) {
     setSelected((old) =>
       old.includes(id) ? old.filter((v) => v !== id) : old.length < 20 ? [...old, id] : old,
@@ -293,20 +308,20 @@ export default function GapOffer({ date, initialGap, onClose, returnTo }) {
                       : 'No clear matches for this time. Choose clients by name.'}
                   </small>
                 )}
-                <small>Choose up to 20. Everyone listed has opted in.</small>
+                <small>These clients agreed to offers and last-minute openings. Choose up to 20.</small>
               </>
             )}
-            {!visible.length && (
+            {!visible.length && (search || !people.length) && (
               <p>
                 {query
                   ? 'No matching names.'
-                  : 'Nobody is eligible for a private offer right now. Clients need to opt in, have a reachable channel and be outside the contact limit.'}
+                  : 'No one to message right now. Florrie checks who agreed to offers, how to reach them and when you last contacted them.'}
               </p>
             )}
             {visible.map((p, i) => (
               <div key={p.id}>
                 {(!i || !!visible[i - 1].reason !== !!p.reason) && (
-                  <h3>{p.reason ? 'Best matches for this gap' : 'Choose by name'}</h3>
+                  <h3>{p.reason ? 'Best matches for this gap' : 'Other clients'}</h3>
                 )}
                 <label className="gap-person">
                   <input
@@ -318,12 +333,18 @@ export default function GapOffer({ date, initialGap, onClose, returnTo }) {
                   <span>
                     <strong>{p.name}</strong>
                     {p.reason && <small>{p.reason}</small>}
+                    {p.recentVisit && <small>{p.recentVisit}</small>}
                     {p.alreadyBooked && <small>Already has an appointment</small>}
                   </span>
                   <small>{channels[p.channel]}</small>
                 </label>
               </div>
             ))}
+            {!search && people.length > suggested.length && (
+              <button className="gap-link" aria-expanded={browse} onClick={() => setBrowse(!browse)}>
+                {browse ? 'Hide other clients' : 'Browse other clients'}
+              </button>
+            )}
           </>
         )}
         {step === 'message' && (
@@ -373,7 +394,10 @@ export default function GapOffer({ date, initialGap, onClose, returnTo }) {
                 <h3>Sending to</h3>
                 {ready.map((r) => (
                   <div className="gap-recipient" key={r.id}>
-                    {r.name}
+                    <span>
+                      {r.name}
+                      {r.recentVisit && <small>{r.recentVisit}</small>}
+                    </span>
                     <small>{channels[r.channel]}</small>
                   </div>
                 ))}

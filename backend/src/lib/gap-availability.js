@@ -1,3 +1,4 @@
+import { BROW_OFFER_DAYS, latestVisits } from './gap-visit-spacing.js';
 import { supabase } from '../config.js';
 import { loadBlocks, wallDayHours } from './free-slots.js';
 
@@ -171,4 +172,24 @@ export function selectCurrentGaps(gaps, target = {}) {
 export async function assertGapAvailable(beauticianId, gap) {
   const { gaps } = await currentGapCalendar(beauticianId);
   return selectCurrentGaps(gaps, { date: gap.date, start: gap.start, end: gap.end })[0];
+}
+
+// Review and dispatch repeat the visit check, including treatments that
+// have since been renamed, archived or removed from online booking.
+export async function recentGapVisits(ownerId, firstDate, clientIds) {
+  const since = new Date(Date.parse(firstDate) - BROW_OFFER_DAYS * DAY).toISOString();
+  let query = supabase.from('appointments')
+    .select('client_id,starts_at,status,treatment_id,extra_treatment_ids', { count: 'exact' })
+    .eq('beautician_id', ownerId).eq('status', 'completed').gte('starts_at', since);
+  if (clientIds) query = query.in('client_id', clientIds);
+  const visits = await query;
+  if (visits.error || !visits.data || visits.count !== visits.data.length) {
+    throw gapError('availability_unavailable', 'Could not check recent visits. Please try again.');
+  }
+  if (!visits.data.length) return new Map();
+  const menu = await supabase.from('treatments').select('id,name,category', { count: 'exact' }).eq('beautician_id', ownerId);
+  if (menu.error || !menu.data || menu.count !== menu.data.length) {
+    throw gapError('availability_unavailable', 'Could not check recent treatments. Please try again.');
+  }
+  return latestVisits(visits.data, menu.data);
 }

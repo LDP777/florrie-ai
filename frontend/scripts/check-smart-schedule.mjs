@@ -18,7 +18,7 @@ const realFetch=window.fetch;window.fetch=async(input,opts)=>{
    const body=JSON.parse(opts.body);
    const people=[{id:'a',name:'Amelia Rose',channel:'whatsapp',reason:'On waitlist for brows'},
      {id:'b',name:'Lily Evans',channel:'email',reason:'Due for brows'},
-     {id:'c',name:'Sofia Hart',channel:'instagram'}];
+     {id:'c',name:'Sofia Hart',channel:'instagram'},{id:'d',name:'Maya Lane',channel:'email',recentVisit:'Brows on 18 Sept · Under 3 weeks before this gap'}];
    const reply=(data,status=200)=>new Response(JSON.stringify(data),{status});
    if(input.endsWith('/people'))return reply({people,message:'I have a gap today.',booking:'Contact me to book.',business:'Rose Studio'});
    if(input.endsWith('/review'))return reply({rows:body.ids.map(id=>({...people.find(p=>p.id===id),body:body.message,footer:'Stop offers',approval:id}))});
@@ -70,6 +70,14 @@ try {
   await page.getByRole('button', {name:'Offer this gap'}).first().click();
   const sheet=page.getByRole('dialog');
   const click=name=>sheet.getByRole('button',{name,exact:true}).click();
+  await sheet.getByRole('button',{name:'Select 2 suggested'}).waitFor();
+  assert.equal(await sheet.getByText('Maya Lane').count(),0);
+  await click('Browse other clients');
+  await sheet.getByText(/Brows on 18 Sept/).waitFor();
+  await click('Hide other clients');
+  await sheet.getByRole('searchbox').fill('Maya');
+  assert.equal(await sheet.getByRole('button',{name:/^Select [0-9]/}).count(),0);
+  await sheet.getByRole('searchbox').clear();
   await click('Select 2 suggested');
   assert.equal(await sheet.getByRole('button',{name:/^Select /}).count(),0,'never bulk-select unrelated clients after the suggestions');
   await sheet.getByLabel(/Lily Evans/).uncheck();

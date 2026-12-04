@@ -1,3 +1,4 @@
+import { latestVisits, tooSoonForOffer } from '../../../backend/src/lib/gap-visit-spacing.js';
 import GapOffer from '../components/GapOffer.jsx';
 import { PrivateAmount, useClientPrivacy, PrivateText } from '../contexts/ClientPrivacyContext.jsx';
 import { useState, useEffect, useMemo, useRef } from 'react';
@@ -17,13 +18,15 @@ import { scheduleContentHandoff } from '../lib/content-navigation.js';
 
 const DEAD_STATUSES = ['cancelled', 'cancelled_by_client', 'cancelled_by_beautician', 'no_show'];
 
-function computeSuggestions(clients, treatments) {
-  const now = new Date();
+function computeSuggestions(clients, treatments, now) {
+  const today = scheduleRange(now).from;
+  const visits = latestVisits(clients.flatMap(c => c.appointments || []), treatments || []);
   const rebook_due = [];
   const dormant_rescue = [];
 
   const treatmentById = new Map((treatments || []).map(t => [t.id, t]));
   (clients || []).forEach(c => {
+    if (tooSoonForOffer(visits.get(c.id), today)) return;
     const appts = (c.appointments || [])
       .map(a => ({ date: new Date(String(a.starts_at || a.created_at).slice(0, 19)), treatment_id: a.treatment_id, price: a.price_cents, status: a.status }))
       .filter(a => !isNaN(a.date) && a.date <= now && a.status === 'completed')
@@ -189,7 +192,7 @@ export default function SmartSchedule() {
     try {
       const [appointments, treatmentRows, exceptions, dateHours] = await Promise.all([
         readRows(supabase.from('appointments').select('id,client_id,starts_at,ends_at,duration_minutes,buffer_minutes,extra_padding_minutes,status,treatment_id').eq('beautician_id', beautician.id).lt('starts_at', `${range.until}T00:00:00Z`).or(`ends_at.gt.${range.from}T00:00:00Z,starts_at.gte.${scheduleRange(previousDay).from}T00:00:00Z`).order('starts_at'), ac.signal),
-        readRows(supabase.from('treatments').select('id,name,duration_minutes,buffer_minutes,price_cents,is_active').eq('beautician_id', beautician.id), ac.signal),
+        readRows(supabase.from('treatments').select('id,name,category,duration_minutes,buffer_minutes,price_cents,is_active').eq('beautician_id', beautician.id), ac.signal),
         readRows(supabase.from('hours_exceptions').select('*').eq('beautician_id', beautician.id).lt('date', range.until).or(`end_date.gte.${range.from},date.gte.${range.from}`), ac.signal),
         readRows(supabase.from('date_working_hours').select('date,start_time,end_time').eq('beautician_id', beautician.id).gte('date', range.from).lt('date', range.until), ac.signal),
       ]);
@@ -209,7 +212,7 @@ export default function SmartSchedule() {
     // into a statement that no clients are due. Restrict history to six months.
     const ideasKiller = setTimeout(() => ac.abort(), 15000);
     try {
-      const historyPromise = readRows(supabase.from('appointments').select('id,client_id,starts_at,created_at,price_cents,status,treatment_id,clients(id,first_name,last_name)').eq('beautician_id', beautician.id).eq('status', 'completed').gte('starts_at', `${scheduleRange(historyStart).from}T00:00:00Z`).lt('starts_at', `${range.from}T${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:00Z`), ac.signal);
+      const historyPromise = readRows(supabase.from('appointments').select('id,client_id,starts_at,created_at,price_cents,status,treatment_id,extra_treatment_ids,clients(id,first_name,last_name)').eq('beautician_id', beautician.id).eq('status', 'completed').gte('starts_at', `${scheduleRange(historyStart).from}T00:00:00Z`).lt('starts_at', `${range.from}T${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:00Z`), ac.signal);
       const futurePromise = readRows(supabase.from('appointments').select('client_id,status').eq('beautician_id', beautician.id).gte('starts_at', `${range.from}T00:00:00Z`), ac.signal);
       const matchesPromise = (async () => {
         const { data, error } = await withAbort(supabase.auth.getSession(), ac.signal);
@@ -225,7 +228,7 @@ export default function SmartSchedule() {
       const bookedClients = new Set(future.filter(a => !DEAD_STATUSES.includes(a.status) && a.status !== 'rescheduled' && a.status !== 'completed').map(a => a.client_id));
       const grouped = new Map();
       history.forEach(a => { if (!a.clients?.id || bookedClients.has(a.client_id)) return; if (!grouped.has(a.client_id)) grouped.set(a.client_id, { ...a.clients, appointments: [] }); grouped.get(a.client_id).appointments.push(a); });
-      const computed = computeSuggestions([...grouped.values()], rows);
+      const computed = computeSuggestions([...grouped.values()], rows, now);
       computed.waitlist_match = matches.flatMap(s => (s.matches || []).filter(m => m.type === 'waitlist' && m.client?.id && m.treatment).map(m => ({ client: m.client, treatment: rows.find(t => t.id === m.treatment.id) || m.treatment, reason: m.reason, gap: s.gap }))).slice(0, 5);
       setSuggestions(computed); setAllAppts(history);
     } catch (error) {
