@@ -24,6 +24,7 @@ export function hasExplicitBookingRequest(message) {
     /\b(?:are you|are there|do you have|have you got)\s+(?:(?:any|anything|still)\s+)?(?:free|available|availability|appointments?|slots?|spaces?|openings?)\b/,
     /\b(?:any|what)\s+(?:availability|appointments?|slots?|spaces?|openings?)\b/,
     /\bwhen\s+(?:are you|can i|could i)\s+(?:free|available|come in|book)\b/,
+    /\b(?:any chance|wondering if|wondered if|possible that)\s+(?:i|we)\s+(?:can|could)\s+(?:please\s+)?(?:book|rebook|get booked)\b/,
     /\bany chance\s+(?:you\s+(?:can|could)\s+)?(?:of\s+(?:an?\s+)?(?:appointment|slot|booking)|(?:fitting|squeezing|fit|squeeze|booking|book)\s+me)\b/,
   ].some(pattern => pattern.test(text));
 }

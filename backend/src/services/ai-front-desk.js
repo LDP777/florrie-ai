@@ -39,7 +39,7 @@ import { isTrainingEnquiry, renderCoursesBlock } from '../lib/training-enquiry.j
 import { hasColumn } from '../lib/schema-probe.js';
 import { isReturningVersion, describeSlot } from '../lib/booking-rules.js';
 import { isPassiveBookingInterest } from '../lib/booking-request.js';
-import { treatmentBookingContinuation, bookingChoiceContinuation } from '../lib/booking-continuation.js';
+import { invitationContinuation, treatmentBookingContinuation, bookingChoiceContinuation } from '../lib/booking-continuation.js';
 import { participationDecision } from '../lib/conversation-participation.js';
 import { appointmentChangeIntent, planAppointmentChange } from '../lib/appointment-message-scenario.js';
 import { isBillable, billabilityEnforced } from '../lib/billable.js';
@@ -296,7 +296,7 @@ export async function processInboundMessage(messageId, beautician, client, messa
     const participationInput = {
       message: messageContent, messageId, channel: replyChannel,
       conversation: context.conversation, conversationReadable: context.conversationReadable,
-      ownerName: beautician.first_name,
+      ownerName: beautician.first_name, treatments: context.treatments, timezone: beautician.timezone,
     };
     // Participation precedes intent, drafting and every booking/payment action.
     // A high-confidence label or the Florrie driver cannot authorise social chat.
@@ -339,6 +339,8 @@ export async function processInboundMessage(messageId, beautician, client, messa
       ? treatmentBookingContinuation({ message: messageContent, messageId, channel: replyChannel,
         conversation: context.conversation, treatments: context.treatments, ownerName: beautician.first_name })
       : null;
+    context.invitation = !questionScenario && context.conversationReadable && context.clientUpcomingReadable
+      && !context.clientUpcoming.length ? invitationContinuation(participationInput) : null;
     const bookingChoice = !questionScenario && context.conversationReadable !== false
       ? bookingChoiceContinuation(participationInput) : null;
     const changeIntent = questionScenario?.kind === 'training_enquiry' ? null : appointmentChangeIntent(messageContent);
@@ -346,12 +348,12 @@ export async function processInboundMessage(messageId, beautician, client, messa
       ? { intent: changeIntent, confidence: 1, extracted: {} }
       : questionScenario
         ? { intent: INTENTS.GENERAL_QUESTION, confidence: 1, extracted: {} }
-        : (context.bookingContinuation || bookingChoice)
+        : (context.bookingContinuation || bookingChoice || context.invitation)
           ? { intent: INTENTS.BOOKING_REQUEST, confidence: 1, extracted: {} }
         : await classifyIntent(messageContent, context, beautician.id);
     const appointmentPlan = planAppointmentChange({ message: messageContent, classification, context, beautician });
 
-    const participation = (changeIntent || questionScenario || context.bookingContinuation || bookingChoice || doorstep
+    const participation = (changeIntent || questionScenario || context.bookingContinuation || bookingChoice || context.invitation || doorstep
       || asksForHuman(messageContent, beautician.first_name))
       ? { action: 'continue', reason: 'verified_service_scenario' }
       : participationDecision({ ...participationInput, classification, bookingContinuation: context.bookingContinuation });
@@ -399,6 +401,10 @@ export async function processInboundMessage(messageId, beautician, client, messa
         appointmentRequest: !!appointmentPlan,
       });
 
+    // Only a verified invitation or a direct answer to our delivered booking
+    // question can continue while the artist's earlier messages are recent.
+    const continuingOffer = !appointmentPlan && !changeIntent && (context.invitation || bookingChoice)
+      && !context.clientUpcoming.length && context.clientUpcomingReadable;
     const florriePaused = beautician.client_reminder_prefs?.paused === true;
     // Computed here as well as inside mayFlorrieSend so the escalation can say
     // WHY it came to her. A reason of "low confidence" on a message that was
@@ -436,7 +442,7 @@ export async function processInboundMessage(messageId, beautician, client, messa
       threshold: beautician.confidence_threshold,
       message: messageContent,
       arrivalNote,
-      ownerPresent,
+      ownerPresent: continuingOffer ? null : ownerPresent,
       florriePaused,
       salonHasAMenu,
       subscriptionLapsed,
@@ -453,7 +459,7 @@ export async function processInboundMessage(messageId, beautician, client, messa
         'AI Front Desk: Florrie is paused, drafting for her instead of sending');
     }
 
-    if (ownerPresent.present) {
+    if (ownerPresent.present && !continuingOffer) {
       logger.info(
         { beauticianId: beautician.id, clientId: client?.id || null, ownerLastSpokeAt: ownerPresent.at },
         'AI Front Desk: the owner is already in this thread, drafting for her instead of sending',
@@ -515,6 +521,7 @@ export async function processInboundMessage(messageId, beautician, client, messa
     let convo = null;
     if (shouldAct && !context.questionAnswer) {
       try {
+        context.requireLiveChoice = !!bookingChoice && !context.bookingContinuation;
         convo = await advanceBookingConversation({ beautician, client, message: messageContent, classification, context });
       } catch (err) {
         // Belt and braces: the module already catches its own failures and
@@ -1116,7 +1123,7 @@ async function gatherContext(beautician, client, messageContent = '', channel = 
       // would reject the WHOLE select, and this select IS the conversation
       // history, so the failure would be Florrie answering with no context at
       // all: worse than the out-of-context replies it is here to prevent.
-      .select(`id, direction, content, channel, created_at, media_type, escalated_reason, escalated, send_status, ai_handled, ai_intent, digital_employee${authorshipAvailable() ? ', authored_by' : ''}`)
+      .select(`id, direction, content, channel, created_at, media_type, template_name, escalated_reason, escalated, send_status, ai_handled, ai_intent, digital_employee${authorshipAvailable() ? ', authored_by' : ''}`)
       .eq('client_id', client.id)
       .eq('beautician_id', beautician.id)
       .eq('channel', channel || client?.preferred_channel || 'sms')
@@ -2338,6 +2345,7 @@ async function sendResponse(beautician, client, responseText, classification, me
     return false;
   }
   let sent = false;
+  let instagramMessageId;
 
   if (inboundChannel === 'instagram' && client?.instagram_id) {
     try {
@@ -2346,7 +2354,10 @@ async function sendResponse(beautician, client, responseText, classification, me
         text: responseText,
         pageToken: beautician.instagram_page_token,
       });
-      if (result) sent = true;
+      if (result) {
+        sent = true;
+        instagramMessageId = result.message_id;
+      }
     } catch (err) {
     if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
       logger.error({ err }, 'Instagram DM send error in Front Desk');
@@ -2375,6 +2386,7 @@ async function sendResponse(beautician, client, responseText, classification, me
       beautician_id: beautician.id,
       client_id: client?.id,
       channel: inboundChannel,
+      ...(instagramMessageId ? { external_message_id: instagramMessageId } : {}),
       direction: 'outbound',
       content: responseText,
       ai_handled: true,

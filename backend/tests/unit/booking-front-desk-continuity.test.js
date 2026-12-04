@@ -284,3 +284,151 @@ describe('the front desk finishes the treatment question it actually asked', () 
     expect(fixture.writes.some(write => write.table === 'appointments')).toBe(false);
   });
 });
+
+describe('replies to a real opening', () => {
+  const earlier = (id, text, minutes, outbound = false, extra = {}) =>
+    row(id, text, {
+      created_at: new Date(+NOW - minutes * 60000).toISOString(),
+      ...(outbound ? { direction: 'outbound', authored_by: 'human', send_status: 'sent' } : {}),
+      ...extra,
+    });
+  function artistOffer() {
+    fixture.db.messages.push(
+      earlier('ask', 'Are you fully booked?', 80),
+      earlier('day', 'I have one space on Monday 5th October', 70, true),
+      earlier('when', 'What time is that?', 60),
+      earlier('offer', 'I can do 4.30pm or 5.30pm? Xxx', 1, true),
+    );
+  }
+  it('carries the artist’s date and the chosen time through treatment selection and a real confirmation', async () => {
+    artistOffer();
+    expect((await receive('4.30 please x')).handled).toBe(true);
+    vi.setSystemTime(+NOW + 1000);
+    expect((await receive('Brow lamination please xx')).handled).toBe(true);
+    expect(fixture.db.booking_conversations[0].offered.map((o) => o.time)).toEqual(['16:30']);
+    expect(fixture.db.appointments || []).toHaveLength(0);
+    vi.setSystemTime(+NOW + 2000);
+    expect((await receive('Yeah please x')).handled).toBe(true);
+    expect(fixture.db.appointments).toMatchObject([
+      { starts_at: '2026-10-05T16:30:00.000Z', status: 'confirmed' },
+    ]);
+  });
+  it('recovers when the artist checked the service herself after a client picked a time', async () => {
+    artistOffer();
+    fixture.db.messages.push(
+      earlier('choice', '4.30 please x', 0.6),
+      earlier('check', 'Amazing, is that for brow lamination? Xx', 0.3, true),
+    );
+    expect((await receive('Yeah please x')).handled).toBe(true);
+    expect(fixture.db.booking_conversations[0].offered.map((o) => o.time)).toEqual(['16:30']);
+    expect(fixture.db.appointments || []).toHaveLength(0);
+  });
+  it('remembers the actual gap window after an edited invitation and only offers times that fit', async () => {
+    fixture.db.messages.push(
+      earlier('gap', 'A space just opened up. Interested?', 10, true, {
+        authored_by: 'template',
+        ai_handled: true,
+        template_name: 'gap_offer/2026-10-05/16:00/17:30',
+      }),
+    );
+    expect((await receive('Yes please xx')).handled).toBe(true);
+    vi.setSystemTime(+NOW + 1000);
+    expect((await receive('Brow lamination')).handled).toBe(true);
+    expect(fixture.db.booking_conversations[0].offered.map((o) => o.time)).toEqual(['16:30']);
+    vi.setSystemTime(+NOW + 2000);
+    expect((await receive('Monday 5th October at 4.30pm would be perfect xx')).handled).toBe(true);
+    expect(fixture.db.appointments).toHaveLength(1);
+  });
+  it('answers a time question after the artist gave a day and checks the treatment first', async () => {
+    fixture.db.messages.push(
+      earlier('ask', 'Are you fully booked until Christmas?', 45),
+      earlier('day', 'I have one space on Monday 5th October', 30, true),
+    );
+    expect((await receive('What time is that? I’m off work so could probably make it? xx')).handled).toBe(
+      true,
+    );
+    expect(fixture.db.booking_conversations[0].offered[0].booking_preferences.dates).toEqual(['2026-10-05']);
+    expect(fixture.db.appointments || []).toHaveLength(0);
+  });
+  it('asks for another date when an invitation no longer fits and can finish on the new date', async () => {
+    fixture.db.messages.push(
+      earlier('gap', 'A gap', 10, true, {
+        authored_by: 'template',
+        ai_handled: true,
+        template_name: 'gap_offer/2026-10-05/16:30/17:00',
+      }),
+    );
+    const response = await receive('Brow lamination please');
+    expect(response.handled).toBe(true);
+    expect(response.response).toMatch(/another day/i);
+    expect(fixture.db.booking_conversations[0].offered).toEqual([]);
+    fixture.slots = [{ date: '2026-10-06', time: '16:30', iso: '2026-10-06T16:30:00.000Z' }];
+    vi.setSystemTime(+NOW + 1000);
+    expect((await receive('Tuesday please x')).handled).toBe(true);
+    vi.setSystemTime(+NOW + 2000);
+    expect((await receive('That works for me thanks xx')).handled).toBe(true);
+    expect(fixture.db.appointments).toMatchObject([{ starts_at: fixture.slots[0].iso, status: 'confirmed' }]);
+  });
+  it('keeps noon when two times were offered and clarifies an ambiguous hybrid service', async () => {
+    fixture.db.treatments = ['Hybrid stain', 'Brow Lamination & Hybrid stain', 'Signature brows'].map(
+      (name, i) => ({ ...treatments[0], id: 't' + i, name }),
+    );
+    fixture.slots = ['12:00', '13:30'].map((time) => ({
+      date: '2026-10-05',
+      time,
+      iso: '2026-10-05T' + time + ':00.000Z',
+    }));
+    fixture.db.messages.push(
+      earlier(
+        'day',
+        'Hey girl, I think I have one space on Monday 5th October but apart from that yes I’m full xxx',
+        970,
+        true,
+      ),
+      earlier('what', 'What time is that? I’m off work so could probably make it? xx', 969),
+      earlier('offer', 'I can do 12pm or 1.30pm? Xxx', 4, true, { send_status: null }),
+      earlier('choice', '12 please x', 3),
+      earlier('check', 'Amazing, Is that for hybrid brows? Xx', 2, true, { send_status: null }),
+    );
+    expect((await receive('Yeah please x')).handled).toBe(true);
+    expect(fixture.db.booking_conversations[0].step).toBe('awaiting_treatment');
+    vi.setSystemTime(+NOW + 1000);
+    expect((await receive('Hybrid stain please')).handled).toBe(true);
+    expect(fixture.db.booking_conversations[0].offered.map((o) => o.time)).toEqual(['12:00']);
+    vi.setSystemTime(+NOW + 2000);
+    expect((await receive('Yes please xx')).handled).toBe(true);
+    expect(fixture.db.appointments).toMatchObject([{ starts_at: fixture.slots[0].iso, treatment_id: 't0' }]);
+  });
+  it('checks a date and time supplied by the client and never treats a request as a confirmed reservation', async () => {
+    fixture.db.messages.push(
+      earlier('ask', 'Can I book brow lamination?', 10),
+      earlier('offer', 'I have a space next week, what day works for you?', 5, true),
+    );
+    expect((await receive('Monday 5th October at 4.30pm please xx')).handled).toBe(true);
+    expect(fixture.db.booking_conversations[0].offered.map((o) => o.time)).toEqual(['16:30']);
+    expect(fixture.db.appointments || []).toHaveLength(0);
+  });
+  it('recognises a direct request with informal word order', async () => {
+    fixture.intent = 'booking_request';
+    expect(
+      (await receive('Hi lovely any chance I can book appointment with you for Friday 🙏🏻')).handled,
+    ).toBe(true);
+    expect(fixture.db.booking_conversations[0].step).toBe('awaiting_treatment');
+  });
+  it.each(['just_me', 'drafts', 'paused', 'failed', 'stale', 'social', 'move', 'ambiguous'])(
+    'leaves %s with the artist',
+    async (reason) => {
+      artistOffer();
+      const offer = fixture.db.messages.at(-1);
+      if (['just_me', 'drafts'].includes(reason)) fixture.override = reason;
+      if (reason === 'failed') offer.send_status = 'failed';
+      if (reason === 'stale') fixture.db.messages[1].created_at = new Date(+NOW - 90000000).toISOString();
+      if (reason === 'social') offer.content = 'I can do coffee at 4.30pm';
+      if (reason === 'move') offer.content = 'I can move your appointment to 4.30pm';
+      const salon = reason === 'paused' ? { ...owner, client_reminder_prefs: { paused: true } } : owner;
+      await receive(reason === 'ambiguous' ? 'Yes please xx' : '4.30 please x', salon);
+      expect(fixture.delivered).toHaveLength(0);
+      expect(bookingWrites()).toEqual([]);
+    },
+  );
+});

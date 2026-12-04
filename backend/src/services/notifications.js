@@ -979,7 +979,7 @@ export async function logOutboundToThread({ beauticianId, to, clientId, channel,
       // which is precisely the question nobody could answer when Lucy Walker
       // said she had never received a link.
       ...(channel === 'whatsapp' && providerMessageId ? { whatsapp_message_id: providerMessageId } : {}),
-      ...(channel === 'sms' && providerMessageId ? { external_message_id: providerMessageId } : {}),
+      ...(['sms', 'instagram'].includes(channel) && providerMessageId ? { external_message_id: providerMessageId } : {}),
       ...(templateName ? { template_name: templateName } : {}),
       send_status: 'sent',
       // An approved WhatsApp template when we sent one, otherwise product

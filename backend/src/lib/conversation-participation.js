@@ -110,7 +110,7 @@ export function participationDecision({ message, classification = null, conversa
   if (participation.decision === 'uncertain') return outcome('review', 'participation_uncertain');
   if (!['service', 'social'].includes(participation.decision) || typeof participation.evidence !== 'string') return outcome('review', 'participation_invalid');
   const evidence = participation.evidence.trim();
-  if (!evidence || evidence.length > 500 || !text.includes(evidence) || framed) return outcome('review', 'participation_invalid');
+  if (!evidence || evidence.length > 500 || !fold(text).replace(/\s+/g, ' ').includes(fold(evidence).replace(/\s+/g, ' ')) || framed) return outcome('review', 'participation_invalid');
   if (typeof classification.confidence !== 'number' || !Number.isFinite(classification.confidence)
     || classification.confidence < 0.9 || classification.confidence > 1) return outcome('review', 'participation_uncertain');
   // A gratitude intent is not a request for another reply. A contradictory

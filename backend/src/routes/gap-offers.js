@@ -515,6 +515,8 @@ router.post(
         clientId: row.id,
         channel: row.channel,
         body: row.body,
+        // Keep the actual invitation window even when the artist edits the copy.
+        templateName: "gap_offer/" + input.date + "/" + input.start_time + "/" + input.end_time,
         providerMessageId: result.messages?.[0]?.id || result.message_id || result.id,
       }),
     ]);

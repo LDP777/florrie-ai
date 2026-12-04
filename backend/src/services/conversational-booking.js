@@ -401,6 +401,8 @@ export async function advanceBookingConversation({ beautician, client: inbound, 
     return null;
   }
   if (!state && !OPENING_INTENTS.has(intent)) return null;
+  if (context?.requireLiveChoice && !state) return null;
+  if (context?.invitation && state?.appointment_id) return handOver(HOLDING_REPLY);
 
   // The treatment menu is the thing every branch below depends on. If the
   // select failed, `treatments` is an empty array that looks exactly like a
@@ -424,7 +426,7 @@ export async function advanceBookingConversation({ beautician, client: inbound, 
   const recoveredTreatmentAnswer = typeof continuation?.request === 'string'
     && continuationAge >= 0 && continuationAge <= OFFER_TTL_MINUTES * 60000
     && Boolean(continuationMatch?.treatment || continuationMatch?.ambiguous);
-  if (!state && !recoveredTreatmentAnswer && !looksLikeABookingOpening(message, bookableTreatments(context))) return null;
+  if (!state && !context?.invitation && !recoveredTreatmentAnswer && !looksLikeABookingOpening(message, bookableTreatments(context))) return null;
 
   // SHE IS ALREADY BOOKED FOR THIS. Do not offer her times for it.
   //
@@ -461,6 +463,15 @@ export async function advanceBookingConversation({ beautician, client: inbound, 
   const salonNow = nowInSalonWall(beautician.timezone || 'Europe/London');
 
   try {
+    if (context?.invitation) {
+      const { service, preferences } = context.invitation;
+      const treatments = bookableTreatments(context);
+      const match = matchTreatments(service || '', treatments);
+      if (!match.treatment) {
+        return await askWhichTreatment({ beautician, client, match, treatments, askedCount: 1, first: true, preferences });
+      }
+      return await startFor({ beautician, client, message: '', match, context, salonNow, askedCount: 0, preferences });
+    }
     if (state?.step === 'held') {
       return await handleHeld({ beautician, client, message, state, salonNow });
     }
@@ -526,6 +537,7 @@ async function handleOpening({ beautician, client, message, classification, cont
  * read as answers next time round.
  */
 async function askWhichTreatment({ beautician, client, match, treatments, askedCount, first, preferences = {} }) {
+  if (!treatments.length) return handOver(HOLDING_REPLY);
   const options = (match.ambiguous ? match.candidates : treatments).slice(0, 5);
   const offered = withBookingPreferences(options.map(t => ({ treatment_id: t.id, name: t.name })), preferences);
   const saved = await saveState(beautician.id, client.id, { step: 'awaiting_treatment', treatment_id: null, offered, asked_count: askedCount });
@@ -533,7 +545,9 @@ async function askWhichTreatment({ beautician, client, match, treatments, askedC
 
   const name = first && client.first_name ? `Hi ${client.first_name}, ` : '';
   let reply;
-  if (match.ambiguous && options.length === 1) {
+  if (first && !match.ambiguous && (preferences.artistOffer || preferences.invitation)) {
+    reply = 'Which treatment would you like? I’ll check the diary for you.';
+  } else if (match.ambiguous && options.length === 1) {
     const only = options[0];
     reply = first
       ? `${name}happy to get you booked in. Just so I book the right thing, did you mean ${only.name}${priceAndLength(bookingSet(only))}?`
@@ -705,6 +719,25 @@ async function freeSlotsFor({ beautician, set, salonNow, extraLeadHours = 0, dat
   });
 }
 
+function fitsInvitation(slot, preferences, set) {
+  const window = preferences.invitation;
+  if (!window || slot.date !== window.date) return true;
+  const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+  return slot.time >= window.start
+    && minutes(slot.time) + combineTreatments(set.all).totalMinutes <= minutes(window.finish);
+}
+
+async function askAnotherDay(beautician, client, set) {
+  // No selectable times survive this transition. A subsequent "yes" must
+  // never reserve an earlier offer. Keep only the service for the next date.
+  const saved = await saveState(beautician.id, client.id, {
+    step: 'awaiting_pick', treatment_id: set.primary.id, extra_treatment_ids: set.extras.map(t => t.id),
+    offered: [], asked_count: 1, appointment_id: null, checkout_url: null,
+  });
+  if (!saved) return handOver(HOLDING_REPLY);
+  return speak("I can’t fit that treatment in at the time you asked for. Nothing’s booked. Is there another day that works for you?", { step: 'awaiting_pick' });
+}
+
 async function offerSlots({ beautician, client, message, set, context, salonNow, askedCount = 0, acceptRequestedSlot = false, preferredDates = null, preferences = {} }) {
   const patchTest = needsPatchTest(set, context);
   preferences = bookingPreferencesFrom(message, salonNow, preferences);
@@ -723,6 +756,7 @@ async function offerSlots({ beautician, client, message, set, context, salonNow,
   });
 
   if (!slots.length) {
+    if (preferences.invitation || preferences.artistOffer) return askAnotherDay(beautician, client, set);
     await clearState(beautician.id, client.id);
     // True, and checked: the lookup succeeded and came back empty. A FAILED
     // lookup throws and never reaches this line.
@@ -732,8 +766,11 @@ async function offerSlots({ beautician, client, message, set, context, salonNow,
       : `I couldn't find a bookable time for ${set.spoken} in the diary window I checked. This needs a check with the salon before suggesting another date.`);
   }
 
-  const scoped = slotsWithinBookingPreferences(wanted?.length ? slots.filter(s => wanted.includes(s.date)) : slots, preferences);
+  const available = slots.filter(s => (!wanted?.length || wanted.includes(s.date))
+    && fitsInvitation(s, preferences, set));
+  const scoped = slotsWithinBookingPreferences(available, preferences);
   if (!scoped.length) {
+    if (preferences.invitation || preferences.artistOffer) return askAnotherDay(beautician, client, set);
     await clearState(beautician.id, client.id);
     return handOver("I couldn't find a bookable time matching the dates and times you asked for. Let me check with you before suggesting something else.");
   }
@@ -764,7 +801,8 @@ async function offerSlots({ beautician, client, message, set, context, salonNow,
 
   // The treatment is named WITH its price and length. See priceAndLength.
   const what = `${set.spoken}${priceAndLength(set)}`;
-  const lead = `For ${what} I've got`;
+  const changedTime = preferences.times?.length && !offers.some(s => preferences.times.includes(s.time));
+  const lead = (changedTime ? "I couldn’t find that exact time. " : "") + "For " + what + " I've got";
   // A deposit is only mentioned when this treatment really takes one. See
   // patchTestLine: this sentence used to claim money was owed in every branch,
   // including the branch that exists because no deposit is taken.
@@ -831,6 +869,10 @@ async function handlePick({ beautician, client, message, state, context, salonNo
       preferredDates: [...new Set(offered.map(s => s.date))] });
   }
 
+  if (!offered.length) {
+    if (requestedPreferences.dates?.length) return offerSlots({ beautician, client, message, set, context, salonNow });
+    return handOver(HOLDING_REPLY);
+  }
   const choice = matchSlotChoice(message, offered, { fromWall: salonNow });
   const today = salonNow.toISOString().slice(0, 10);
 
@@ -1121,8 +1163,9 @@ async function releaseHold(appointmentId, reason) {
  */
 async function slotGone({ beautician, client, set, state, fresh, today, slot }) {
   const preferences = bookingPreferencesFromState(state);
-  const { offers } = chooseOffers(slotsWithinBookingPreferences(fresh, preferences).filter(s => s.date === slot.date && s.iso !== slot.iso), { max: 3 });
+  const { offers } = chooseOffers(slotsWithinBookingPreferences(fresh, preferences).filter(s => s.date === slot.date && s.iso !== slot.iso && fitsInvitation(s, preferences, set)), { max: 3 });
   if (!offers.length) {
+    if (preferences.invitation || preferences.artistOffer) return askAnotherDay(beautician, client, set);
     await clearState(beautician.id, client.id);
     return handOver("I'm so sorry, that one has just gone and I've nothing else to offer on that date. Let me check with you before looking at another day.");
   }

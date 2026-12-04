@@ -724,7 +724,11 @@ export function looksLikeRejection(text) {
   return REJECTIONS.some(p => p.test(body));
 }
 
-const BARE_YES = /^\s*(?:yes|yeah|yep|yh|ok|okay|please|yes please|that one|perfect|lovely|great|sounds good|go on|do it|book it|sure)[\s.!,]*$/i;
+export function acceptsSingleOffer(text) {
+  const clean = String(text || '').normalize('NFKC').replace(/[’‘]/g, "'")
+    .replace(/[💕💗💖❤️🥰😊🙏🏻👍✅]/gu, ' ').replace(/\s+/g, ' ').trim();
+  return /^(?:yes|yeah|yep|yh|ok|okay|please|that one|perfect|lovely|great|sounds good|go on|do it|book it|sure|that works(?: for me)?|that'?s perfect|i can do that|i(?:'ll| will) take (?:it|that)(?: one)?)(?:[.,!\s]+(?:please|thanks|thank you|lovely|babe|darling|hun|x+))*[.! ,]*$/i.test(clean);
+}
 
 /**
  * Turn "the 4 one" into the slot Florrie actually offered.
@@ -747,7 +751,7 @@ export function matchSlotChoice(text, offered, { fromWall = null } = {}) {
   if (/\b(?:not|can(?:not|['’]t)|don['’]t)\s+(?:(?:do|make|want|at)\s+)?\d{1,2}\b/.test(calendarMentions(body).remainder.replace(/(\d)(am|pm)\b/g, '$1 $2'))) {
     return { rejected: true };
   }
-  if (list.length === 1 && BARE_YES.test(body)) return { slot: list[0] };
+  if (list.length === 1 && acceptsSingleOffer(body)) return { slot: list[0] };
 
   // "the last one" / "the second one". Position, not clock time, so it is read
   // before any number is treated as an hour.
