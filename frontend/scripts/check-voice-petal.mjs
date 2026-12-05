@@ -125,7 +125,9 @@ try {
   await page.getByText('Microphone access denied.', { exact: false }).waitFor();
   assert.equal(await page.getByRole('textbox', { name: 'Message Florrie' }).isEnabled(), true, 'Permission denial keeps typing available');
 
-  await page.getByRole('button', { name: 'Inbox', exact: true }).click();
+  const inbox = page.getByRole('button', { name: 'Inbox', exact: true });
+  await inbox.click();
+  await page.locator('button[aria-label="Inbox"][aria-current="page"]').waitFor();
   await petal.click({ delay: 850 });
   await page.getByRole('button', { name: 'Stop listening', exact: true }).waitFor();
   assert.equal(await starts(), 5, 'A hold from another page starts voice');
@@ -138,6 +140,42 @@ try {
   await petal.dispatchEvent('click');
   await page.getByRole('button', { name: 'Stop listening', exact: true }).waitFor();
   assert.equal(await starts(), 6, 'Touch pointer hold also starts only once');
+  await page.getByRole('button', { name: 'Stop listening', exact: true }).click();
+
+  // Begin the next hold after the URL changes but before React finishes
+  // displaying Inbox. Finishing that navigation must not cancel this new press.
+  await inbox.evaluate((button, init) => {
+    button.click();
+    if (location.pathname !== '/inbox') throw new Error('Expected navigation before the press');
+    document.querySelector('.fl-voice-petal').dispatchEvent(new PointerEvent('pointerdown', { ...init, bubbles: true }));
+  }, touch);
+  await page.getByRole('button', { name: 'Stop listening', exact: true }).waitFor({ timeout: 8000 });
+  await petal.dispatchEvent('pointerup', touch);
+  await petal.dispatchEvent('click');
+  assert.equal(await starts(), 7, 'A new hold survives the previous navigation finishing');
+  await page.getByRole('button', { name: 'Stop listening', exact: true }).click();
+
+  // Simulate the browser delivering a long press and its release together
+  // after a busy render. No timer can run between these two events.
+  await petal.evaluate((button, init) => {
+    const down = new PointerEvent('pointerdown', { ...init, bubbles: true });
+    const up = new PointerEvent('pointerup', { ...init, bubbles: true });
+    Object.defineProperty(up, 'timeStamp', { value: down.timeStamp + 850 });
+    button.dispatchEvent(down);
+    button.dispatchEvent(up);
+    button.click();
+  }, touch);
+  await page.getByRole('button', { name: 'Stop listening', exact: true }).waitFor();
+  assert.equal(await starts(), 8, 'Releasing a held press still works when the timer was delayed');
+  await page.getByRole('button', { name: 'Stop listening', exact: true }).click();
+  await petal.dispatchEvent('pointerdown', touch);
+  await page.evaluate(() => {
+    localStorage.removeItem('florrie_voice_enabled');
+    window.dispatchEvent(new Event('florrie:voice-pref'));
+  });
+  await page.waitForTimeout(850);
+  await petal.dispatchEvent('pointerup', touch);
+  assert.equal(await starts(), 8, 'Turning off voice during a hold keeps the microphone off');
   assert.equal(await page.evaluate(() => __petal.commands), 0, 'Gestures alone do not submit commands');
   assert.deepEqual(errors, []);
   console.log('✓ Petal: tap, hold, repeat, movement/cancel/navigation, opt-in, startup recovery, permissions and microphone cleanup');

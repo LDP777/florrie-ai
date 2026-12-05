@@ -785,20 +785,38 @@ function BottomNav({ current, session }) {
   const holdTimerRef = useRef(null);
   const didHoldRef = useRef(false);
   const holdPointerRef = useRef(null);
+  const holdMs = 700;
 
   function startHold(event) {
     if (!event.isPrimary || event.button !== 0) return;
     cancelHold();
     didHoldRef.current = false;
     if (!isVoiceEnabled()) return;
-    holdPointerRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    // The browser URL changes before React finishes showing a lazy page.
+    // A press that began on that new page belongs to it even while it loads.
+    holdPointerRef.current = {
+      id: event.pointerId, x: event.clientX, y: event.clientY,
+      page: window.location.href, started: event.timeStamp,
+    };
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer already released */ }
-    holdTimerRef.current = setTimeout(() => {
-      holdTimerRef.current = null;
-      didHoldRef.current = true;
-      try { hapticTap(); } catch {}
-      navigate('/voice', { state: { autoListen: true } });
-    }, 700);
+    holdTimerRef.current = setTimeout(completeHold, holdMs);
+  }
+  function completeHold() {
+    const start = holdPointerRef.current;
+    if (!start) return;
+    cancelHold();
+    didHoldRef.current = true;
+    if (start.page !== window.location.href || document.hidden || !isVoiceEnabled()) return;
+    try { hapticTap(); } catch {}
+    navigate('/voice', { state: { autoListen: true } });
+  }
+  function releaseHold(event) {
+    const start = holdPointerRef.current;
+    if (!start || start.id !== event.pointerId) return;
+    moveHold(event);
+    // Loading the next page can delay the timer until after pointerup.
+    if (event.timeStamp - start.started >= holdMs) completeHold();
+    else cancelHold();
   }
   function cancelHold() {
     clearTimeout(holdTimerRef.current);
@@ -821,7 +839,10 @@ function BottomNav({ current, session }) {
     navigate('/voice');
   }
 
-  useEffect(() => { cancelHold(); }, [current]);
+  useEffect(() => {
+    const start = holdPointerRef.current;
+    if (start && start.page !== window.location.href) cancelHold();
+  }, [current]);
 
   useEffect(() => {
     const onHidden = () => { if (document.hidden) cancelHold(); };
@@ -901,7 +922,7 @@ function BottomNav({ current, session }) {
         aria-current={current === '/voice' ? 'page' : undefined}
         onClick={handlePetalClick}
         onPointerDown={startHold}
-        onPointerUp={cancelHold}
+        onPointerUp={releaseHold}
         onPointerMove={moveHold}
         onPointerCancel={cancelHold}
         onLostPointerCapture={cancelHold}
