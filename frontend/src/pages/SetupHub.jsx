@@ -51,7 +51,6 @@ function SalonSetup({ owner }) {
     try { await navigator.clipboard.writeText(bookingUrl); setCopied(true); } catch { setError('Could not copy. Open your booking page and copy its address.'); }
   }
   if (checking) return <main className="salon-setup"><style>{css}</style>
-    <Link className="su-back" to="/more">All tools</Link>
     <PageHeader title="Salon check" action={<Button variant="quiet" onClick={() => setReload(n => n + 1)}>Refresh</Button>}/>
     {check === undefined ? <p role="status">Checking your salon…</p> : !check ? <p role="alert">Couldn’t run these checks. Tap Refresh to try again.</p> : <SalonChecks check={check}/>}
     <Link className="su-row" to="/setup">Booking setup and connections <Icon name="arrow-right" size={16}/></Link>
@@ -89,17 +88,17 @@ function CheckLink({ to, title, detail }) {
 function SalonChecks({ check }) {
   const [all, setAll] = useState(false);
   const visits = check.visits;
-  const patchNote = { check_record:'Check patch-test cover before they can sign', review:'Review the test record',
+  const patchNote = { check_record:'Check which treatments the patch test covers', review:'Review the test record',
     timing_review:'Check test timing', booked:'Patch test booked', waiting:'Waiting period in progress',
     ready:'Review the outstanding form', not_required:'Review the outstanding form' };
   const reviews = { link: 'Add your Google review link to get started', start: 'Choose how to request reviews after visits',
     paused: 'Client messages are paused', off: 'Switched off', ask: 'Set to ask you before sending', auto: 'Set to send automatically' };
   return <>
     <section className="su-group"><h2>Next seven days</h2>
-      {!Array.isArray(visits) ? <p role="alert">Couldn’t check the diary. Open your calendar to check bookings.</p>
-        : visits.length === 0 ? <p>No pending forms or missing confirmation records on confirmed bookings.</p>
+      {!Array.isArray(visits) ? <p role="alert">Couldn’t check the diary. Try Refresh or open your calendar.</p>
+        : visits.length === 0 ? <p>No forms or confirmations to check for confirmed visits.</p>
         : <>
-          <p className="su-detail">Open a client record to check a form or test. Missing confirmations open the diary.</p>
+          <p className="su-detail">Tap a visit to check the client record. If the confirmation is missing, you’ll go to the diary.</p>
           {visits.slice(0, all ? visits.length : 4).map(({when, forms, confirmation, client, patch}, i) =>
             <CheckLink key={when+i} to={client && !confirmation ? `/compliance?tab=records&clientId=${encodeURIComponent(client)}` : `/calendar?view=day&date=${when.slice(0,10)}`}
               title={new Date(when+'Z').toLocaleString('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'UTC'})}

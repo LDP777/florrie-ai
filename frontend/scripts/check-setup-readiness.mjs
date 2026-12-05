@@ -78,7 +78,7 @@ try {
   for(const width of [320,768,1280]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);}
   await page.goto(origin+'/setup?check=1');
   const visit=page.getByRole('link',{name:/2 forms pending/});
-  assert.equal(await page.getByRole('link',{name:/Check patch-test cover/}).getAttribute('href'),'/compliance?tab=records&clientId=fixture-client');
+  assert.equal(await page.getByRole('link',{name:/Check which treatments/}).getAttribute('href'),'/compliance?tab=records&clientId=fixture-client');
   assert.equal(await visit.getAttribute('href'),'/calendar?view=day&date=2026-12-07');
   assert.equal(await page.getByRole('link',{name:/One schedule is behind/}).getAttribute('href'),'/money?tab=expenses');
   await page.getByText(/Add your Google review link/).waitFor();
