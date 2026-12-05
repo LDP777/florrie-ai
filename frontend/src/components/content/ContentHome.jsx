@@ -45,7 +45,7 @@ export function ReelPlans({ posts,onOpen }) { return posts.length ? <section cla
 export function ResultsLine({ result,onOpen }) {
   const { hidden } = useClientPrivacy();
   const count = result?.bookings ?? result?.count ?? 0;
-  return <section className="cv2-section"><h2>Results</h2><Button variant="quiet" className="cv2-results-line" onClick={onOpen}><span className="cv2-result-number">{count}</span><span><strong>{count === 1 ? 'booking' : 'bookings'} through your post links</strong><small>{count ? `${hidden ? '••••' : money(result?.value_pence)} in the last 30 days. Measured.` : 'In the last 30 days. Every post has its own link.'}</small></span><Icon name="chevron-right" size={18}/></Button></section>;
+  return <section className="cv2-section"><h2>Results</h2><Button variant="quiet" className="cv2-results-line" onClick={onOpen}><span className="cv2-result-number">{count}</span><span><strong>{count === 1 ? 'booking' : 'bookings'} through your post links</strong><small>{count ? `${hidden ? '••••' : money(result?.value_pence)} booked in the last 30 days.` : 'In the last 30 days. Every post has its own link.'}</small></span><Icon name="chevron-right" size={18}/></Button></section>;
 }
 export function ToolsGrid({ counts,connected,onOpen }) { return <section className="cv2-tools" aria-label="Content tools">{[['photos','image','Photos',`${counts?.photos ?? 0} you can use`],['offers','tag','Offers',`${counts?.offers ?? 0} approved`],['voice','edit','How you write',`${counts?.voice_rules ?? 0} learned`],['connections','link','Connections',`Instagram ${connected ? 'on' : 'off'}`]].map(([id,icon,label,detail])=><Button key={id} variant="quiet" className="cv2-tool" onClick={()=>onOpen(id)}><Icon name={icon} size={20}/><span>{label}<small>{detail}</small></span></Button>)}</section>; }
 export function Notice({ title,children,danger=false }) { return <div className={`cv2-notice${danger ? ' is-danger' : ''}`}><Icon name="alert-triangle" size={18}/><div><strong>{title}</strong>{children}</div></div>; }
@@ -66,6 +66,7 @@ export default function ContentHome({ data, busy,onReview,onPrepare,onAsk,onIdea
     <AskFlorrie disabled={busy||running||hidden} ideas={data.ideas} onAsk={onAsk} onIdea={onIdea}/>
     {!first && <ComingUpList posts={coming} onOpen={onOpen} onPast={()=>onSheet('past')}/>}
     <ReelPlans posts={asArray(data.reel_plans)} onOpen={onOpen}/>
+    {data.results_summary?.winner && !hidden && <p className="post-learning">Your post links brought in {data.results_summary.winner.count} bookings for {data.results_summary.winner.name}. Florrie will look for a chance to feature it again.</p>}
     <ResultsLine result={data.results_summary} onOpen={()=>onSheet('results')}/>
     <ToolsGrid counts={data.counts} connected={ig.connected && !ig.needs_reconnect} onOpen={onSheet}/>
   </>;

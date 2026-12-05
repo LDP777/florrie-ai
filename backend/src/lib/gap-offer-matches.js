@@ -10,8 +10,8 @@ function clockMinutes(value) {
   return hour * 60 + minute;
 }
 
-function acceptsTime(request, weekday, treatment, date) {
-  if (request.expires_at && Date.parse(request.expires_at) < Date.now()) return false;
+function acceptsTime(request, weekday, treatment, date, now) {
+  if (request.expires_at && Date.parse(request.expires_at) <= +now) return false;
   if (request.max_wait_days > 0 && request.created_at) {
     const lastDay = Date.parse(request.created_at.slice(0, 10)) + request.max_wait_days * dayMs;
     if (Date.parse(date) > lastDay) return false;
@@ -36,7 +36,12 @@ function regularMatch(visits, treatment, date, weekday, now) {
   const rhythm = pattern.rebooking_rhythm_days;
   if (!rhythm || pattern.rebooking_consistency < 0.65) return null;
   const difference = (Date.parse(date) - Date.parse(pattern.next_predicted_visit)) / dayMs;
-  if (Math.abs(difference) > Math.max(3, rhythm * 0.25)) return null;
+  const tolerance = Math.max(3, rhythm * 0.25);
+  if (difference < -tolerance || difference > 90) return null;
+  // An overdue suggestion needs a repeat pattern and the expected date must
+  // already have passed today, even when the opening is several days away.
+  const overdue = difference > tolerance;
+  if (overdue && Date.parse(pattern.next_predicted_visit) >= +now) return null;
 
   let sameDay = 0,
     similarTime = 0;
@@ -55,14 +60,15 @@ function regularMatch(visits, treatment, date, weekday, now) {
   if (usualDay) detail = ' · ' + sameDay + ' of the last ' + recent.length + ' on ' + weekday + 's';
   else if (usualTime) detail = ' · Usually around this time';
   return {
-    reason: treatment.name + ' ' + timing + detail,
+    overdue,
+    reason: treatment.name + ' ' + timing + (overdue ? ' · Last visit ' + recent[0].starts_at.slice(0,10) : detail),
     preferences: Number(usualDay) + Number(usualTime),
     distance: Math.abs(difference) / rhythm,
   };
 }
 
 function compareRegular(a, b) {
-  return b.preferences - a.preferences || a.distance - b.distance;
+  return Number(a.overdue) - Number(b.overdue) || b.preferences - a.preferences || a.distance - b.distance;
 }
 
 export function matchGapClients(people, gap, requests, appointments, now, treatments) {
@@ -95,7 +101,7 @@ export function matchGapClients(people, gap, requests, appointments, now, treatm
     const treatment = menu.get(request.treatment_id);
     if (!eligible.has(id) || booked.has(id) || waiting.has(id) || !treatment) continue;
     if (tooSoonForOffer(last.get(id), gap.date, treatment)) continue;
-    if (acceptsTime(request, weekday, treatment, gap.date))
+    if (acceptsTime(request, weekday, treatment, gap.date, now))
       waiting.set(id, 'On the waitlist for ' + treatment.name);
   }
   const regulars = new Map();
@@ -105,9 +111,25 @@ export function matchGapClients(people, gap, requests, appointments, now, treatm
     const match = regularMatch(visits, menu.get(treatment_id), gap.date, weekday, now);
     if (match && (!regulars.has(id) || compareRegular(match, regulars.get(id)) < 0)) regulars.set(id, match);
   }
+  // Two visits show a repeat service, but cannot establish a usual rhythm.
+  // Offer a factual reason only after the client has been away for longer
+  // than their previous interval. Never call a single or one-off visit due.
+  const returns = new Map();
+  for (const visits of history.values()) {
+    const recent=[...visits.values()].sort((a,b)=>b.starts_at.localeCompare(a.starts_at));
+    const {client_id:id,treatment_id}=recent[0];
+    const service=menu.get(treatment_id);
+    if(recent.length<2 || regulars.has(id) || booked.has(id) || requested.has(id) || tooSoonForOffer(last.get(id),gap.date))continue;
+    if(last.get(id)?.visit!==recent[0].starts_at.slice(0,10) || /patch test|consultation|correction|training|course/i.test(service.name))continue;
+    const days=Math.floor((+now-Date.parse(recent[0].starts_at))/dayMs);
+    const interval=(Date.parse(recent[0].starts_at)-Date.parse(recent[1].starts_at))/dayMs;
+    if(days<Math.max(60,1.25*interval) || days>180)continue;
+    returns.set(id,{days,reason:service.name+' on '+recent.length+' visits · Last here '+days+' days ago'});
+  }
   const ranked = [
     ...waiting,
     ...[...regulars].sort((a, b) => compareRegular(a[1], b[1])).map(([id, m]) => [id, m.reason]),
+    ...[...returns].sort((a,b)=>a[1].days-b[1].days).map(([id,m])=>[id,m.reason]),
   ];
   const suggestions = new Map(ranked.slice(0, 5));
   const byId = new Map(
@@ -119,6 +141,8 @@ export function matchGapClients(people, gap, requests, appointments, now, treatm
   const first = [...suggestions].map(([id, reason]) => ({
     ...byId.get(id),
     waiting: waiting.has(id),
+    ...(regulars.get(id)?.overdue ? { overdue: true } : {}),
+    ...(returns.has(id) ? { returning: true } : {}),
     reason,
   }));
   const others = [...byId.values()]

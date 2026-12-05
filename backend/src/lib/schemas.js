@@ -102,6 +102,9 @@ export const importClientsSchema = z.object({
  * @property {string} [client_package_id] - UUID of client package if applicable
  */
 export const bookingSchema = z.object({
+  // Optional attribution must survive validation. Ignore damaged social links.
+  content_source: z.string().regex(/^[a-f0-9]{32}$/).optional().catch(undefined),
+  profile_invite: z.string().regex(/^[a-f0-9]{64}$/).optional().catch(undefined),
   treatment_id: z.string().uuid('Invalid treatment ID'),
   extra_treatment_ids: z.array(z.string().uuid()).optional().default([]),
   // ANCHORED, and no offset allowed. The old pattern was unanchored, so

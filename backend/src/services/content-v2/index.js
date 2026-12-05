@@ -9,6 +9,7 @@ import { contentBookingUrl } from '../content-booking-results.js';
 import { offerForMessaging } from '../../lib/promos.js';
 import { contentError, isUuid, materialHash, materialUpdate, publicPost, assertEditable, snapshot } from './state.js';
 import { checkFacts, validConsent, mediaPhotoIds, offerLive } from './facts.js';
+import { winningTreatment, campaignNumbers } from './learning.js';
 import { planPosts, proposeTime, interpretRequest, contentIdeas } from './planner.js';
 import { createWriter, reviseOffline } from './writer.js';
 import { learnFromEdit, describeRule } from './voice.js';
@@ -27,6 +28,11 @@ export function validateRequest(value) {
   if(value.day!=null) {
     if(typeof value.day!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.day) || !Number.isFinite(Date.parse(`${value.day}T00:00:00Z`)) || new Date(`${value.day}T00:00:00Z`).toISOString().slice(0,10)!==value.day) throw contentError('Choose a valid date.',400);
     output.day=value.day;
+  }
+  if(value.type==='fill_gap' && (value.starts_at!=null || value.ends_at!=null)) {
+    const valid=s=>typeof s==='string' && s.startsWith(output.day+'T') && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:00$/.test(s);
+    if(!valid(value.starts_at)||!valid(value.ends_at)||value.starts_at>=value.ends_at) throw contentError('Choose a current diary opening.',400);
+    output.starts_at=value.starts_at; output.ends_at=value.ends_at;
   }
   if(value.photo_ids!=null) {
     if(!Array.isArray(value.photo_ids) || value.photo_ids.length>10 || value.photo_ids.some(id=>!isUuid(id))) throw contentError('Choose up to ten saved photos.',400);
@@ -51,10 +57,10 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
     if(error) throw contentError(message,503,'storage_unavailable',{cause:error});
     return data;
   };
-  async function rows(table,owner,apply=q=>q) {
+  async function rows(table,owner,apply=q=>q,fields='*') {
     const all=[];
     for(let offset=0;offset<10000;offset+=500) {
-      const data=await checked(apply(db.from(table).select('*').eq('beautician_id',owner)).range(offset,offset+499));
+      const data=await checked(apply(db.from(table).select(fields).eq('beautician_id',owner)).range(offset,offset+499));
       if(!Array.isArray(data)) throw contentError('Could not read the saved content. Try again.');
       all.push(...data);if(data.length<500) return all;
     }
@@ -168,7 +174,6 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
     return savePost(owner,post,changes,{allowClaim:publishing});
   }
   async function ensureLink(owner,post,p) {
-    if(post.link_url) return post.link_url;
     await checked(db.from('content_campaigns').upsert({beautician_id:owner,post_id:post.id},{onConflict:'post_id',ignoreDuplicates:true}));
     const campaign=await checked(db.from('content_campaigns').select('token').eq('post_id',post.id).eq('beautician_id',owner).single());
     const link=contentBookingUrl(p.booking_slug,campaign.token);
@@ -182,13 +187,17 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
     return module.renderContentV2Artwork(owner,post,p);
   }
   async function results(owner,days=30,loaded=null) {
-    const from=new Date(+now()-days*DAY).toISOString();
+    const from=new Date(+now()-(days-1)*DAY).toISOString().slice(0,10)+'T00:00:00Z';
+    const metrics = Promise.resolve().then(()=>checked(db.rpc('campaign_signals',{p_owner:owner,p_from:from.slice(0,10)}))).catch(()=>null);
     const [posts,campaigns,sources,appointments,treatments]=await Promise.all([loaded?Promise.resolve(loaded).then(ctx=>ctx.allPosts):rows('content_posts',owner),rows('content_campaigns',owner),
-      rows('content_booking_sources',owner),rows('appointments',owner,q=>q.gte('created_at',from)),loaded?Promise.resolve(loaded).then(ctx=>ctx.treatments):rows('treatments',owner)]);
+      rows('content_booking_sources',owner),rows('appointments',owner,q=>q.gte('created_at',from),'id,status,treatment_id,price_cents,created_at'),loaded?Promise.resolve(loaded).then(ctx=>ctx.treatments):rows('treatments',owner)]);
+    const signals=new Map(((await metrics)||[]).map(r=>[r.campaign_id,campaignNumbers(r)]));
+    const winner=winningTreatment(sources,appointments,treatments);
     const measured=campaigns.map(c=>{
       const ids=new Set(sources.filter(s=>s.campaign_id===c.id).map(s=>s.appointment_id));
       const booked=appointments.filter(a=>ids.has(a.id)),confirmed=booked.filter(a=>['confirmed','in_progress','completed'].includes(a.status));
-      return {post_id:c.post_id,title:posts.find(p=>p.id===c.post_id)?.purpose?.title || posts.find(p=>p.id===c.post_id)?.caption?.slice(0,80) || 'Your post',
+      const post=posts.find(p=>p.id===c.post_id);
+      return {signals:signals.get(c.id) || null,posted:!!post?.posted_at,post_id:c.post_id,title:posts.find(p=>p.id===c.post_id)?.purpose?.title || posts.find(p=>p.id===c.post_id)?.caption?.slice(0,80) || 'Your post',
         bookings:confirmed.length,value_pence:confirmed.reduce((n,a)=>n+Number(a.price_cents || 0),0),pending:booked.filter(a=>a.status==='pending').length,
         cancelled:booked.filter(a=>['cancelled','cancelled_by_client','cancelled_by_beautician','no_show','rescheduled'].includes(a.status)).length};
     });
@@ -201,7 +210,10 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
         explanation:`Florrie thinks "${p.purpose?.title || 'Your post'}" may have helped a ${treatments.find(t=>t.id===a.treatment_id)?.name || 'treatment'} booking made ${a.created_at.slice(0,10)}. It didn't come through the link, so it isn't counted above.`});
     }
     const total=measured.reduce((sum,row)=>({bookings:sum.bookings+row.bookings,value_pence:sum.value_pence+row.value_pence,pending:sum.pending+row.pending,cancelled:sum.cancelled+row.cancelled}),{bookings:0,value_pence:0,pending:0,cancelled:0});
-    return {days,measured,total,inferred,explanation:'Instagram feed captions do not have clickable links. Florrie cannot change your bio link or add Story link stickers. Measured bookings come through Google Book buttons, links in replies and links you paste yourself. Booking value is not money collected.'};
+    measured.sort((a,b)=>b.bookings-a.bookings || (b.signals?.enquiries||0)-(a.signals?.enquiries||0) || (b.signals?.opens||0)-(a.signals?.opens||0));
+    const activity=measured.length && measured.every(r=>r.signals) ?
+      Object.fromEntries(['opens','enquiries','deposits','card_pence'].map(k=>[k,measured.reduce((n,r)=>n+r.signals[k],0)])) : null;
+    return {days,measured,total,activity,winner,inferred,explanation:'Instagram feed captions do not have clickable links. Florrie cannot change your bio link or add Story link stickers. Measured bookings come through Google Book buttons, links in replies and links you paste yourself. Booking value is not money collected.'};
   }
   async function home(owner) {
     const salon=await enabled(owner);
@@ -226,7 +238,7 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
       .sort((a,b)=>(rank[a.state] ?? 6)-(rank[b.state] ?? 6) || String(a.scheduled_for || a.posted_at).localeCompare(String(b.scheduled_for || b.posted_at)));
     const prep=latest && ['queued','running','failed'].includes(latest.status)?latest:null;
     return {posts_to_check:check,coming_up:coming,reel_plans:visible.filter(p=>p.kind==='reel_plan'),preparation:prep,
-      results_summary:report.total,connections:links,ideas:contentIdeas(ctx),counts:{total:ctx.posts.length,posts_to_check:check.length,coming_up:coming.length,
+      results_summary:{...report.total,activity:report.activity,winner:report.winner},connections:links,ideas:contentIdeas(ctx),counts:{total:ctx.posts.length,posts_to_check:check.length,coming_up:coming.length,
         photos:ctx.photos.filter(p=>p.treatment_id && validConsent(p,ctx)).length,offers:ctx.offers.filter(p=>offerLive(p,now())).length,voice_rules:ctx.rules.length}};
   }
   async function preparation(owner,id) {
@@ -284,6 +296,16 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
       for(let stage=row.step;stage<5;stage++) {
         let drafts=row.details.drafts || [],notes=row.notes || [],result;
         if(stage===0) {
+          // A measured preference breaks ties only among suitable treatments
+          // and permitted photos. Missing analytics never stops a draft.
+          if(['week','show_work','fill_gap'].includes(row.request.type)) {
+            try {
+              const from=new Date(+now()-29*DAY).toISOString().slice(0,10)+'T00:00:00Z';
+              const [sources,visits]=await Promise.all([rows('content_booking_sources',row.beautician_id,q=>q.gte('created_at',from),'appointment_id,created_at'),
+                rows('appointments',row.beautician_id,q=>q.gte('created_at',from),'id,treatment_id,status,created_at')]);
+              ctx.winner=winningTreatment(sources,visits,ctx.treatments);
+            } catch { ctx.winner=null; }
+          }
           const planned=planPosts(row.request,ctx);drafts=planned.drafts;notes=planned.notes;
           result=drafts.find(p=>p.purpose.type==='fill_gap')?.purpose.title || `${drafts.filter(p=>p.kind==='post').length} posts from your saved salon details`;
         } else if(stage===1) {

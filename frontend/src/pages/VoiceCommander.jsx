@@ -1,4 +1,5 @@
 import { useAiPermission } from '../contexts/AiPermissionContext.jsx';
+import DailyBrief from '../components/DailyBrief.jsx';
 import { PrivateText, PrivateSection, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import { FlorrieOrb, EffectFrame } from '../components/ui/FlorrieEffects.jsx';
 import { useState, useRef, useEffect } from 'react';
@@ -427,6 +428,7 @@ export default function VoiceCommander() {
   const [historyOwner, setHistoryOwner] = useState(null);
   const [confirmNew, setConfirmNew] = useState(false);
   const [micStarting, setMicStarting] = useState(false);
+  const [briefOpen,setBriefOpen]=useState(false);
   const [showIdeas, setShowIdeas] = useState(false);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
@@ -859,6 +861,10 @@ export default function VoiceCommander() {
                 <Icon name="sparkles" size={15} />
               </button>)}
             </div>
+            {!hidden && <button className="brief-voice-toggle" type="button" aria-expanded={briefOpen} onClick={()=>setBriefOpen(v=>!v)}>
+              {briefOpen?'Close my brief':'What needs me this week?'} <Icon name={briefOpen?'chevron-up':'chevron-down'} size={16}/>
+            </button>}
+            {briefOpen && <DailyBrief owner={beautician?.id}/>}
             <p className="fl-command-diary-count" role="status">{daySummary.status === 'ready'
               ? `${daySummary.count} ${daySummary.count === 1 ? 'appointment' : 'appointments'} in your diary today`
               : daySummary.status === 'loading' ? 'Checking today’s diary…' : 'Today’s diary count is unavailable'}</p>

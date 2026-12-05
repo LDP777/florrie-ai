@@ -6,6 +6,7 @@ import { readAllMoney } from '../../../backend/src/lib/read-all-money.js';
 import { moneyDate, moneyTotals, reconcileTransactions, reportingYear, reportingBounds, shiftDate, periodWindow, sumMoney, taxReport } from '../../../backend/src/lib/money-reporting.js';
 import MoneyPayments from '../components/MoneyPayments.jsx';
 import MoneyDiaryOverview from '../components/MoneyDiaryOverview.jsx';
+import ReceiptChecks from '../components/ReceiptChecks.jsx';
 import MoneyRecentPayments from '../components/MoneyRecentPayments.jsx';
 import { PrivateAmount, PrivateText, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import MoreLoadError from '../components/MoreLoadError.jsx';
@@ -1664,6 +1665,7 @@ export default function MoneyTracker() {
       {/* ═══ LEDGER TAB ═══ */}
       {tab === 'ledger' && (
         <div>
+          {!clientDetailsHidden && beautician?.id && <ReceiptChecks key={beautician.id} expanded={searchParams.get('receipts')==='1'}/>}
           {/* Filters. Tax year rather than calendar year, because the year the
               number eventually goes on a form runs 6 April to 5 April. */}
           <div style={S.ledgerFilters}>

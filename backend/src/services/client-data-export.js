@@ -8,6 +8,8 @@ import { erasureAssets } from './client-erasure.js';
 const FIELDS = Object.fromEntries(Object.entries({
   clients: 'id beautician_id first_name last_name email phone whatsapp_id instagram_id instagram_username instagram_redirect_sent_at preferred_channel marketing_consent marketing_consent_at marketing_opted_out_at health_data_consent health_data_consent_at preferences life_events communication_patterns avg_rebooking_days lateness_score lateness_count no_show_count total_spend_cents total_visits status last_visit_at next_expected_visit dormant_since notes imported_from external_id tags date_of_birth messaging_autonomy archived_at blocked_at deleted_at created_at updated_at',
   appointments: 'id beautician_id client_id treatment_id extra_treatment_ids starts_at ends_at duration_minutes buffer_minutes extra_padding_minutes status price_cents deposit_cents deposit_amount_cents deposit_status deposit_paid no_show_fee_cents no_show_fee_charged no_showed_at booked_via ai_booked cancelled_at cancellation_reason client_notes beautician_notes client_email completed_at payment_type payment_method payment_expires_at policy_snapshot late_cancel_charged photo_consent discount_cents package_redemption policy_fee_charged_at policy_fee_amount_cents rescheduled_at confirmation_sent_at rescheduled_from late_reschedule_charged reschedule_count completion_payment_unpaid created_at updated_at',
+  salon_profile_links: 'created_at expires_at requested_at approved_at',
+  content_enquiries: 'created_at message_id campaign_id',
   messages: 'id client_id channel direction content media_type ai_handled ai_confidence ai_intent ai_response tone_match_score escalated escalated_reason resolved resolved_at digital_employee authored_by send_status delivered_at read_at is_junk junk_reason template_name created_at',
   transactions: 'id client_id appointment_id amount_cents type description payment_method status tax_year created_at',
   consultation_responses: 'id client_id appointment_id form_id answers signature_data form_snapshot booking_care status completed_at expires_at purged_at created_at',
@@ -199,6 +201,12 @@ export function createClientDataExportService({ db = supabase, base = process.en
           if (raw[table].some(row => row.client_id !== clientId)) fail('EXPORT_SCOPE_FAILED', table);
         }));
       }
+      // Include the association for either side, never the other identity or invite.
+      raw.salon_profile_links = unique([
+        ...await byIds('salon_profile_links','thread_id',[clientId]),
+        ...await byIds('salon_profile_links','client_id',[clientId]),
+      ]);
+      raw.content_enquiries = await byIds('content_enquiries','client_id',[clientId],{key:'message_id'});
       const appointmentIds = [...ids(raw.appointments), ...ids(raw.deleted_appointments)];
       const appointmentSet = new Set(appointmentIds);
       raw._backup_client_notes_20260803 = await byIds('_backup_client_notes_20260803', 'id', appointmentIds, { ownerScoped: false });

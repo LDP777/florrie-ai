@@ -1,3 +1,4 @@
+import { preferTreatment } from './learning.js';
 import { randomUUID } from 'node:crypto';
 import { salonWallToInstant } from '../content-autopilot.js';
 import { money, weekday, dayMonth, clock, minutes } from './state.js';
@@ -43,7 +44,7 @@ function usablePhotos(context,ids) {
     .filter(p=>context.treatments.some(t=>t.id===p.treatment_id && t.is_active));
 }
 export function planPosts(request,context) {
-  const drafts=[],notes=[], pool=usablePhotos(context,request.photo_ids);
+  const drafts=[],notes=[], pool=preferTreatment(usablePhotos(context,request.photo_ids),request.photo_ids?.length?null:context.winner,'treatment_id');
   const make=(type,purpose,caption,claims,media,alternatives=[]) => {
     const post={id:randomUUID(),beautician_id:context.profile.id,kind:'post',status:'draft',platform:'instagram',format:'feed',media_kind:'feed',
       post_type:types[type] || 'general',purpose:{type,...purpose},caption:applyVoice(caption,context.rules),claims,
@@ -53,14 +54,26 @@ export function planPosts(request,context) {
   };
   function fill() {
     if (request.no_times) return general(true);
-    const gap=context.gaps.filter(g=>g.duration_minutes>=60 && g.date>context.wallDay && (!request.day || g.date===request.day))
+    const startTime=request.starts_at?.slice(11,16),endTime=request.ends_at?.slice(11,16);
+    const gap=context.gaps.filter(g=>g.duration_minutes>=(startTime?1:60) && (g.date>context.wallDay || (startTime && g.date===context.wallDay)) && (!request.day || g.date===request.day))
+      .filter(g=>!startTime || (g.start<=startTime && g.end>=endTime))
+      .map(g=>startTime?{...g,start:startTime,end:endTime,duration_minutes:minutes(endTime)-minutes(startTime)}:g)
       .sort((a,b)=>a.date.localeCompare(b.date) || b.duration_minutes-a.duration_minutes)[0];
     if (!gap) { notes.push('Your diary has no openings worth posting about on that date.'); return; }
-    const treatments=context.treatments.filter(t=>t.is_active && t.booking_enabled!==false && t.price_cents>0 && t.duration_minutes+(t.buffer_minutes || 0)<=gap.duration_minutes
-      && (!context.slotsByTreatment || context.slotsByTreatment[t.id]?.some(s=>s.date===gap.date && s.time>=gap.start && s.time<gap.end))).slice(0,2);
-    if (!treatments.length) { notes.push('The free time is too short for your treatments.'); return; }
-    const available=treatments.flatMap(t=>context.slotsByTreatment?.[t.id] || []).filter(s=>s.date===gap.date && s.time>=gap.start && s.time<gap.end).map(s=>minutes(s.time));
-    const start=available.length?Math.min(...available):minutes(gap.start),from=`from ${clock(start)}`, deadline=treatments.some(t=>t.requires_patch_test)?patchDeadline(gap.date,start,context):null;
+    // Only advertise treatments that can actually start at the same time.
+    // An exact diary handoff cannot silently move to another opening.
+    const end=gap.end ? minutes(gap.end) : minutes(gap.start)+gap.duration_minutes;
+    const choices=preferTreatment(context.treatments,context.winner).flatMap(t=>{
+      const length=Number(t.duration_minutes)+Number(t.buffer_minutes||0);
+      if(!t.is_active || t.booking_enabled===false || !(t.price_cents>0 && length>0)) return [];
+      const slots=context.slotsByTreatment ? (context.slotsByTreatment[t.id] || []) : [{date:gap.date,time:gap.start}];
+      return slots.filter(s=>s.date===gap.date && s.time>=gap.start && (!startTime || s.time===startTime)
+        && minutes(s.time)+length<=end).map(s=>({t,start:minutes(s.time)}));
+    });
+    if(!choices.length){notes.push('No bookable treatment fits that time now. Check the diary for another opening.');return;}
+    const start=Math.min(...choices.map(c=>c.start));
+    const treatments=choices.filter(c=>c.start===start).slice(0,2).map(c=>c.t);
+    const from=`from ${clock(start)}`, deadline=treatments.some(t=>t.requires_patch_test)?patchDeadline(gap.date,start,context):null;
     const patch=deadline?`patch test by ${weekday(deadline)}`:null;
     const claims=[{kind:'free_from',day:gap.date,minutes:start,treatment_ids:treatments.map(t=>t.id),text:from},...treatments.map(t=>({...priceClaim(t),text:`a ${t.name.toLowerCase()} (${money(t.price_cents)})`})),
       ...(patch?[{kind:'patch_test',day:gap.date,minutes:start,text:patch}]:[])];
@@ -68,7 +81,7 @@ export function planPosts(request,context) {
       `I've got space ${from} for ${treatments.map(t=>`a ${t.name.toLowerCase()} (${money(t.price_cents)})`).join(' or ')}.`,
       patch?`New to me? You'll need a quick ${patch}.`:null,'Booking link is in my bio, or give me a message x'].filter(Boolean).join(' ');
     const photos=pool.filter(p=>treatments.some(t=>t.id===p.treatment_id)),card=layout('availability',`${weekday(gap.date)} has space`,[`From ${clock(start)}`,...treatments.map(t=>t.name)]);
-    make('fill_gap',{title:`Fills ${weekday(gap.date)} from ${clock(start)}`,eyebrow:`For ${weekday(gap.date)}'s free afternoon`,label:`${weekday(gap.date).slice(0,3)} gap`,day:gap.date},caption,claims,photos[0]?photoMedia(photos[0]):card,
+    make('fill_gap',{title:`Fills ${weekday(gap.date)} from ${clock(start)}`,eyebrow:`For ${weekday(gap.date)} at ${clock(start)}`,label:`${weekday(gap.date).slice(0,3)} gap`,day:gap.date},caption,claims,photos[0]?photoMedia(photos[0]):card,
       [...photos.slice(1).map(photoMedia),...(photos[0]?[card]:[])]);
   }
   function show() {
@@ -116,7 +129,7 @@ export function planPosts(request,context) {
   else if(request.type==='offer') { if(!offer()) notes.push('You have no approved offers running.'); }
   else if(request.type==='review') review(); else if(request.type==='training') training(); else general();
   if(request.type==='week' && context.treatments.length) {
-    const treatment=context.treatments.find(t=>t.is_active) || context.treatments[0];
+    const treatment=preferTreatment(context.treatments,context.winner).find(t=>t.is_active) || context.treatments[0];
     const caption=`${treatment.name}, ${money(treatment.price_cents)}. Booking link is in my bio.`;
     const reel={title:`${treatment.name} reveal`,length:'About 15 seconds',shots:[
       {instruction:'Film the treatment area before you start, with permission.',seconds:3,on_screen:'Before'},

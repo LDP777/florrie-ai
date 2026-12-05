@@ -1,3 +1,4 @@
+import ConversationContext from '../components/ConversationContext.jsx';
 import { explainHold } from '../lib/hold-reasons.js';
 import { useClientPrivacy, PrivateText, PrivateSection } from '../contexts/ClientPrivacyContext.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -535,7 +536,7 @@ export default function Inbox() {
 
   // Mobile: conversation takes the whole screen when one is open.
   if (!isWide && activeClientId) {
-    return <Conversation clientId={activeClientId} onBack={closeThread} onSent={loadThreads} />;
+    return <Conversation key={activeClientId} clientId={activeClientId} onBack={closeThread} onSent={loadThreads} />;
   }
 
   if (isWide) {
@@ -565,7 +566,7 @@ export default function Inbox() {
         </aside>
         <section style={S.paneConvo}>
           {activeClientId ? (
-            <Conversation clientId={activeClientId} onBack={closeThread} onSent={loadThreads} embedded />
+            <Conversation key={activeClientId} clientId={activeClientId} onBack={closeThread} onSent={loadThreads} embedded />
           ) : (
             <EmptyConvoPlaceholder />
           )}
@@ -1122,6 +1123,7 @@ function Conversation({ clientId, onBack, onSent, embedded = false }) {
   const navigate = useNavigate();
   const location = useLocation();
   const insertedDraft = useRef(null);
+  const [linksOpen,setLinksOpen]=useState(location.state?.reviewProfile===true);
   const [state, setState] = useState({ status: 'loading' });
   const [composer, setComposer] = useState('');
   const [channel, setChannel] = useState(null);
@@ -1132,6 +1134,20 @@ function Conversation({ clientId, onBack, onSent, embedded = false }) {
   const scrollerRef = useRef(null);
   const composerRef = useRef(null);
 
+  useEffect(()=>{
+    const draft=location.state?.patchDraft;
+    if(hidden || state.client?.id!==clientId || draft?.clientId!==clientId || !draft.appointment) return;
+    let current=true;
+    authFetch('/api/salon-links/'+encodeURIComponent(clientId)+'/patch-draft/'+encodeURIComponent(draft.appointment))
+      .then(({text})=>{
+        if(!current)return;
+        if(!text)throw new Error('Check the appointment again.');
+        setComposer(previous=>previous.trim()?previous+'\n\n'+text:text);
+        setDraftOrigin(null);
+        navigate(location.pathname+location.search,{replace:true,state:{...location.state,patchDraft:undefined}});
+      }).catch(error=>{if(current)setSendError(error.message || 'Could not prepare a link. Check the appointment again.');});
+    return ()=>{current=false;};
+  },[clientId,hidden,state.client?.id,location,navigate]);
   useEffect(() => {
     const prepared = location.state?.preparedDraft;
     if (hidden || state.status !== 'ready' || state.client?.id !== clientId || insertedDraft.current === location.key || prepared?.clientId !== clientId || typeof prepared.text !== 'string') return;
@@ -1341,8 +1357,12 @@ function Conversation({ clientId, onBack, onSent, embedded = false }) {
         channel={channel}
         meta={meta}
         initialAutonomy={client?.messaging_autonomy ?? null}
+        links={!hidden && (client?.has_instagram || messages.some(m=>m.direction==='inbound' && m.id))}
+        linksOpen={linksOpen} toggleLinks={()=>setLinksOpen(v=>!v)}
       />
 
+      {!hidden && client?.id===clientId && <ConversationContext open={linksOpen} setOpen={setLinksOpen} key={clientId} client={client} messages={messages} channel={channel} request={authFetch}
+        onDraft={text=>{setComposer(old=>old.trim()?old+'\n\n'+text:text);setDraftOrigin(null);composerRef.current?.focus();}}/>}
       <div className="fl-chat-history" ref={scrollerRef} style={S.scroller}>
         {messages.length === 0 && (
           <div style={{ padding: '40px 16px', color: 'var(--text-muted)', fontSize: 13, textAlign: 'center' }}>
@@ -1596,7 +1616,7 @@ function nextApptLabel(iso) {
   return `${wd}, ${iso.slice(11, 16)}`;
 }
 
-function ConvoHeader({ onBack, embedded, clientName, navigate, clientId, channel = null, meta = null, initialAutonomy = null, handle = null }) {
+function ConvoHeader({ links, linksOpen, toggleLinks, onBack, embedded, clientName, navigate, clientId, channel = null, meta = null, initialAutonomy = null, handle = null }) {
   const { hidden } = useClientPrivacy();
   // Keep the next useful detail beside the name. Full visit history is in Profile.
   const visitSummary = meta?.next_appointment_at
@@ -1611,7 +1631,7 @@ function ConvoHeader({ onBack, embedded, clientName, navigate, clientId, channel
             <Icon name={iconName('chevron_left')} size={22} inline />
           </button>
         )}
-        <span style={{ ...S.convoAvatar,
+        <span className={links?"cc-avatar":undefined} style={{ ...S.convoAvatar,
           boxShadow: channel ? `0 0 0 2px ${channelOf(channel).tint}99` : 'inset 0 0 0 1px rgba(146,64,94,0.05)',
         }}>{hidden ? '•' : initialOf(clientName)}</span>
         <div style={S.convoNameCol}>
@@ -1622,6 +1642,8 @@ function ConvoHeader({ onBack, embedded, clientName, navigate, clientId, channel
           {handle && !hidden && <span style={S.metaLine}>{handle}</span>}
           {visitSummary && !hidden && <span className="fl-chat-visit" style={S.metaLine}>{visitSummary}</span>}
         </div>
+        {links && <button type="button" style={S.viewProfileBtn} aria-expanded={linksOpen}
+          aria-label="Links to client records and post enquiries" onClick={toggleLinks}>{linksOpen?'Close':'Links'}</button>}
         {clientId && (
           <button onClick={() => navigate('/clients', { state: { clientId } })} style={S.viewProfileBtn} aria-label="View profile">
             Profile

@@ -80,6 +80,7 @@ import aiActionRoutes from './routes/ai-actions.js';
 import activityRoutes from './routes/activity.js';
 import founderRoutes from './routes/founder.js';
 import inboxRoutes from './routes/inbox.js';
+import salonLinks from './routes/salon-links.js';
 import webhookRoutes from './routes/webhooks.js';
 import escalationRoutes from './routes/escalations.js';
 import contentRoutes from './routes/content.js';
@@ -352,6 +353,7 @@ app.use('/api/ai-actions', apiLimiter, paywall, aiActionRoutes);
 app.use('/api/activity', apiLimiter, activityRoutes);
 app.use('/api/founder', founderRoutes);
 app.use('/api/inbox', apiLimiter, paywall, inboxRoutes);
+app.use('/api/salon-links', apiLimiter, paywall, salonLinks);
 app.use('/api/webhooks', webhookLimiter, webhookRoutes); // WhatsApp + Twilio + Bird SMS inbound webhooks
 app.use('/api/escalations', apiLimiter, paywall, escalationRoutes);
 app.use('/api/content', apiLimiter, paywall, contentResultsRoutes, contentRoutes);

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { dailyDecisions, chooseOpenings } from '../lib/daily-decisions.js';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { supabase } from '../config.js';
@@ -255,8 +256,8 @@ function booking(owner, gap) {
 function business(owner) {
   return owner.business_name || owner.first_name || 'Your salon';
 }
-async function rankedPeople(owner, people, gap, now, menu) {
-  if (!people.length) return [];
+async function matchHistory(owner, people, now) {
+  if (!people.length) return { requests: [], appointments: [] };
   const since = new Date(+now - 365 * day).toISOString();
   const requests = await pages(() =>
     supabase
@@ -286,8 +287,29 @@ async function rankedPeople(owner, people, gap, now, menu) {
     );
     appointments.push(...visits);
   }
+  return { requests, appointments };
+}
+
+async function rankedPeople(owner, people, gap, now, menu) {
+  const { requests, appointments } = await matchHistory(owner, people, now);
   return matchGapClients(people, gap, requests, appointments, now, menu);
 }
+
+router.get('/receipts',route(async owner=>({
+  receipts:await checked(supabase.rpc('salon_receipt_checks',{p_owner:owner.id})),
+})));
+router.get('/brief', route(owner => dailyDecisions(supabase, owner.id)));
+
+// Load opportunities independently. A slow audience lookup must never delay
+// the care checks or imply that no client needs attention.
+export async function briefOpenings(owner) {
+  const {available,menu,now} = await availability(owner,{date:today(owner,new Date())},false);
+  if (!available.length) return {openings:[]};
+  const people = await audience(owner);
+  const {requests,appointments} = await matchHistory(owner,people,now);
+  return {openings:chooseOpenings(available,menu,now,people,requests,appointments)};
+}
+router.get('/openings', route(briefOpenings));
 
 router.post(
   '/people',

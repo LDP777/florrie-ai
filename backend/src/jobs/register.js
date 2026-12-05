@@ -76,6 +76,8 @@ import { runDailyHeartbeats } from '../services/florrie-heartbeat.js';
 import { processEmailQueue, checkTrialExpiry } from '../services/email-sequences.js';
 import { processBillingNotices } from '../services/billing-notices.js';
 import { processRetryQueue as processWhatsAppRetryQueue } from '../services/whatsapp-retry.js';
+import { supabase as signalDb } from '../config.js';
+import { pruneSalonSignals } from '../services/salon-links.js';
 import { runComeback } from './comeback.js';
 import { purgeExpiredConsultationResponses } from './consultation-purge.js';
 import { cleanupStripeEvents } from '../services/stripe-cleanup.js';
@@ -99,6 +101,7 @@ export const JOBS = [
   { name: 'aftercare-cards', description: 'email artist-approved care guidance after completed visits', intervalMs: 5 * MINUTE, handler: processAftercareCards },
   { name: 'content-draft-privacy', description: 'move unpublished Content images to verified private storage', intervalMs: HOUR, startupDelayMs: 3 * MINUTE, leaseMs: 10 * MINUTE, handler: protectContentDrafts },
   { name: 'billing-notices', description: 'check upcoming Stripe charges and retry billing notices', intervalMs: HOUR, startupDelayMs: 2 * MINUTE, leaseMs: 15 * MINUTE, handler: processBillingNotices },
+  { name: 'salon-signal-retention', description: 'expire unclaimed links and old campaign signals', intervalMs: DAY, startupDelayMs: 8 * MINUTE, handler: () => pruneSalonSignals(signalDb) },
   { name: 'content-v2-opportunities', description: 'prepare the next week and new permitted opportunities after the owner has started Content', intervalMs: HOUR, leaseMs: 10 * MINUTE, startupDelayMs: 2 * MINUTE, handler: prepareContentOpportunities },
   { name: 'content-v2-preparations', description: 'resume requested posts from their last saved step', intervalMs: MINUTE, leaseMs: 10 * MINUTE, startupDelayMs: MINUTE, handler: processContentPreparations },
   { name: 'content-v2-facts', description: 'recheck prices, availability and permission before posts are due', intervalMs: 10 * MINUTE, leaseMs: 10 * MINUTE, startupDelayMs: MINUTE, handler: recheckDueContent },

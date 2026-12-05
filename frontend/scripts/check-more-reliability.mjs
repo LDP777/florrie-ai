@@ -48,6 +48,9 @@ try {
       const base = window.fetch;
       window.__failMoreRead = true;
       window.fetch = (url, opts) => {
+        // The real Forms endpoint returns {forms}, while the generic fixture
+        // returns an empty array. Exercise a successful retry with its real shape.
+        if (!window.__failMoreRead && String(url).endsWith('/api/consultation-forms')) return Promise.resolve(Response.json({forms:[]}));
         if (table === 'locations' && String(url).includes('/rest/v1/beauticians')) return base(url, opts).then(async response => new Response(JSON.stringify({ ...await response.json(), subscription_plan: 'florrie_team' }), { headers: { 'Content-Type': 'application/json' } }));
         if (window.__failMoreRead && String(url).includes(table.startsWith('/api/') ? table : `/rest/v1/${table}?`)) {
           return Promise.resolve(new Response(JSON.stringify({ message: 'Synthetic read failure', code: 'XX000' }), { status: 500, headers: { 'Content-Type': 'application/json' } }));

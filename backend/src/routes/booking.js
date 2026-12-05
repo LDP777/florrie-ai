@@ -4,7 +4,8 @@ import { findVerifiedBillingMembership } from './membership-billing.js';
 import { loadDateHours, hoursForDate } from '../lib/date-working-hours.js';
 import { effectiveHours } from '../lib/effective-hours.js';
 import { readCancellationPaymentReceipt, collectedFeeText } from '../services/cancellation-payment-status.js';
-import { recordContentBooking } from '../services/content-booking-results.js';
+import { requestLink } from '../services/salon-links.js';
+import { validContentToken, recordContentBooking } from '../services/content-booking-results.js';
 import { salonWallInstant } from '../lib/booking-preparation.js';
 import preparationRouter from './booking-preparation.js';
 import { PATCH_TEST_LEAD_HOURS } from '../lib/patch-test-policy.js';
@@ -53,6 +54,24 @@ import { completedVisitReviewLink } from '../lib/review-visit.mjs';
 const router = Router();
 router.use('/:slug/manage/:token', bookingManagementGuard(supabase));
 router.use('/:slug/manage/:token', preparationRouter);
+
+router.post('/:slug/post-open', async (req,res) => {
+  if(validContentToken(req.body?.token)) {
+    try {
+      await supabase.rpc('record_campaign_open',{p_slug:req.params.slug,p_token:req.body.token})
+        .abortSignal(AbortSignal.timeout(2500));
+    } catch { /* Analytics must never interrupt booking. */ }
+  }
+  res.sendStatus(204);
+});
+router.post('/:slug/link-profile', requireBookingIdentity, async (req,res) => {
+  try {
+    const requested=await requestLink(supabase,req.params.slug,req.body.invite,req.bookingIdentity.email);
+    res.json({requested});
+  } catch {
+    res.status(503).json({error:'Could not link the conversation. You can still book.'});
+  }
+});
 
 /**
  * Send the confirmation, and if it reached nobody, say so to the owner.
@@ -4248,6 +4267,9 @@ router.post('/:slug/book', requireBookingIdentity, validate(bookingSchema), veri
   }
 
   // Insert add-ons (if any selected)
+  // Only an explicit choice in the verified booking flow can consume an invite.
+  if (req.body.profile_invite) void requestLink(supabase,req.params.slug,req.body.profile_invite,req.bookingIdentity.email)
+    .catch(()=>logger.warn('Optional Instagram link could not be saved'));
   void recordContentBooking(beautician.id, appointment.id, req.body.content_source);
 
   if (add_ons && add_ons.length > 0) {

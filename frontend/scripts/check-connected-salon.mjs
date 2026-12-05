@@ -1,0 +1,258 @@
+// Exercise the built app with fictional records. No external traffic or deliveries.
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { join, extname } from 'node:path';
+import http from 'node:http';
+import { launch } from './lib/browser.mjs';
+import { fetchStubSource, sessionSeedSource, bundleSupabaseUrl } from './lib/fixtures.mjs';
+const dist = new URL('../dist', import.meta.url).pathname;
+const server = http
+  .createServer((req, res) => {
+    let file = join(dist, (req.url || '/').split('?')[0]);
+    if (!existsSync(file) || !extname(file)) file = join(dist, 'index.html');
+    res.setHeader(
+      'content-type',
+      { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml' }[
+        extname(file)
+      ] || 'application/octet-stream',
+    );
+    try {
+      res.end(readFileSync(file));
+    } catch {
+      res.statusCode = 404;
+      res.end();
+    }
+  })
+  .listen(0);
+const browser = await launch();
+const origin = 'http://127.0.0.1:' + server.address().port;
+try {
+  for (const width of [320, 390]) {
+    const ctx = await browser.newContext({ viewport: { width, height: 844 }, reducedMotion: 'reduce' });
+    await ctx.route('**/*', (r) => (new URL(r.request().url()).origin === origin ? r.continue() : r.abort()));
+    await ctx.addInitScript(
+      fetchStubSource() +
+        '\n' +
+        sessionSeedSource(bundleSupabaseUrl(dist)) +
+        '\n;(' +
+        function () {
+          const now = new Date();
+          localStorage.setItem(
+            'florrie_catchup_' +
+              [
+                now.getFullYear(),
+                String(now.getMonth() + 1).padStart(2, '0'),
+                String(now.getDate()).padStart(2, '0'),
+              ].join('-'),
+            '1',
+          );
+          const base = window.fetch;
+          window.calls = [];
+          if (location.pathname.startsWith('/book/')) {
+            const key = Object.keys(localStorage).find(
+              (k) => k.startsWith('sb-') && k.endsWith('-auth-token'),
+            );
+            const session = JSON.parse(localStorage.getItem(key));
+            session.user.email_confirmed_at = new Date().toISOString();
+            localStorage.clear();
+            localStorage.setItem('florrie-booking-auth', JSON.stringify(session));
+          }
+          const gap = {
+            date: '2027-01-08',
+            dayLabel: 'Fri 8 Jan',
+            start: '11:00',
+            end: '12:15',
+            manual: false,
+          };
+          const next = {
+            when: '2027-01-09T12:00',
+            id: 'visit',
+            status: 'confirmed',
+            payment: 'Deposit recorded',
+            treatment: 'Brows',
+          };
+          let linked = false,
+            tagged = false;
+          window.fetch = async (input, opts = {}) => {
+            const path = new URL(input.url || input, location.href).pathname;
+            const result = (val, status = 200) => Response.json(val, { status });
+            if (!path.includes('/api/')) return base(input, opts);
+            window.calls.push([path, opts.body]);
+            if (path.endsWith('/post-open')) return result({});
+            if (path.endsWith('/link-profile')) return result({ requested: !!opts.headers.Authorization });
+            if (path.endsWith('/gap-offers/brief'))
+              return result({
+                blocked72: 1,
+                missing: [],
+                actions: [
+                  {
+                    name: 'Grace',
+                    client: 'customer',
+                    kind: 'check_record',
+                    id: 'visit',
+                    when: next.when,
+                    canArrange: true,
+                    forms: 1,
+                  },
+                  { kind: 'link', thread: 'social' },
+                  { kind: 'receipts', count: 1 },
+                ],
+              });
+            if (path.endsWith('/gap-offers/openings'))
+              return window.unavailable
+                ? result({}, 503)
+                : result({
+                    openings: [
+                      { kind: 'gap', gap, matches: [{ name: 'Holly', reason: 'On the waitlist for brows' }] },
+                    ],
+                  });
+            if (path.endsWith('/gap-offers/receipts'))
+              return result({
+                receipts: [{ reference: 'example1', received: '2026-12-31', issue: 'unlinked', pence: 900 }],
+              });
+            if (path.endsWith('/gap-offers/people'))
+              return result({
+                people: [
+                  { id: 'candidate', name: 'Holly', reason: 'On the waitlist for brows', channel: 'email' },
+                ],
+                message: 'A time is free.',
+              });
+            if (path.includes('/inbox/thread/')) {
+              const id = path.split('/').pop(),
+                ig = id === 'social';
+              return result({
+                client: { id, first_name: 'Grace', has_instagram: ig, has_email: !ig },
+                meta: { visits: 2 },
+                default_channel: ig ? 'instagram' : 'email',
+                drafts: [],
+                messages: [
+                  {
+                    id: 'incoming',
+                    direction: 'inbound',
+                    body: 'I saw your post',
+                    created_at: new Date().toISOString(),
+                    channel: ig ? 'instagram' : 'email',
+                  },
+                ],
+              });
+            }
+            if (path.endsWith('/patch-draft/visit'))
+              return result({ text: 'Check this fictional patch link ?book=patch' });
+            if (path.endsWith('/salon-links/social'))
+              return result({
+                link: linked
+                  ? { state: 'linked', name: 'Grace', client: 'customer', next }
+                  : {
+                      id: 'request',
+                      state: 'review',
+                      name: 'Grace',
+                      email: 'fiction@example.test',
+                      client: 'customer',
+                    },
+              });
+            if (path.endsWith('/social/decision')) {
+              linked = true;
+              return result({ ok: true });
+            }
+            if (path.endsWith('/sources'))
+              return result({ posts: [{ id: 'post', title: 'Our lash post', tagged }] });
+            if (path.endsWith('/social/source')) {
+              tagged = true;
+              return result({ ok: true });
+            }
+            return base(input, opts);
+          };
+        }.toString() +
+        ')()',
+    );
+    const page = await ctx.newPage(),
+      errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.setDefaultTimeout(6500);
+    const button = (name) => page.getByRole('button', { name, exact: true });
+    const brief = page.getByRole('region', { name: 'Today’s brief' });
+    const go = async (path) => page.goto(origin + path);
+    const fits = async () =>
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    const shot = async (label, locator = brief) => {
+      await locator.evaluate((n) => n.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      if (process.env.VISUAL_OUTPUT_DIR)
+        await locator.screenshot({ path: join(process.env.VISUAL_OUTPUT_DIR, label + '-' + width + '.png') });
+    };
+    await go('/today');
+    await brief.getByText('Check the patch test for Grace').waitFor();
+    await fits();
+    await shot('brief');
+    await page.locator('.client-privacy-toggle:visible').first().click();
+    await brief.waitFor({ state: 'detached' });
+    await page.locator('.client-privacy-toggle:visible').first().click();
+    await brief.getByRole('button', { name: /Openings/ }).click();
+    await brief.getByText(/Holly/).waitFor();
+    await shot('opening');
+    await button('Choose clients').click();
+    await page.locator('.gap-flow').getByText('Holly').waitFor();
+    assert.deepEqual(await page.evaluate(() => JSON.parse(calls.find((c) => c[0].endsWith('/people'))[1])), {
+      date: '2027-01-08',
+      start_time: '11:00',
+      end_time: '12:15',
+    });
+    await go('/today');
+    await brief.getByText('Next steps').click();
+    await button('Arrange a test').click();
+    await page.waitForFunction(() =>
+      Array.from(document.querySelectorAll('textarea,input')).some((e) => e.value.includes('?book=patch')),
+    );
+    assert.ok(!(await page.evaluate(() => calls.some((c) => c[0].endsWith('/send')))));
+    await go('/today');
+    await brief.getByRole('button', { name: /See 1 more/ }).click();
+    await button('Compare profiles').click();
+    await button('Approve match').click();
+    await page.getByRole('link', { name: /Deposit recorded/ }).waitFor();
+    assert.match(
+      await page.getByRole('link', { name: /Deposit recorded/ }).getAttribute('href'),
+      /calendar\/week.*appt=visit/,
+    );
+    await page.locator('.cc-body select').first().selectOption('post');
+    await button('Count this enquiry').click();
+    await button('Remove enquiry from Results').waitFor();
+    await fits();
+    assert.deepEqual(
+      await page.evaluate(() => JSON.parse(calls.find((c) => c[0].endsWith('/social/source'))[1])),
+      { campaign: 'post', message: 'incoming', remove: false },
+    );
+    await go('/today');
+    await brief.getByRole('button', { name: /Salon 1/ }).click();
+    await button('Check receipts').click();
+    await page.getByText('Stripe reference ending example1').waitFor();
+    await go('/today');
+    await page.evaluate(() => {
+      window.unavailable = true;
+    });
+    await button('Refresh today’s brief').click();
+    await brief.getByText(/Couldn’t check diary openings/).waitFor();
+    await brief.getByText('Check the patch test for Grace').waitFor();
+    await go('/book/ellindigo?fl_content=' + 'a'.repeat(32) + '#fl_link=' + 'b'.repeat(64));
+    const choice = page.getByRole('checkbox', { name: /Link my Instagram chat/ });
+    await choice.waitFor();
+    assert.equal(await choice.isChecked(), false);
+    assert.equal(await page.evaluate(() => calls.filter((c) => c[0].endsWith('/post-open')).length), 1);
+    assert.equal(await page.evaluate(() => calls.filter((c) => c[0].endsWith('/link-profile')).length), 0);
+    await choice.check();
+    await button('Already a client? Request the link now').click();
+    await page.getByText('Request sent. Your artist will check the match.').waitFor();
+    assert.deepEqual(
+      await page.evaluate(() => JSON.parse(calls.find((c) => c[0].endsWith('/link-profile'))[1])),
+      { invite: 'b'.repeat(64) },
+    );
+    assert.deepEqual(errors, []);
+    await ctx.close();
+    console.log(
+      'Passed at ' +
+        width +
+        'px: privacy, care draft, gap selection, profile approval, booking link, enquiry attribution, receipt checks and partial failure.',
+    );
+  }
+} finally {
+  await browser.close();
+  server.close();
+}

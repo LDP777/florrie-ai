@@ -1,3 +1,4 @@
+import DailyBrief from '../components/DailyBrief.jsx';
 import TodayAgentNetwork from '../components/AgentNetwork.jsx';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -98,6 +99,7 @@ export default function Hub() {
   const { beautician } = useBeautician();
   const navigate = useNavigate();
   const location = useLocation();
+  const [summary,setSummary]=useState(null);
   const activeTab = subTabFromPath(location.pathname);
   const calendarReturnTo = activeTab === 'week'
     ? `${location.pathname}${location.search}`
@@ -113,7 +115,7 @@ export default function Hub() {
   return (
     <div className={activeTab === 'day' ? 'today-page' : activeTab === 'week' ? 'calendar-hub' : 'schedule-hub'} style={S.page}>
       {/* Morning catch-up bottom sheet, only fires before 10am and once per day */}
-      {activeTab === 'day' && <MorningCatchup beautician={beautician} />}
+      {activeTab === 'day' && <MorningCatchup key={beautician?.id} beautician={beautician} brief={summary?.owner===beautician?.id?summary:null} />}
 
       {/* 1. Greeting + date pill */}
       <header className="diary-hub-header" style={S.header}>
@@ -147,6 +149,7 @@ export default function Hub() {
           <div className="today-layout">
             <div className="today-main">
               <TodaySummary key={`day-${beautician?.id}`} beautician={beautician} onNav={navigate} />
+              <DailyBrief owner={beautician?.id} onSummary={setSummary} />
               <ApprovalCard key={`decisions-${beautician?.id}`} beauticianId={beautician?.id} onNav={navigate} />
               {beautician?.id && <ActivityFeed key={beautician.id} limit={50} compact />}
             </div>

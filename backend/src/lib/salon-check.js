@@ -1,4 +1,5 @@
-import { patchPreparation } from './booking-preparation.js';
+import { PATCH_TEST_LEAD_HOURS } from './patch-test-policy.js';
+import { patchPreparation, salonWallInstant } from './booking-preparation.js';
 import { googleReviewLink } from './google-review-link.mjs';
 
 // Diary times are stored as local wall times in UTC-shaped columns.
@@ -28,8 +29,8 @@ export function reviewState(b) {
 
 // Use the same treatment coverage and waiting rules as Manage my booking.
 // Batch by salon. Never fetch form answers, contact details, or signatures.
-async function patchStates(db, b, rows, now) {
-  const pending = rows.filter(r => r.consultation_responses.length && r.client_id);
+async function patchStates(db, b, rows, now, detailed) {
+  const pending = rows.filter(r => (detailed || r.consultation_responses.length) && r.client_id);
   if (!pending.length || pending.length > 50) return new Map();
   const ids = [...new Set(pending.map(r => r.client_id))];
   const read = async (table, fields, key, values) => {
@@ -42,7 +43,7 @@ async function patchStates(db, b, rows, now) {
   };
   const treatmentsFor = r => [...new Set([r.treatment_id,...(r.extra_treatment_ids || [])].filter(Boolean))];
   const [clients, treatments, patches] = await Promise.all([
-    read('clients','id,total_visits,last_visit_at','id',ids),
+    read('clients',detailed ? 'id,total_visits,last_visit_at,first_name' : 'id,total_visits,last_visit_at','id',ids),
     read('treatments','id,requires_patch_test','id',[...new Set(pending.flatMap(treatmentsFor))]),
     read('patch_tests','id,client_id,treatment_id,covered_treatment_ids,parent_appointment_id,appointment_id,status,result,test_date,performed_at','client_id',ids),
   ]);
@@ -52,18 +53,24 @@ async function patchStates(db, b, rows, now) {
   for (const r of pending) {
     const client = clients.find(c=>c.id===r.client_id);
     const menu = treatments.filter(t=>treatmentsFor(r).includes(t.id));
+    if (detailed && client && !treatmentsFor(r).length && patches.some(p=>p.appointment_id===r.id && p.client_id===r.client_id)) {
+      // This is the patch-test visit itself. It doesn't need a second test.
+      states.set(r.id,{state:'test_visit',name:client.first_name});
+      continue;
+    }
     if (!client || !menu.length || menu.length !== treatmentsFor(r).length) continue;
     const mine = p => p.client_id===r.client_id;
     const patch = patchPreparation({ appointment:{...r, beauticians:b,
       returning_client:client.total_visits>0 || !!client.last_visit_at}, treatments:menu,
       patches:patches.filter(mine), visits:visits.filter(mine), now:now.getTime() });
     // Missing evidence always needs a human check, including unimported history.
-    states.set(r.id,patch.state === 'needed' ? 'check_record' : patch.state);
+    const state = patch.state === 'needed' ? 'check_record' : patch.state;
+    states.set(r.id, detailed ? {state,name:client.first_name} : state);
   }
   return states;
 }
 
-export async function salonCheck(db, owner, now = new Date()) {
+export async function salonCheck(db, owner, now = new Date(), { detailed = false } = {}) {
   const b = await check(() => db.from('beauticians')
     .select('id,patch_test_expiry_months,timezone,google_review_link,google_place_id,autonomy,client_reminder_prefs').eq('id', owner).single(), r => r.data);
   let start;
@@ -77,10 +84,22 @@ export async function salonCheck(db, owner, now = new Date()) {
       .gte('starts_at', start.toISOString()).lt('starts_at', end.toISOString())
       .order('starts_at').limit(501), async ({data}) => {
         if (!Array.isArray(data) || data.length > 500) return null;
-        const states = await patchStates(db,b,data,now).catch(() => new Map());
+        const states = new Map();
+        // Bound each query, including busy weeks with more than fifty visits.
+        for(let i=0;i<data.length;i+=50) {
+          const batch = await patchStates(db,b,data.slice(i,i+50),now,detailed).catch(() => new Map());
+          for (const [id,state] of batch) states.set(id,state);
+        }
         return data.flatMap(row => {
           const forms = row.consultation_responses.length;
           const confirmation = !row.confirmation_sent_at;
+          if (detailed) {
+            const match=states.get(row.id);
+            const hours=(Date.parse(salonWallInstant(row.starts_at,b.timezone || 'Europe/London'))-now.getTime())/3600000;
+            return [{id:row.id,when:row.starts_at.slice(0,16),forms,confirmation,client:row.client_id,
+              canArrange:hours>PATCH_TEST_LEAD_HOURS,within72:hours<=72,
+              patch:match?.state ?? null,name:match?.name || null}];
+          }
           return forms || confirmation ? [{ when: row.starts_at.slice(0,16), forms, confirmation, ...(forms ? { client:row.client_id, patch:states.get(row.id) || null } : {}) }] : [];
         });
       }),

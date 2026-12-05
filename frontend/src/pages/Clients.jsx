@@ -1,3 +1,4 @@
+import { LinkedConversation } from '../components/ConversationContext.jsx';
 import { useClientPrivacy, PrivateText, PrivateSection } from '../contexts/ClientPrivacyContext.jsx';
 import ConsultationSection from '../components/ClientCareRecord.jsx';
 import { useState, useEffect } from 'react';
@@ -1295,6 +1296,7 @@ function ClientDetailPanel({ detail, onClose, onNavigate, onChanged }) {
         {/* Overview tab */}
         {detailTab === 'overview' && (
           <>
+            {!hidden && <LinkedConversation key={client.id} clientId={client.id}/>}
             <div style={styles.statsRow}>
               <div style={styles.statBox}>
                 <span style={styles.statNum}>{client?.total_visits || 0}</span>

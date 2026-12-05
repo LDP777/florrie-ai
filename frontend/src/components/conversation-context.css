@@ -1,0 +1,50 @@
+.conversation-context {
+  flex: none;
+  margin: 0 14px;
+  border-bottom: 1px solid var(--border-light);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.cc-body {
+  display: grid;
+  gap: 10px;
+  max-height: 38dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 6px 18px;
+  overflow-wrap: anywhere;
+}
+.cc-body p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.cc-body label,
+.cc-body select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.cc-body select {
+  margin-top: 6px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+}
+.cc-body a,
+.linked-thread {
+  display: flex;
+  align-items: center;
+  color: var(--accent);
+  min-height: 44px;
+}
+
+@media (max-width: 420px) {
+  .fl-chat-header .cc-avatar {
+    display: none !important;
+  }
+}

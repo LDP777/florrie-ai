@@ -1,0 +1,161 @@
+.daily-brief.today-card {
+  padding: 8px 18px 6px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.daily-brief > header,
+.daily-brief > footer,
+.daily-brief > header span,
+.daily-brief > article .db-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.daily-brief > header,
+.daily-brief > footer {
+  justify-content: space-between;
+  color: var(--primary, #904262);
+}
+.daily-brief > header span {
+  font-size: 14px;
+  font-weight: 600;
+}
+.daily-brief > article {
+  padding: 8px 0 14px;
+}
+.daily-brief > article + article,
+.daily-brief > footer {
+  border-top: 1px solid var(--border, #eadfd7);
+}
+.daily-brief > article + article {
+  padding-top: 18px;
+}
+.daily-brief > article strong {
+  font-size: 18px;
+  line-height: 1.3;
+}
+.daily-brief > p,
+.daily-brief > article p {
+  margin: 5px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-secondary, #685951);
+}
+.daily-brief > :is(header, footer, p) button,
+.daily-brief .db-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--primary, #904262);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.daily-brief > header button {
+  width: 44px;
+}
+.daily-brief .db-actions {
+  margin-top: 12px;
+}
+.daily-brief .db-actions button {
+  padding: 8px 14px;
+  border: 1px solid var(--border, #eadfd7);
+  border-radius: 15px;
+}
+.daily-brief .db-actions button:first-child {
+  background: var(--primary, #904262);
+  color: white;
+  border-color: transparent;
+}
+.daily-brief > footer button:last-child {
+  margin-left: auto;
+}
+.brief-voice-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 4px auto 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--accent, #904262);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.fl-command-deck .daily-brief {
+  margin: 6px 0 10px;
+  background: var(--surface, #fffaf6);
+  border-radius: 18px;
+}
+
+.daily-brief .db-groups {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-radius: 16px;
+  padding: 3px;
+  background: var(--tone-1, #f8eee6);
+  margin: 0 0 12px;
+}
+.daily-brief .db-groups button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 5px 7px;
+  font: inherit;
+  font-size: 14px;
+  border: 0;
+  border-radius: 13px;
+  cursor: pointer;
+  background: none;
+  color: inherit;
+}
+.daily-brief .db-groups button[aria-pressed='true'] {
+  background: var(--surface, #fffcf9);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #44210b12;
+}
+.daily-brief .db-groups span {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent, #904262);
+}
+.daily-brief .db-actions details {
+  font-size: 14px;
+  color: var(--accent, #904262);
+}
+.daily-brief .db-actions summary {
+  cursor: pointer;
+  line-height: 44px;
+}
+
+.daily-brief {
+  scroll-margin-top: 110px;
+}
+.daily-brief .db-due {
+  font-weight: 600;
+  color: var(--accent, #904262);
+}
+.daily-brief .db-care[open] {
+  width: 100%;
+}
+.daily-brief .db-care > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.daily-brief .db-care summary {
+  padding-inline: 6px;
+}
+.daily-brief .db-care p {
+  margin: 10px 0 0;
+}

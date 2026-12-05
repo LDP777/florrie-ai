@@ -1,3 +1,4 @@
+import './post-results.css';
 import { useRef, useState } from 'react';
 import Button from '../ui/Button.jsx';
 import Icon from '../ui/Icon.jsx';
@@ -56,7 +57,35 @@ export function OffersSheet({data,onClose}) { return <ContentSheet title="Offers
 export function VoiceSheet({data,busy,onClose,onForget}) { return <ContentSheet title="How you write" onClose={onClose}><PrivateSection><p className="cv2-muted">Florrie learns from words you edit and then approve.</p>{asArray(data?.rules).length ? <ul className="cv2-voice-list">{data.rules.map(rule=><li key={rule.id}><span>{rule.kind==='replace'?<>Write “{rule.to_text}” instead of “{rule.from_text}”</>:rule.kind==='no_exclaim'?'Leave out exclamation marks':rule.kind==='sign_off'?`Sign off with “${rule.value}”`:`Use up to ${rule.value} hashtags`}</span><Button variant="quiet" size="sm" disabled={busy} onClick={()=>onForget(rule.id)}>Forget</Button></li>)}</ul>:<p>No learned rules yet. Make a post sound like you, then approve it.</p>}</PrivateSection></ContentSheet>; }
 export function ConnectionsSheet({connections,busy,onClose,onConnect,onDisconnect}) { return <ContentSheet title="Connections" onClose={onClose}>{[['instagram','Instagram','instagram'],['google','Google Business Profile','map-pin']].map(([key,label,icon])=>{const connection=connections?.[key]||{},connected=connection.connected&&!connection.needs_reconnect;return <section key={key} className="cv2-connection"><Icon name={icon} size={23}/><div><h3>{label}</h3><p>{connection.needs_reconnect?'Signed out':connected?'Connected':'Not connected'}</p>{connected?<Button variant="quiet" disabled={busy} onClick={()=>onDisconnect(key)}>Disconnect</Button>:<Button variant="secondary" disabled={busy} onClick={()=>onConnect(key)}>{connection.needs_reconnect?'Reconnect':'Connect'}</Button>}</div></section>;})}</ContentSheet>; }
 export function ResultsSheet({data,onClose,onPost}) {
-  const {hidden}=useClientPrivacy();const total=data?.total||{};
-  return <ContentSheet title="Bookings from your posts" onClose={onClose}><div className="cv2-results-total"><span className="cv2-result-number">{total.bookings || 0}</span><strong>bookings through your post links</strong><p>{hidden?'••••':money(total.value_pence)} in the last 30 days. Measured.</p></div><PrivateSection>{asArray(data?.measured).map(result=><Button key={result.post_id} variant="quiet" className="cv2-result-row" onClick={()=>onPost(result.post_id)}><span>{result.title}<small>{result.bookings} {result.bookings===1?'booking':'bookings'}</small></span><strong>{money(result.value_pence)}</strong></Button>)}<p className="cv2-muted">{total.pending || 0} pending. {total.cancelled || 0} cancelled. These are separate from confirmed bookings.</p><div className="cv2-results-explanation"><p>Instagram feed captions cannot carry clickable links. Florrie cannot set your bio link or add Story link stickers.</p><p>Bookings through Google posts, Florrie's replies and links you share yourself can be measured.</p></div><h3>Not measured</h3>{asArray(data?.inferred).length?data.inferred.map((item,index)=><p key={item.booking_id || index}>{item.text || item.explanation || `Florrie thinks "${item.title}" may have helped a ${item.treatment || 'treatment'} booking made ${when(item.when || item.created_at)}. It didn't come through the link, so it isn't counted above.`}</p>):<p className="cv2-muted">No other possible connections to show.</p>}</PrivateSection></ContentSheet>;
+  const {hidden}=useClientPrivacy();
+  const activity=data?.activity, winner=data?.winner, total=data?.total;
+  const cash=v=>hidden?'••••':money(v);
+  return <ContentSheet title="Bookings from your posts" onClose={onClose}>
+    {!total ? <p role="status">Checking your links…</p> : <>
+      <div className="cv2-results-total">
+        <span className="cv2-eyebrow">Last {data.days || 30} days</span>
+        <span className="cv2-result-number">{total.bookings}</span>
+        <strong>confirmed through your links</strong>
+        <p>{cash(total.value_pence)} booked{activity?' · '+cash(activity.card_pence)+' in card payments':''}</p>
+      </div>
+      {activity&&<div className="post-signals">{[['Link opens',activity.opens],['Enquiries',activity.enquiries],['Deposits',activity.deposits]].map(([label,value])=><div key={label}><strong>{value}</strong><small>{label}</small></div>)}</div>}
+      <PrivateSection placeholder="Show details to see individual posts">
+        {winner&&<aside className="post-learning"><strong>Worth showing again</strong><p>{winner.name} led with {winner.count} linked bookings. Florrie will favour it when it fits your diary or you have a suitable photo.</p></aside>}
+        {!asArray(data.measured).length&&<p>Share the booking link from a post to start measuring it.</p>}
+        {!!asArray(data.measured).length&&!activity&&<p role="status">Link opens, enquiries and card figures are unavailable. Reopen Results to check again.</p>}
+        {asArray(data.measured).map(r=><Button key={r.post_id} variant="quiet" className="cv2-result-row" onClick={()=>onPost(r.post_id)}>
+          <span>{r.title}<small>{r.signals?r.signals.opens+' opens · '+r.signals.enquiries+' enquiries · ':''}{r.bookings} {r.bookings===1?'booking':'bookings'}</small>
+          {r.signals&&<small>{r.signals.deposits} deposits · {cash(r.signals.card_pence)} paid by card</small>}</span>
+          <strong>{cash(r.value_pence)}<small>booked</small></strong>
+        </Button>)}
+        <details className="post-method"><summary>How Florrie counts</summary>
+          <p>Use each post’s own link in your bio or Story. Opens include repeat visits and previews. In Inbox, mark a message as an enquiry from a post. Each conversation counts once per post.</p>
+          <p>Bookings use the link the client booked through. Card payments include deposits and other recorded Stripe payments for those bookings, before fees and refunds. Booked value is the appointment price.</p>
+          <p>{total.pending || 0} pending · {total.cancelled || 0} cancelled, moved or missed. These sit outside the total. Tracking starts when the link is measured and uses UTC dates.</p>
+        </details>
+        <details className="post-method"><summary>Not measured</summary>{asArray(data.inferred).length?data.inferred.map((item,i)=><p key={i}>{item.text||item.explanation}</p>):<p>No other possible connections to show.</p>}</details>
+      </PrivateSection>
+    </>}
+  </ContentSheet>;
 }
 export function PastPostsSheet({data,onClose,onOpen}) { return <ContentSheet title="Past posts" onClose={onClose}>{asArray(data?.posts || data).length?<ItemRows posts={asArray(data?.posts || data)} onOpen={onOpen}/>:<p>No past posts yet.</p>}</ContentSheet>; }

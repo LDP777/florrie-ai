@@ -139,6 +139,17 @@ export default function BookingPage() {
   const { slug } = useParams();
   const location = useLocation();
   const isConfirmedReturn = location.pathname.endsWith('/confirmed');
+  const campaign = new URLSearchParams(location.search).get('fl_content');
+  const invite = new URLSearchParams(location.hash.slice(1)).get('fl_link');
+  const counted = useRef('');
+  const [linkChoice,setLinkChoice]=useState(null);
+  const [linkNotice,setLinkNotice]=useState('');
+  const [linking,setLinking]=useState(false);
+  useEffect(()=>{
+    if(isConfirmedReturn || !/^[a-f0-9]{32}$/.test(campaign) || counted.current===slug+campaign) return;
+    counted.current=slug+campaign;
+    fetch(API_BASE+'/api/booking/'+encodeURIComponent(slug)+'/post-open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:campaign})}).catch(()=>{});
+  },[slug,campaign,isConfirmedReturn]);
   const isCancelled = new URLSearchParams(location.search).get('cancelled') === 'true';
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -229,7 +240,7 @@ export default function BookingPage() {
     if (bookingEmailRef.current === email) return;
     const changingIdentity = !!bookingEmailRef.current;
     bookingEmailRef.current = email;
-    setBookingEmail(email);
+    setBookingEmail(email); setLinkChoice(null); setLinkNotice('');
     setClientDetails(previous => changingIdentity ? { name: '', phone: '', notes: '', email } : { ...previous, email });
     setRecognisedClient(null); setMemberInfo(null); setAvailablePackages([]); setSelectedPackage(null);
     setRebookMatch(null); setRebookState('idle'); setConsultationDecision(null);
@@ -1036,7 +1047,8 @@ export default function BookingPage() {
         method: 'POST',
         headers: await bookingHeaders(),
         body: JSON.stringify({
-          content_source: new URLSearchParams(window.location.search).get('fl_content') || undefined,
+          content_source: campaign || undefined,
+          profile_invite: linkChoice===invite && invite ? invite : undefined,
           treatment_id: selectedTreatment.id,
           extra_treatment_ids: selectedTreatments.slice(1).map(t => t.id),
           starts_at: selectedSlot.starts_at,
@@ -1412,6 +1424,26 @@ export default function BookingPage() {
         {step === 0 && (
           <div>
             <BookingEmailVerification onVerified={verifiedEmailChanged} recoveryHelp={<BookingVerificationHelp businessName={bizName} treatments={selectedTreatments} startsAt={selectedSlot?.starts_at} />} />
+            {bookingEmail && /^[a-f0-9]{64}$/.test(invite) && <section style={{padding:'14px 0',lineHeight:1.5}}>
+              <label style={{display:'flex',gap:10,alignItems:'flex-start',minHeight:44}}>
+                <input type="checkbox" style={{width:20,height:20,flexShrink:0,accentColor:'var(--accent)'}} checked={linkChoice===invite}
+                  disabled={linking || linkNotice==='Request sent. Your artist will check the match.'}
+                  onChange={e=>{setLinkChoice(e.target.checked?invite:null);setLinkNotice('');}}/>
+                Link my Instagram chat to my salon record when I book (optional)
+              </label>
+              <p style={{fontSize:13}}>Only choose this if your artist sent this link directly to your Instagram. They’ll check your verified email and can see your visits alongside the chat. You can ask them to disconnect it at any time.</p>
+              {linkChoice===invite && !linkNotice && <button type="button" style={styles.backBtn} disabled={linking} onClick={async()=>{
+                setLinking(true);
+                const email=bookingEmail;
+                try {
+                  const response=await fetch(API_BASE+'/api/booking/'+encodeURIComponent(slug)+'/link-profile',{method:'POST',headers:await bookingHeaders(),body:JSON.stringify({invite})});
+                  const result=await response.json();
+                  if(bookingEmailRef.current===email)setLinkNotice(response.ok && result.requested?'Request sent. Your artist will check the match.':'We couldn’t link a saved record. You can still book. If you’re new, we’ll try when you book.');
+                } catch {if(bookingEmailRef.current===email)setLinkNotice('Couldn’t check the request. You can still book.');}
+                finally {setLinking(false);}
+              }}>{linking?'Checking…':'Already a client? Request the link now'}</button>}
+              {linkNotice&&<p role="status">{linkNotice}</p>}
+            </section>}
             {rebookState === 'error' && <p role="alert">Saved details could not be checked. Please try again.</p>}
             {rebookState === 'nomatch' && <p>No saved details for this email. Choose your treatment to continue. If your package uses another email, contact the salon.</p>}
             {bookingEmail && rebookState !== 'matched' && <button type="button" onClick={quickRebookLookup} disabled={rebookState === 'looking'} style={styles.backBtn}>Find my saved details</button>}

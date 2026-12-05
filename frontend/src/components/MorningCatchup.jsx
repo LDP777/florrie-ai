@@ -83,7 +83,7 @@ function markSeen(now = new Date()) {
   try { localStorage.setItem(todayKey(now), '1'); } catch {}
 }
 
-export default function MorningCatchup({ beautician }) {
+export default function MorningCatchup({ beautician, brief }) {
   const { hidden } = useClientPrivacy();
   const [open, setOpen] = useState(false);
   const [data, setData] = useState(null);
@@ -114,7 +114,7 @@ export default function MorningCatchup({ beautician }) {
   function goToSuggestions() {
     dismiss();
     setTimeout(() => {
-      const el = document.getElementById('florrie-suggestions');
+      const el = document.getElementById(brief?.count?'florrie-daily-brief':'florrie-suggestions');
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 320);
   }
@@ -145,8 +145,9 @@ export default function MorningCatchup({ beautician }) {
           <Row
             icon="eye"
             label="Heads-up"
-            line={<PrivateText placeholder="Private reminder hidden">{headsUpLine(data)}</PrivateText>}
-            onClick={data?.suggestionCount > 0 ? goToSuggestions : null}
+            line={<PrivateText placeholder="Private reminder hidden">{brief?.urgent ? brief.urgent+' patch-test '+(brief.urgent===1?'check':'checks')+' due within 72 hours. Open your brief.' :
+              brief?.count ? 'Open your brief to see what needs you this week.' : headsUpLine(data)}</PrivateText>}
+            onClick={!hidden && (brief?.count || data?.suggestionCount > 0) ? goToSuggestions : null}
           />
         </div>
 
@@ -293,7 +294,7 @@ function todayLine(d) {
 function headsUpLine(d) {
   if (!d) return 'Loading...';
   if (d.headsUp) return d.headsUp;
-  return 'All clear. Have a good day.';
+  return 'Your diary and checks are on Today.';
 }
 
 function formatGbp(pence) {
