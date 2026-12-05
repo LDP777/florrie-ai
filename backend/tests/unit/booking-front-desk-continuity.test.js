@@ -352,6 +352,31 @@ describe('the front desk finishes the treatment question it actually asked', () 
     expect(fixture.modelCalls[0].system).toMatch(/intent classifier/);
     expect(fixture.writes.some(write => write.table === 'appointments')).toBe(false);
   });
+  it.each([true, false])('takes a weekday enquiry through a treatment and time to one deposit link (new client %s)', async fresh => {
+    const salon = { ...owner, autonomy: {}, confidence_threshold: 0.8, stripe_account_id: 'acct_salon',
+      stripe_onboarding_complete: true, instagram_page_token: 'fixture', payment_settings: { require_deposit: false } };
+    fixture.override = null;
+    fixture.checkouts = [];
+    fixture.url = 'https://checkout.stripe.com/c/pay/cs_test_example';
+    Object.assign(fixture.db.clients[0], fresh ? { email: null, phone: null } : { stripe_customer_id: 'cus_returning' });
+    Object.assign(fixture.db.treatments[0], { deposit_percent: 20, requires_patch_test: true });
+    fixture.slots.push({ date: '2026-10-10', time: '17:30', iso: '2026-10-10T17:30:00.000Z' });
+    fixture.intent = 'availability_check';
+    const first = await receive('Hello! Your website won’t open for me. Is there anything this month after 4.30pm on a weekday? I can come after work.', salon);
+    expect(first.handled).toBe(true);
+    expect(fixture.db.booking_conversations[0].step).toBe('awaiting_treatment');
+    vi.setSystemTime(+NOW + 1000);
+    await receive('Brow lamination please if possible x', salon);
+    expect(fixture.db.booking_conversations[0].offered.map(s => [s.date, s.time])).toEqual([['2026-10-05', '17:30']]);
+    expect(fixture.checkouts).toEqual([]);
+    vi.setSystemTime(+NOW + 2000);
+    await receive('Monday at half five please xx', salon);
+    expect(fixture.db.appointments).toMatchObject([{ status: 'pending', starts_at: fixture.slots[2].iso, deposit_cents: 700 }]);
+    expect(fixture.checkouts).toHaveLength(1);
+    expect(fixture.delivered.at(-1)).toMatchObject({ recipientId: client.instagram_id });
+    expect(fixture.delivered.at(-1).text).toContain(fixture.url);
+    expect(fixture.confirmed).toEqual([]);
+  });
 });
 
 describe('replies to a real opening', () => {

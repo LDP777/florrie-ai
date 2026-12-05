@@ -1,5 +1,5 @@
 import { PATCH_TEST_LEAD_HOURS } from './patch-test-policy.js';
-import { hasExplicitBookingRequest, isPassiveBookingInterest, declinesBookingNow } from './booking-request.js';
+import { asksAboutAvailableTime, hasExplicitBookingRequest, isPassiveBookingInterest, declinesBookingNow } from './booking-request.js';
 /**
  * The pure half of booking: money arithmetic, wall clock formatting, and the
  * language a client uses to pick a slot.
@@ -921,7 +921,8 @@ export function looksLikeABookingOpening(text, treatments = []) {
   const menuWords = new Set(treatments.flatMap(t => treatmentTokens(t.name)));
   const bareOrder = treatmentTokens(body).every(word => menuWords.has(word)
     || /^(?:x{1,3}|today|tomorrow|next|this|week|on|at|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+(?:am|pm)?)$/.test(word));
-  return Boolean(m?.treatment || m?.ambiguous) && (requestCue.test(body) || bareOrder);
+  return Boolean(m?.treatment || m?.ambiguous)
+    && (requestCue.test(body) || bareOrder || asksAboutAvailableTime(body, { namedTreatment: true }));
 }
 
 /**

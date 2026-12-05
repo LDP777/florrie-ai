@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { asksAboutAvailableTime } from '../../src/lib/booking-request.js';
 const fixture = vi.hoisted(() => ({ db: {}, writes: [], slots: [], slotReads: [], confirmations: [] }));
 function builder(table) {
   let action; let payload; let fields; let head = false; let order; let limit = Infinity;
@@ -88,6 +89,30 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('a treatment answer continues the client’s availability request', () => {
+  it.each([
+    'Is there anything this weekend for lunch?',
+    'Is there anything tomorrow?',
+    'Your website is down. Is there anything I need to bring?',
+    'Do you have anything on Friday for the training course?',
+    'Is there anything left to pay on my appointment?',
+    'Are your Christmas dates out yet?',
+  ])('keeps unrelated questions out of the new availability rule: %s', text => {
+    expect(asksAboutAvailableTime(text)).toBe(false);
+  });
+  it('offers a matching time without treating a question as agreement to book', async () => {
+    const result = await advance('Is there anything tomorrow at 4.30pm for brow lamination?', 'booking_request');
+    expect(result?.step).toBe('awaiting_pick');
+    expect(state().offered.map(s => s.time)).toEqual(['16:30']);
+    assertNoReservation();
+  });
+  it('can change from weekdays to weekends without accepting an old offer', async () => {
+    fixture.slots.push(slot('2026-10-03','17:30'));
+    await advance('Is there anything this month on a weekday for brow lamination?');
+    expect(state().offered.some(s => s.date === '2026-10-03')).toBe(false);
+    await advance('Weekends only please');
+    expect(state().offered.map(s => s.date)).toEqual(['2026-10-03']);
+    assertNoReservation();
+  });
   it('saves the treatment question even when the opening classifier says availability_check', async () => {
     const result = await advance(request, 'availability_check');
     expect(result?.step).toBe('awaiting_treatment');
@@ -135,8 +160,10 @@ describe('a treatment answer continues the client’s availability request', () 
   });
 
   it('does not mistake an after-time request for permission to book that exact slot', async () => {
+    fixture.slots.push(slot('2026-10-02', '17:00'));
     const result = await advance('Can I book brow lamination tomorrow after 4:30pm?');
     expect(result?.step).toBe('awaiting_pick');
+    expect(state().offered.map(s => s.time)).toEqual(['17:00']);
     assertNoReservation();
   });
 
@@ -182,7 +209,7 @@ describe('a treatment answer continues the client’s availability request', () 
   it('checks the whole named month, including late dates, when policy allows it', async () => {
     owner.booking_policy = { max_advance_days: 120 };
     fixture.slots = [slot('2026-12-01', '16:30'), slot('2026-12-28', '17:00'), slot('2027-01-01', '17:00')];
-    await advance('Do you have any availability in December after 4:30pm?', 'availability_check');
+    await advance('Do you have any availability in December from 4:30pm?', 'availability_check');
     const result = await advance(answer);
     expect(result?.step).toBe('awaiting_pick');
     expect(state().offered.map(offer => offer.date)).toEqual(['2026-12-01', '2026-12-28']);
@@ -240,6 +267,32 @@ describe('a treatment answer continues the client’s availability request', () 
 });
 
 describe('explicit booking preference bounds', () => {
+  const wall = new Date('2026-10-01T11:00:00Z');
+  const days = ['2026-10-02','2026-10-03','2026-10-04','2026-10-05','2026-10-10'];
+  it.each([
+    ['On a weekday please', [0,3]], ['I can’t do weekends', [0,3]],
+    ['This weekend please', [1,2]], ['Next weekend', [4]],
+    ['Not this weekend please', []], ['I can’t make next weekend', []],
+    ['Weekends only', [1,2,4]], ['No weekdays', [1,2,4]],
+    ['Hope you enjoyed your weekend', [0,1,2,3,4]],
+  ])('keeps the correct salon dates for %s', (message, indices) => {
+    const prefs = bookingPreferencesFrom(message, wall);
+    expect(slotsWithinBookingPreferences(days.map(d => slot(d, '17:00')), prefs).map(s => s.date))
+      .toEqual(indices.map(i => days[i]));
+  });
+  it('lets a specific new date replace a weekday request', () => {
+    const prefs = bookingPreferencesFrom('Saturday instead', wall, bookingPreferencesFrom('Weekdays only',wall));
+    expect(slotsWithinBookingPreferences(days.map(d => slot(d,'17:00')),prefs).map(s => s.date)).toEqual(['2026-10-03']);
+  });
+  it.each([
+    ['Any time after half four', ['17:00','18:00']],
+    ['From half four until six', ['16:30','17:00','18:00']],
+    ['No earlier than 4.30pm and no later than 6pm', ['16:30','17:00','18:00']],
+    ['After 4/4:30 but before 6pm', ['16:30','17:00']],
+  ])('distinguishes open and inclusive time limits in %s', (message, expected) => {
+    const prefs = bookingPreferencesFrom(message,wall);
+    expect(slotsWithinBookingPreferences(['16:00','16:30','17:00','18:00'].map(t => slot(days[0],t)),prefs).map(s=>s.time)).toEqual(expected);
+  });
   it.each(['from', 'before'])('does not turn %s a calendar date into a clock boundary', (cue) => {
     const prefs = bookingPreferencesFrom(`Can I book ${cue} 7 December at 4pm?`, new Date('2026-10-01T11:00:00Z'));
     expect(prefs.afterTime).toBeUndefined();
@@ -265,7 +318,7 @@ describe('explicit booking preference bounds', () => {
 
   it('filters both ends of a time window without changing salon wall times', () => {
     const prefs = bookingPreferencesFrom('This month after 4pm but before 6pm', new Date('2026-10-01T11:00:00Z'));
-    expect(slotsWithinBookingPreferences(['15:30', '16:00', '17:00', '18:00', '18:30'].map(time => slot('2026-10-02', time)), prefs).map(item => item.time)).toEqual(['16:00', '17:00', '18:00']);
+    expect(slotsWithinBookingPreferences(['15:30', '16:00', '17:00', '18:00', '18:30'].map(time => slot('2026-10-02', time)), prefs).map(item => item.time)).toEqual(['17:00']);
     expect(prefs.toDate).toBe('2026-10-31');
   });
 

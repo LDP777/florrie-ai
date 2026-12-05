@@ -7,10 +7,28 @@ export function declinesBookingNow(message) {
   return /\b(?:don't|dont|do not|not ready to|not looking to|not trying to|no need to)\s+(?:\w+\s+){0,5}(?:book|rebook)\b/.test(normalise(message));
 }
 
+// "Anything this month?" needs context. A booking page problem or a request
+// for a free slot gives us enough to ask which treatment the client wants.
+// The question alone never authorises a reservation.
+export function asksAboutAvailableTime(message, { namedTreatment = false } = {}) {
+  const text = normalise(message).replace(/\s+/g, ' ');
+  const ask = /\b(?:is there|have you got|do you have|got) anything(?: (?:free|available|open|going|spare|left))? (?:for |on )?/.exec(text);
+  if (!ask) return false;
+  const when = text.slice(ask.index + ask[0].length);
+  const dated = /^(?:today|tomorrow|tonight|(?:this|next) (?:week|month|weekend)|(?:a |any )?(?:weekday|weekend)s?|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/;
+  const timed = /^(?:after|before|from|at) (?:\d|half |quarter )/;
+  if (!dated.test(when) && !timed.test(when)) return false;
+  if (/\b(?:lunch|dinner|drinks|party|plans|stock|products?|vouchers?|deals?|pay|owe|refund|training|courses?|patch test)\b/.test(text)) return false;
+  const diary = /\b(?:appointments?|slots?|bookings?|diary|treatments?|fit me in|come in)\b/.test(text);
+  const siteProblem = /\bwebsite\b/.test(text) && /\b(?:open|load|work|working|access|see|broken|down|error)\b/.test(text);
+  return namedTreatment || diary || siteProblem;
+}
+
 /** Evidence of a request to the salon, rather than a booking topic/keyword. */
 export function hasExplicitBookingRequest(message) {
   const text = normalise(message);
   if (declinesBookingNow(text)) return false;
+  if (asksAboutAvailableTime(text)) return true;
   return [
     /^(?:(?:hi|hiya|hey|hello)[,!\s]+)?(?:book|rebook)\b/,
     /\b(?:can|could|may)\s+i\s+(?:please\s+)?(?:book|rebook|get booked|come in)\b/,

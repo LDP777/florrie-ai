@@ -42,7 +42,7 @@ import { hasColumn } from '../lib/schema-probe.js';
 import { treatmentSetLabel } from '../lib/appointment-treatments.js';
 import { diaryReleaseAnswer, salonWallNow } from '../lib/client-question.js';
 import { bookingPreferencesFrom, bookingPreferencesFromState, withBookingPreferences, slotsWithinBookingPreferences } from '../lib/booking-preferences.js';
-import { isPassiveBookingInterest, declinesBookingNow } from '../lib/booking-request.js';
+import { asksAboutAvailableTime, isPassiveBookingInterest, declinesBookingNow } from '../lib/booking-request.js';
 import {
   combineTreatments, resolveDepositCents, formatWallTime, describeSlot,
   matchTreatments, dayPreferenceFrom, chooseOffers, matchSlotChoice, timeCandidates,
@@ -526,7 +526,8 @@ async function handleOpening({ beautician, client, message, classification, cont
 
   if (match.treatment) {
     return await startFor({ beautician, client, message, match, context, salonNow, askedCount: 0,
-      preferences, acceptRequestedSlot: !continuation && classification?.intent === 'booking_request' });
+      preferences, acceptRequestedSlot: !continuation && classification?.intent === 'booking_request'
+        && !asksAboutAvailableTime(message, { namedTreatment: true }) });
   }
 
   // Availability depends on the treatment duration. Remember this question so
@@ -963,11 +964,11 @@ async function handlePick({ beautician, client, message, state, context, salonNo
   // A time range describes availability, even when its boundary happens to
   // equal a previously offered slot. It is not permission to reserve that slot.
   const requestedPreferences = bookingPreferencesFrom(message, salonNow);
-  if (requestedPreferences.afterTime || requestedPreferences.beforeTime
+  if (requestedPreferences.dates?.length === 0 || requestedPreferences.dayGroup || requestedPreferences.afterTime || requestedPreferences.beforeTime
       || requestedPreferences.fromDate || requestedPreferences.toDate
       || /\b(?:any time|anytime|any day|any date)\b/i.test(message)) {
     return offerSlots({ beautician, client, message, set, context, salonNow, preferences,
-      preferredDates: [...new Set(offered.map(s => s.date))] });
+      preferredDates: requestedPreferences.dayGroup ? null : [...new Set(offered.map(s => s.date))] });
   }
 
   if (!offered.length) {
