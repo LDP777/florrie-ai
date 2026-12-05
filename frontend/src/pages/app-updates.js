@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-12-05',
     changes: [
       {
+        id: 'keep-diary-preferences',
+        commits: ['f940bd754'],
+        title: 'Weekdays after work',
+        description: 'If a client asks for a weekday after 4.30, Florrie remembers that while she asks which treatment they want. She checks the diary before offering times.',
+        to: '/inbox', linkLabel: 'Open Inbox',
+      },
+      {
         id: 'spoken-time-choices',
         commits: ['33d042abe'],
         title: 'Clients can say “half five”',
