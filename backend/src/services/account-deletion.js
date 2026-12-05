@@ -1,4 +1,4 @@
-import { randomUUID, randomBytes, createHash } from 'node:crypto';
+import { randomUUID, randomBytes, createHash, createHmac } from 'node:crypto';
 import { supabase } from '../config.js';
 import { encrypt, decrypt } from '../lib/crypto.js';
 import { createDeletionOperations, CleanupReviewRequired } from './account-deletion-operations.js';
@@ -167,8 +167,24 @@ export async function processDeletion(id, { store, operations, decode = decrypt,
   return deletionView(row);
 }
 
-export function createAccountDeletionService({ store, operations, encode = encrypt, decode = decrypt }) {
+// Issue the same unguessable receipt on either API replica *before* the
+// deletion transaction invalidates the session. Knowing a receipt only lets
+// someone check or retry an existing request. It cannot start one.
+function receiptFor(authId, secret = process.env.ENCRYPTION_KEY) {
+  if (!/^[a-f0-9]{64}$/i.test(secret || '')) return null;
+  return createHmac('sha256', Buffer.from(secret, 'hex'))
+    .update('florrie/account-deletion/receipt/v1\0').update(authId).digest('base64url');
+}
+
+export function createAccountDeletionService({ store, operations, encode = encrypt, decode = decrypt, receiptSecret }) {
   return {
+    async prepareReceipt(user) {
+      const row = await store.find(user.id);
+      if (row?.snapshot_encrypted) return decode(row.snapshot_encrypted).status_token;
+      const receipt = receiptFor(user.id, receiptSecret);
+      if (!receipt || (row && row.status_token_hash !== hashToken(receipt))) throw new Error('Receipt unavailable');
+      return receipt;
+    },
     status: async user => { const row = await store.find(user.id); return row ? deletionView(row) : null; },
     publicStatus: async token => { const row = await store.findByToken(token); return row ? deletionView(row) : null; },
     async retryByToken(token) {
@@ -176,15 +192,20 @@ export function createAccountDeletionService({ store, operations, encode = encry
       if (!row) return null;
       return row.status === 'completed' ? deletionView(row) : processDeletion(row.id,{store,operations,decode,encode});
     },
-    async request(user) {
+    async request(user, preparedReceipt) {
       let row = await store.find(user.id);
+      const issued = receiptFor(user.id, receiptSecret);
+      if (preparedReceipt !== undefined && (typeof preparedReceipt !== 'string' ||
+        !(row ? row.status_token_hash === hashToken(preparedReceipt) : issued && issued === preparedReceipt))) {
+        throw Object.assign(new Error('Refresh the deletion receipt'), { code: 'deletion_receipt_changed' });
+      }
       if (!row) {
         const profile = await store.profile(user.id);
         if (!profile) throw new Error('Account profile is unavailable');
         // Leave the artist signed in if an obligation needs their attention.
         // This check precedes the durable intent, whose trigger freezes access.
         await operations.preflight(profile);
-        const statusToken = randomBytes(32).toString('base64url');
+        const statusToken = issued || randomBytes(32).toString('base64url');
         const payload = { auth_id: user.id, beautician_id: profile.id, status_token_hash: hashToken(statusToken), billing_reference_hashes: deletionReferenceHashes(profile), snapshot_encrypted: encode({ ...deletionSnapshot(profile,user), status_token: statusToken }) };
         try { row = await store.create(payload); }
         catch (err) { if (err.code !== '23505') throw err; row = await store.find(user.id); if (!row) throw err; }

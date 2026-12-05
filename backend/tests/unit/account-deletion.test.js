@@ -303,3 +303,21 @@ it('preserves an SMS-only channel and requires provider cleanup before completio
  expect(snapshot.sms_channel_id).toBe('channel-owned');
  await expect(createDeletionOperations({}, {stripe:null}).providers.sms(snapshot)).rejects.toBeInstanceOf(CleanupReviewRequired);
 });
+
+it('can recover after a lost DELETE response on another server without creating another job', async () => {
+ const server = () => createAccountDeletionService({store,operations,encode:JSON.stringify,decode:JSON.parse,receiptSecret:'ab'.repeat(32)});
+ const receipt = await server().prepareReceipt(user);
+ expect(receipt).toMatch(/^[A-Za-z0-9_-]{43}$/);
+ expect(await server().publicStatus(receipt)).toBeNull();
+ expect(await server().retryByToken(receipt)).toBeNull();
+ expect(row).toBeNull();
+ const other = await server().prepareReceipt({id:'another-owner'});
+ expect(other).not.toBe(receipt);
+ await expect(server().request(user,other)).rejects.toMatchObject({code:'deletion_receipt_changed'});
+ expect(row).toBeNull();
+ await server().request(user,receipt);
+ expect((await server().publicStatus(receipt)).completed).toBe(true);
+ expect((await server().retryByToken(receipt)).completed).toBe(true);
+ expect(await server().publicStatus(other)).toBeNull();
+ expect(operations.auth).toHaveBeenCalledTimes(1);
+});

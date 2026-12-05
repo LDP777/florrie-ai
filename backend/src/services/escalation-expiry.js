@@ -26,8 +26,7 @@
  *
  * TWO RULES, and the first is the one that is unambiguously right:
  *
- *   MOVED ON  — something went out to that client after the escalation. The
- *               conversation continued; whatever this was, it is handled.
+ *   MOVED ON  — a reply went out in the same conversation after the escalation.
  *   TOO OLD   — past the window. Sending the draft now would be worse than
  *               not sending it, which is exactly the test outbound-expiry
  *               uses for a gap offer that names a slot.
@@ -47,22 +46,27 @@ export const ESCALATION_WINDOW_DAYS = 7;
 export const escalationCutoff = (now = Date.now()) =>
   new Date(now - ESCALATION_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
-/**
- * Which of these escalations has the thread already moved past?
- *
- * Pure, so the rule can be tested without a database. `lastOutboundByClient`
- * is the most recent outbound timestamp per client id.
- */
-export function movedOn(escalations, lastOutboundByClient) {
-  return (escalations || []).filter((m) => {
-    // Florrie's acknowledgement does not settle the requested diary change.
-    // Keep it open for an explicit resolution, rather than closing it because
-    // any later message (including that acknowledgement) exists.
-    if (String(m.escalated_reason || '').startsWith('appointment_change:')) return false;
-    if (!m.client_id) return false;
-    const last = lastOutboundByClient[m.client_id];
-    return !!last && last > m.created_at;
-  });
+const thread = row => row.beautician_id && row.client_id && row.channel
+  ? JSON.stringify([row.beautician_id, row.client_id, row.channel]) : null;
+
+// A reminder, a failed send or a reply in a different inbox cannot establish
+// that somebody answered this enquiry. Instagram owner echoes can have no
+// send_status, so also accept those when the author is known.
+export function movedOn(escalations, outbound) {
+  const latest = new Map();
+  for (const row of outbound || []) {
+    const key = thread(row);
+    if (!key || row.direction !== 'outbound' || !['human', 'ai_edited', 'ai'].includes(row.authored_by)) continue;
+    const sent = row.send_status
+      ? ['sent', 'delivered', 'read'].includes(row.send_status)
+      : Boolean(row.external_message_id || row.whatsapp_message_id);
+    if (!sent) continue;
+    const time = Date.parse(row.created_at);
+    if (time > (latest.get(key) ?? 0)) latest.set(key, time);
+  }
+  return (escalations || []).filter(row =>
+    !String(row.escalated_reason || '').startsWith('appointment_change:') &&
+    latest.get(thread(row)) > Date.parse(row.created_at));
 }
 
 export async function expireStaleEscalations() {
@@ -76,7 +80,7 @@ export async function expireStaleEscalations() {
     // by rule 2 anyway, and this keeps the query small.
     const { data: open, error: openErr } = await supabase
       .from('messages')
-      .select('id, client_id, created_at, escalated_reason')
+      .select('id, beautician_id, client_id, channel, created_at, escalated_reason')
       .eq('direction', 'inbound')
       .eq('escalated', true)
       .eq('resolved', false)
@@ -87,11 +91,11 @@ export async function expireStaleEscalations() {
       logger.warn({ err: openErr }, 'escalation expiry: could not read open escalations');
     } else if (open?.length) {
       const clientIds = [...new Set(open.map(m => m.client_id).filter(Boolean))];
-      const lastOutbound = {};
+      let replies = [];
       if (clientIds.length) {
         const { data: outs, error: outErr } = await supabase
           .from('messages')
-          .select('client_id, created_at')
+          .select('beautician_id, client_id, channel, created_at, direction, authored_by, send_status, external_message_id, whatsapp_message_id')
           .eq('direction', 'outbound')
           .in('client_id', clientIds)
           .gte('created_at', cutoff)
@@ -100,18 +104,15 @@ export async function expireStaleEscalations() {
         // An unreadable outbound history means we cannot prove a thread moved
         // on. Prove nothing, close nothing — rule 2 still runs.
         if (outErr) logger.warn({ err: outErr }, 'escalation expiry: could not read outbound history');
-        for (const o of outs || []) {
-          if (!lastOutbound[o.client_id] || o.created_at > lastOutbound[o.client_id]) {
-            lastOutbound[o.client_id] = o.created_at;
-          }
-        }
+        else replies = outs || [];
       }
 
-      const done = movedOn(open, lastOutbound);
+      const done = movedOn(open, replies);
       if (done.length) {
         const { error: upErr } = await supabase
           .from('messages')
           .update({ resolved: true, resolved_at: new Date().toISOString(), escalated_reason: 'thread_moved_on' })
+          .eq('resolved', false).eq('escalated', true).eq('direction', 'inbound')
           .in('id', done.map(m => m.id));
         if (upErr) logger.warn({ err: upErr }, 'escalation expiry: moved-on update failed');
         else movedOnCount = done.length;

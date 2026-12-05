@@ -10,7 +10,7 @@ const sensitiveFields = [
   'phone', 'email', 'name', 'first_name', 'last_name', 'client_name',
   'from', 'to', 'recipient', 'password', 'new_password', 'password_hash',
   'token', 'code', 'pin', 'otp', 'access_token', 'refresh_token', 'id_token',
-  'authorization_code', 'identity_token', 'nonce', 'token_encrypted', 'private_key',
+  'status_token', 'x-deletion-token', 'authorization_code', 'identity_token', 'nonce', 'token_encrypted', 'private_key',
   'authorization', 'cookie', 'set-cookie', 'client_secret', 'api_key',
   'service_role_key', 'signing_secret', 'encryption_key',
   'body', 'rawBody', 'message_content', 'consultation_answers', 'signature_data',

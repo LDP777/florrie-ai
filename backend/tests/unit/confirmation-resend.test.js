@@ -169,7 +169,7 @@ vi.mock('@anthropic-ai/sdk', () => ({
       this.messages = {
         create: async ({ system, tool_choice, messages }) => {
           if (/intent classifier/i.test(system)) {
-            return { content: [{ text: JSON.stringify({ ...script.classification, participation: { decision: 'service', evidence: messages.at(-1).content.slice(0, 500) } }) }] };
+            return { content: [{ text: JSON.stringify({ ...script.classification, participation: { decision: 'service', evidence: '#1' } }) }] };
           }
           promptsSeen.push(system);
           if (tool_choice?.name === 'select_menu_treatments' && script.menu) return { content: [{ type: 'tool_use', name: 'select_menu_treatments', input: script.menu }] };

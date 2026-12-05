@@ -1,3 +1,4 @@
+import { savedDeletionReceipt } from '../lib/deletion-receipt.js';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { rememberFounderReturn } from '../lib/founder-return.js';
@@ -530,6 +531,9 @@ export default function Login({ supabase, initialMode, allowSignup = false, retu
           </p>
         </>
       )}
+      {savedDeletionReceipt() && <p style={styles.legalNote}>
+        <a href="/account-deletion" style={styles.legalLink}>Check account deletion</a>
+      </p>}
     </div>
   );
 }

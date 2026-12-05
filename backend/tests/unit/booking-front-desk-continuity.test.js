@@ -48,11 +48,11 @@ vi.mock('../../src/config.js', () => ({ supabase: { from: builder } }));
 vi.mock('@anthropic-ai/sdk', () => ({ default: class {
   constructor() { this.messages = { create: async request => {
     fixture.modelCalls.push(request);
-    if (request.output_config) {
+    if (request.output_config && !/intent classifier/i.test(request.system)) {
       if (fixture.onInterpret) fixture.onInterpret();
       return {stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify(fixture.interpretation)}]};
     }
-    if (/intent classifier/i.test(request.system)) return { content: [{ text: JSON.stringify({ intent: fixture.intent, confidence: 0.99, extracted: {}, participation: { decision: 'service', evidence: fixture.db.messages.at(-1)?.content || '' } }) }] };
+    if (/intent classifier/i.test(request.system)) return { content: [{ text: JSON.stringify({ intent: fixture.intent, confidence: 0.99, extracted: {}, participation: { decision: 'service', evidence: '#1' } }) }] };
     return { content: [{ type: 'text', text: 'Amazing, which treatment you thinking xxx' }] };
   } }; }
 } }));
@@ -497,7 +497,7 @@ describe('interpreting a reply to verified times', () => {
     expect(result.response).toMatch(/6.15pm/);
     expect(result.response).toContain('£35');
     expect(fixture.db.appointments || []).toEqual([]);
-    const request = fixture.modelCalls.find((r) => r.output_config);
+    const request = fixture.modelCalls.find((r) => r.output_config && !/intent classifier/i.test(r.system));
     expect(request.model).toBe('claude-haiku-5-5');
     expect(JSON.stringify(request)).not.toContain(client.email);
     vi.setSystemTime(+NOW + 2000);

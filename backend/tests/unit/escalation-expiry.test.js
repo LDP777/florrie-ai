@@ -54,10 +54,11 @@ const { expireStaleEscalations, movedOn, escalationCutoff, ESCALATION_WINDOW_DAY
 const daysAgo = (n) => new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString();
 
 const escalation = (id, days, clientId = 'c1') => ({
-  id, client_id: clientId, direction: 'inbound', escalated: true, resolved: false,
+  id, beautician_id: 's1', channel: 'instagram', client_id: clientId, direction: 'inbound', escalated: true, resolved: false,
   created_at: daysAgo(days),
 });
 const outbound = (days, clientId = 'c1') => ({
+  beautician_id: 's1', channel: 'instagram', authored_by: 'human', send_status: 'sent',
   id: `o${Math.random()}`, client_id: clientId, direction: 'outbound', created_at: daysAgo(days),
 });
 
@@ -77,28 +78,41 @@ describe('the window', () => {
 describe('a thread that moved on', () => {
   it('is closed when something went out afterwards', () => {
     const esc = [escalation('m1', 3)];
-    expect(movedOn(esc, { c1: daysAgo(2) })).toHaveLength(1);
+    expect(movedOn(esc, [outbound(2)])).toHaveLength(1);
   });
 
   it('is left alone when the only outbound came BEFORE it', () => {
     // The confirmation that started the conversation is not an answer to it.
-    expect(movedOn([escalation('m1', 3)], { c1: daysAgo(4) })).toHaveLength(0);
+    expect(movedOn([escalation('m1', 3)], [outbound(4)])).toHaveLength(0);
   });
 
   it('is left alone when nothing went out at all', () => {
-    expect(movedOn([escalation('m1', 3)], {})).toHaveLength(0);
+    expect(movedOn([escalation('m1', 3)], [])).toHaveLength(0);
   });
 
   it('does not confuse one client with another', () => {
-    expect(movedOn([escalation('m1', 3, 'c1')], { c2: daysAgo(1) })).toHaveLength(0);
+    expect(movedOn([escalation('m1', 3, 'c1')], [outbound(1, 'c2')])).toHaveLength(0);
   });
 
   it('ignores a row with no client', () => {
-    expect(movedOn([escalation('m1', 3, null)], { null: daysAgo(1) })).toHaveLength(0);
+    expect(movedOn([escalation('m1', 3, null)], [outbound(1, null)])).toHaveLength(0);
   });
 });
 
 describe('the sweep', () => {
+  it.each([
+    { channel: 'sms' }, { beautician_id: 'other' }, { authored_by: 'template' },
+    { send_status: 'failed' }, { send_status: 'pending' }, { send_status: null },
+  ])('keeps an enquiry visible without a sent reply in this thread %o', async change => {
+    db.messages = [escalation('m1', 1), { ...outbound(0), ...change }];
+    await expireStaleEscalations();
+    expect(db.messages[0].resolved).toBe(false);
+  });
+  it('recognises a direct Instagram reply recorded from an owner echo', async () => {
+    db.messages = [escalation('m1', 1), { ...outbound(0), send_status: null, external_message_id: 'echo' }];
+    await expireStaleEscalations();
+    expect(db.messages[0].resolved).toBe(true);
+  });
   it('keeps a short-notice request open after Florrie acknowledges it', async () => {
     db.messages = [
       { ...escalation('change', 1), escalated_reason: 'appointment_change:short_notice' },

@@ -6,6 +6,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useBeautician, updateRow, supabase } from '../lib/supabase.js';
 import { useTheme } from '../lib/theme.jsx';
 import { API_BASE } from '../lib/config.js';
+import { rememberDeletionReceipt, forgetDeletionReceipt } from '../lib/deletion-receipt.js';
 import { isNativeApp } from '../lib/platform.js';
 import { startInstagramConnection } from '../lib/instagram-connect.js';
 import { startGoogleCalendarConnection, createGoogleCalendarReturnCheck } from '../lib/google-calendar-connect.js';
@@ -270,21 +271,38 @@ export default function Settings({ onLogout }) {
     if (!window.confirm('Delete your Florrie account?\n\nThis starts permanent removal of your business data and cancellation of your Florrie billing. Provider cleanup may need review before deletion is complete. This cannot be undone.')) return;
     if (window.prompt('This is permanent. Type DELETE to confirm.') !== 'DELETE') return;
     setDeletingAccount(true);
+    let requested = false;
     try {
       const token = (await supabase.auth.getSession()).data.session?.access_token;
-      const res = await fetch(`${API_BASE}/api/auth/account`, {
-        method: 'DELETE',
-        body: JSON.stringify({ confirm: 'DELETE' }),
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      if (!token) throw new Error('Sign in again');
+      const url = `${API_BASE}/api/auth/account`;
+      const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+      // Freezing the account signs this phone out. Keep its receipt before
+      // submitting so a dropped response cannot strand the owner.
+      const prepared = await fetch(`${url}/deletion-receipt`, { method: 'POST', headers });
+      if (!prepared.ok) throw new Error('Receipt unavailable');
+      const { status_token: receipt } = await prepared.json();
+      const saved = rememberDeletionReceipt(receipt);
+      if (!saved && !window.confirm('This device cannot save your deletion receipt. You can still delete your account and contact hello@florrie.ai for progress. Continue?')) return;
+      requested = true;
+      const res = await fetch(url, {
+        method: 'DELETE', body: JSON.stringify({ confirm: 'DELETE' }),
+        headers: { ...headers, 'X-Deletion-Token': receipt },
       });
       const body = await res.json();
-      if (!res.ok || !body.deletion) throw new Error('Deletion was not confirmed');
-      if (body.deletion.status_token) {
-        try { localStorage.setItem('florrie_deletion_status_token', body.deletion.status_token); } catch { /* authenticated status remains available */ }
+      if (res.status === 409 && ['voucher_credit_outstanding', 'deletion_receipt_changed'].includes(body.code)) {
+        forgetDeletionReceipt(receipt);
+        window.alert(body.code === 'voucher_credit_outstanding'
+          ? 'Resolve or refund outstanding online vouchers before deleting your account.'
+          : 'Please try again to get a fresh deletion receipt.');
+        return;
       }
+      if (!res.ok || !body.deletion) throw new Error('Check the saved request');
+      if (body.deletion.status_token) rememberDeletionReceipt(body.deletion.status_token);
       window.location.assign('/account-deletion');
     } catch {
-      window.alert('Deletion is not confirmed. Try again to resume any saved request, or contact hello@florrie.ai.');
+      if (requested) window.location.assign('/account-deletion');
+      else window.alert('Deletion hasn’t started. Check your connection and sign in again, or contact hello@florrie.ai.');
     } finally { setDeletingAccount(false); }
   }
 

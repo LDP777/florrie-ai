@@ -17,10 +17,12 @@ try{
   const base=window.fetch;window.__statusHeaders=[];
   window.fetch=(url,opts={})=>{
    if(String(url).includes('/api/auth/account')){
+    if(String(url).endsWith('/deletion-receipt'))return Promise.resolve(Response.json({status_token:'a'.repeat(43)}));
     if(opts.method==='DELETE'){
+     if(localStorage.getItem('florrie_deletion_status_token')!=='a'.repeat(43)||opts.headers['X-Deletion-Token']!=='a'.repeat(43))throw new Error('Missing saved receipt');
      if(JSON.parse(opts.body).confirm!=='DELETE')throw new Error('Deletion confirmation missing');
      localStorage.setItem('audit_deletion_requested','true');
-     return Promise.resolve(new Response(JSON.stringify({success:false,deletion:{id:'deletion-test',status:'pending',completed:false,status_token:'a'.repeat(43),message:'Your cleanup request is saved.'}}),{status:202}));
+     return Promise.reject(new TypeError('Connection dropped after the server accepted deletion'));
     }
     window.__statusHeaders.push(opts.headers);
     return Promise.resolve(new Response(JSON.stringify(window.__failStatus?{error:'Synthetic read failure'}:{deletion:{id:'deletion-test',status:window.__completed?'completed':'pending',completed:!!window.__completed,message:window.__completed?'Account deletion is complete.':'Your cleanup request is saved.'}}),{status:window.__failStatus?503:200}));
@@ -35,7 +37,12 @@ try{
  await page.waitForURL('**/account-deletion');
  await page.getByText('Your cleanup request is saved.',{exact:true}).waitFor();
  assert.equal(await page.getByRole('heading',{name:'Account deleted',exact:true}).count(),0);
+ assert.equal(await page.evaluate(()=>localStorage.getItem('audit_deletion_requested')),'true');
  assert.equal(await page.evaluate(()=>window.__statusHeaders[0]['X-Deletion-Token']),'a'.repeat(43));
+ await page.reload();
+ await page.getByText('Your cleanup request is saved.',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Retry cleanup',exact:true}).click();
+ await page.waitForFunction(()=>window.__statusHeaders.length>=2);
  await page.evaluate(()=>{window.__failStatus=true;});
  await page.getByRole('button',{name:'Check progress',exact:true}).click();
  await page.getByRole('alert').waitFor();
@@ -44,6 +51,6 @@ try{
  await page.getByRole('button',{name:'Check progress',exact:true}).click();
  await page.getByRole('heading',{name:'Account deleted',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
- console.log('PASS: confirmed Settings request shows pending, survives navigation with scoped recovery token, retains errors, and only displays deleted after confirmed completion');
+ console.log('PASS: lost deletion response recovers after reload, retries using only the saved receipt, retains errors, and only displays deleted after confirmed completion');
  await ctx.close();
 }finally{await browser.close();server.close();}

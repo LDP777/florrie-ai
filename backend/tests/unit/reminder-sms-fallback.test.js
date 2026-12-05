@@ -1,6 +1,8 @@
 import { beforeAll, beforeEach, afterAll, describe, it, expect, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
+import { checkSmsDeliveries, sendTrackedSmsWorks } from '../../src/services/sms-deliveries.js';
+import { getSmsWorksReport, postSmsWorks } from '../../src/services/sms-works.js';
 import { reminderDb } from '../helpers/reminder-db.js';
 
 let pg, db;
@@ -29,9 +31,11 @@ beforeAll(async () => {
     CREATE TABLE appointments(id uuid PRIMARY KEY,beautician_id uuid,client_id uuid,starts_at timestamptz,status text);
     CREATE TABLE ai_actions(id uuid PRIMARY KEY,beautician_id uuid,client_id uuid,appointment_id uuid,
       action_type text,digital_employee text,outcome text CHECK(outcome IN ('success','pending','failed','escalated')),summary text,details jsonb);
+    CREATE TABLE messages(id uuid PRIMARY KEY,beautician_id uuid,channel text,direction text,external_message_id text,send_status text,delivered_at timestamptz);
     GRANT SELECT ON appointments TO service_role;`);
   await pg.exec(migration);
   await pg.exec(migration);
+  await pg.exec(readFileSync(new URL('../../../supabase/migrations/20261128233928_sms_provider_deliveries.sql', import.meta.url), 'utf8'));
 }, 30000);
 afterAll(async () => { await pg.close(); });
 beforeEach(async () => {
@@ -46,6 +50,40 @@ beforeEach(async () => {
 });
 
 describe('WhatsApp reminder to SMS', () => {
+  it.each(['DELIVERED', 'UNDELIVERABLE'])('follows one failed WhatsApp through SMS Works and a checked %s receipt', async status => {
+    const env = { SMS_WORKS_JWT: 'fictional', SMS_WORKS_LIVE_ENABLED: 'true' };
+    const posts = [];
+    const request = async (url, init) => {
+      if (init.method === 'POST') {
+        expect(url).toBe('https://api.thesmsworks.co.uk/v1/message/send');
+        posts.push(JSON.parse(init.body));
+        return Response.json({ messageid: 'sms-test-1', status: 'SENT' });
+      }
+      expect(url).toBe('https://api.thesmsworks.co.uk/v1/messages/sms-test-1');
+      return Response.json({ messageid: 'sms-test-1', destination: posts[0].destination, tag: posts[0].tag, status });
+    };
+    const send = ({ to, body, beauticianId, messageType }) =>
+      sendTrackedSmsWorks({ phone: to, body, owner: beauticianId, messageType },
+        { db, send: args => postSmsWorks(args, { env, request }) });
+    await sendTrackedReminder(opts({sendSms: send}));
+    await processReminderSmsFallbacks(send);
+    expect(posts).toHaveLength(0);
+    await received('failed');
+    await Promise.all([processReminderSmsFallbacks(send), processReminderSmsFallbacks(send, ['wamid.1'])]);
+    await received('failed');
+    await processReminderSmsFallbacks(send);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ destination: PHONE.slice(1), content: opts().body, ai: false });
+    expect(await activities()).toMatchObject([{ outcome: 'pending' }]);
+    const poll = () => checkSmsDeliveries({ db, env, report: id => getSmsWorksReport(id, { env, request }) });
+    await poll();
+    await poll();
+    const delivered = status === 'DELIVERED';
+    expect(await activities()).toMatchObject([{ outcome: delivered ? 'success' : 'failed',
+      details: { delivery_status: delivered ? 'delivered' : 'failed' } }]);
+    expect(posts).toHaveLength(1);
+  });
+
   it('falls back immediately on WhatsApp rejection, once, with the full booking link', async () => {
     const result = await sendTrackedReminder(opts({sendWhatsApp: async () => null}));
     expect(result.channel).toBe('sms'); expect(sms).toHaveBeenCalledTimes(1);

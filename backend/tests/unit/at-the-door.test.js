@@ -175,7 +175,7 @@ vi.mock('@anthropic-ai/sdk', () => ({
         create: async ({ system, messages }) => {
           if (/intent classifier/i.test(system)) {
             timeline.push('model:classify');
-            return { content: [{ text: JSON.stringify({ ...script.classification, participation: { decision: 'service', evidence: messages.at(-1).content.slice(0, 500) } }) }] };
+            return { content: [{ text: JSON.stringify({ ...script.classification, participation: { decision: 'service', evidence: '#1' } }) }] };
           }
           if (/evaluating how well a generated response matches/i.test(system)) {
             return { content: [{ text: '0.9' }] };

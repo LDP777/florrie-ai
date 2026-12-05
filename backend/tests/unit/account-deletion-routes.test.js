@@ -1,6 +1,6 @@
 import { describe,it,expect,vi,beforeAll,afterAll,beforeEach } from 'vitest';
 import express from 'express';
-const fake=vi.hoisted(()=>({ request:vi.fn(),status:vi.fn(),publicStatus:vi.fn(),retryByToken:vi.fn(),createUser:vi.fn(),from:vi.fn() }));
+const fake=vi.hoisted(()=>({ prepareReceipt:vi.fn(),request:vi.fn(),status:vi.fn(),publicStatus:vi.fn(),retryByToken:vi.fn(),createUser:vi.fn(),from:vi.fn() }));
 vi.mock('../../src/services/account-deletion.js',()=>({accountDeletion:fake}));
 vi.mock('../../src/config.js',()=>({supabase:{from:fake.from,auth:{admin:{createUser:fake.createUser}}},supabaseAnon:{auth:{getUser:async token=>token==='owner-token'?{data:{user:{id:'owner-id'}}}:{error:{message:'invalid'}}}}}));
 vi.mock('../../src/services/email-sequences.js',()=>({triggerSequence:vi.fn()}));
@@ -67,4 +67,14 @@ describe('truthful account endpoints',()=>{
   fake.retryByToken.mockResolvedValue(null);
   expect((await call('/account/deletion-status/retry',{method:'POST',headers:{'X-Deletion-Token':'c'.repeat(43)}})).status).toBe(404);
  });
+});
+
+it('only the signed-in owner can prepare a receipt, without starting deletion',async()=>{
+ fake.prepareReceipt.mockResolvedValue('a'.repeat(43));
+ expect((await call('/account/deletion-receipt',{method:'POST',headers:{authorization:''}})).status).toBe(401);
+ const r=await call('/account/deletion-receipt',{method:'POST',body:JSON.stringify({auth_id:'other'})});
+ expect(r.headers.get('cache-control')).toBe('no-store');
+ expect((await r.json()).status_token).toBe('a'.repeat(43));
+ expect(fake.prepareReceipt).toHaveBeenCalledWith({id:'owner-id'});
+ expect(fake.request).not.toHaveBeenCalled();
 });

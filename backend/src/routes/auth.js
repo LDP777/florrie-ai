@@ -239,16 +239,25 @@ router.get('/account', accountIdentity, async (req, res) => {
   catch { res.status(503).json({ error: 'Could not read deletion progress. Try again.' }); }
 });
 
+router.post('/account/deletion-receipt', accountIdentity, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try { res.json({ status_token: await accountDeletion.prepareReceipt(req.user) }); }
+  catch { res.status(503).json({ error: 'Could not prepare the deletion receipt. Please try again.' }); }
+});
+
 router.delete('/account', accountIdentity, async (req, res) => {
   res.set('Cache-Control','no-store');
   if (req.body?.confirm !== 'DELETE') return res.status(400).json({ error: 'Confirm permanent account deletion.' });
   try {
-    const deletion = await accountDeletion.request(req.user);
+    const receipt = req.get('X-Deletion-Token');
+    const deletion = receipt === undefined ? await accountDeletion.request(req.user) : await accountDeletion.request(req.user, receipt);
     res.status(deletion.completed ? 200 : 202).json({ success: deletion.completed, deletion });
   } catch (err) {
+    if (err?.code === 'deletion_receipt_changed') return res.status(409).json({ code: err.code,
+      error: 'Please start deletion again to get a fresh receipt.' });
     if (err?.code === 'voucher_credit_outstanding') return res.status(409).json({ code: err.code,
       error: 'Refund or resolve your remaining online vouchers before deleting your account.' });
-    logger.error({ err }, 'account deletion remains unconfirmed');
+    logger.error('Account deletion remains unconfirmed');
     res.status(503).json({ error: 'Could not confirm deletion progress. No completion is being claimed. Try again.' });
   }
 });
