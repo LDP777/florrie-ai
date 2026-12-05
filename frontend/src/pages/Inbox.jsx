@@ -1124,6 +1124,13 @@ function Conversation({ clientId, onBack, onSent, embedded = false }) {
   const location = useLocation();
   const insertedDraft = useRef(null);
   const [linksOpen,setLinksOpen]=useState(location.state?.reviewProfile===true);
+  const [linkRefresh,setLinkRefresh]=useState(0);
+  const [bookingCheck,setBookingCheck]=useState('');
+  const bookingRequest=useRef(null);
+  useEffect(()=>{
+    setBookingCheck('');
+    return ()=>{bookingRequest.current?.abort();bookingRequest.current=null;};
+  },[clientId,hidden]);
   const [state, setState] = useState({ status: 'loading' });
   const [composer, setComposer] = useState('');
   const [channel, setChannel] = useState(null);
@@ -1273,6 +1280,37 @@ function Conversation({ clientId, onBack, onSent, embedded = false }) {
   }
 
   const { client, messages = [], meta = null, drafts = [] } = state;
+
+  // A chat may have a separate verified booking record. Recheck on each tap,
+  // including after unlinking on another device. Never guess from a name.
+  async function openBooking(expectedClient = null, seenVisit = null) {
+    if (!client || client.id !== clientId || bookingRequest.current) return;
+    const open = (id,name) => navigate('/calendar/week',{state:{bookClient:{id,name}}});
+    if (!client.has_instagram) return open(client.id,fullName);
+    if (hidden) return;
+    const controller=new AbortController();
+    bookingRequest.current=controller;
+    setBookingCheck('checking');
+    try {
+      const {link}=await authFetch('/api/salon-links/'+encodeURIComponent(clientId),{signal:controller.signal,cache:'no-store'});
+      if (controller.signal.aborted) return;
+      const verified=link?.state==='linked' && link.client;
+      if (link===undefined || (link?.state==='linked' && !verified)) throw new Error('Missing record');
+      if ((expectedClient && verified!==expectedClient) || link?.state==='review' || (verified && link.next && (!seenVisit || link.next.id!==seenVisit))) {
+        setLinksOpen(true);
+        setLinkRefresh(n=>n+1);
+        setBookingCheck('');
+        return;
+      }
+      setBookingCheck('');
+      if (verified) open(link.client,link.name);
+      else open(client.id,fullName);
+    } catch {
+      if (!controller.signal.aborted) setBookingCheck('error');
+    } finally {
+      if (bookingRequest.current===controller) bookingRequest.current=null;
+    }
+  }
   const holdExplanation = explainHold(state.handoff?.reason, 'They have asked a question. Read the latest messages before replying.');
   const handoffExplanation = holdExplanation === state.handoff?.reason ? 'Florrie held this for you. Read the latest messages before replying.' : holdExplanation;
   const storedName = [client?.first_name, client?.last_name].filter(Boolean).join(' ');
@@ -1358,10 +1396,11 @@ function Conversation({ clientId, onBack, onSent, embedded = false }) {
         meta={meta}
         initialAutonomy={client?.messaging_autonomy ?? null}
         links={!hidden && (client?.has_instagram || messages.some(m=>m.direction==='inbound' && m.id))}
+        book={client?.has_instagram && hidden ? null : openBooking} bookingCheck={bookingCheck}
         linksOpen={linksOpen} toggleLinks={()=>setLinksOpen(v=>!v)}
       />
 
-      {!hidden && client?.id===clientId && <ConversationContext open={linksOpen} setOpen={setLinksOpen} key={clientId} client={client} messages={messages} channel={channel} request={authFetch}
+      {!hidden && client?.id===clientId && <ConversationContext book={openBooking} checking={bookingCheck==='checking'} open={linksOpen} setOpen={setLinksOpen} key={clientId+':'+linkRefresh} client={client} messages={messages} channel={channel} request={authFetch}
         onDraft={text=>{setComposer(old=>old.trim()?old+'\n\n'+text:text);setDraftOrigin(null);composerRef.current?.focus();}}/>}
       <div className="fl-chat-history" ref={scrollerRef} style={S.scroller}>
         {messages.length === 0 && (
@@ -1616,7 +1655,7 @@ function nextApptLabel(iso) {
   return `${wd}, ${iso.slice(11, 16)}`;
 }
 
-function ConvoHeader({ links, linksOpen, toggleLinks, onBack, embedded, clientName, navigate, clientId, channel = null, meta = null, initialAutonomy = null, handle = null }) {
+function ConvoHeader({ book, bookingCheck, links, linksOpen, toggleLinks, onBack, embedded, clientName, navigate, clientId, channel = null, meta = null, initialAutonomy = null, handle = null }) {
   const { hidden } = useClientPrivacy();
   // Keep the next useful detail beside the name. Full visit history is in Profile.
   const visitSummary = meta?.next_appointment_at
@@ -1650,18 +1689,19 @@ function ConvoHeader({ links, linksOpen, toggleLinks, onBack, embedded, clientNa
           </button>
         )}
       </div>
-      {clientId && meta && !meta.next_appointment_at && (
+      {book && clientId && meta && !meta.next_appointment_at && (
         <div style={S.headerActions}>
           <button
             type="button"
-            onClick={() => navigate('/calendar/week', { state: { bookClient: { id: clientId, name: clientName } } })}
+            disabled={bookingCheck==='checking'} onClick={() => book()}
             style={S.bookChip}
           >
             <Icon name={iconName('event')} size={15} inline />
-            Book her in
+            {bookingCheck==='checking' ? 'Checking…' : 'Book her in'}
           </button>
         </div>
       )}
+      {bookingCheck==='error' && <span role="alert">Couldn’t check the booking record. Tap again to retry.</span>}
       {clientId && (channel === 'email' ? (
         hidden ? <PrivateSection placeholder="Client controls hidden" /> :
           <div className="fl-chat-settings fl-chat-email-settings" style={S.controlsWrap}>

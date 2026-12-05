@@ -239,7 +239,7 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
     const prep=latest && ['queued','running','failed'].includes(latest.status)?latest:null;
     return {posts_to_check:check,coming_up:coming,reel_plans:visible.filter(p=>p.kind==='reel_plan'),preparation:prep,
       results_summary:{...report.total,activity:report.activity,winner:report.winner},connections:links,ideas:contentIdeas(ctx),counts:{total:ctx.posts.length,posts_to_check:check.length,coming_up:coming.length,
-        photos:ctx.photos.filter(p=>p.treatment_id && validConsent(p,ctx)).length,offers:ctx.offers.filter(p=>offerLive(p,now())).length,voice_rules:ctx.rules.length}};
+        saved_photos:ctx.photos.length,photos:ctx.photos.filter(p=>p.treatment_id && validConsent(p,ctx)).length,offers:ctx.offers.filter(p=>offerLive(p,now())).length,voice_rules:ctx.rules.length}};
   }
   async function preparation(owner,id) {
     const row=await checked(db.from('content_preparations').select('*').eq('id',id).eq('beautician_id',owner).maybeSingle());
@@ -458,8 +458,19 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
     } else throw contentError('Choose a supported post action.',400);
     return {post:publicPost(post,await connections(owner))};
   }
+  // Opening a private photo must still work if diary slots, offers or post
+  // planning are unavailable. Keep the same live consent check as publishing.
+  async function gallery(owner) {
+    const [photos,treatments,clients,consents]=await Promise.all([
+      rows('content_posts',owner,q=>q.eq('post_type','gallery').is('deleted_at',null).order('created_at',{ascending:false})),
+      rows('treatments',owner,q=>q.order('id'),'id,name,is_active'),
+      rows('clients',owner,q=>q.order('id'),'id,first_name,last_name'),
+      rows('photo_consents',owner,q=>q.order('id'),'id,client_id,status,revoked_at,expires_at,permitted_uses'),
+    ]);
+    return {photos,treatments,clients,consents,now:now()};
+  }
   async function photos(owner) {
-    const ctx=await context(owner);
+    const ctx=await gallery(owner);
     return {photos:ctx.photos.map(p=>({...p,permission_status:validConsent(p,ctx)?p.permission_status:p.permission_status==='no_client'?'pending':p.permission_status==='granted'?'withdrawn':p.permission_status})),
       treatments:ctx.treatments.filter(t=>t.is_active).map(({id,name})=>({id,name})),clients:ctx.clients.map(({id,first_name,last_name})=>({id,first_name,last_name}))};
   }
@@ -469,7 +480,7 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
     catch { throw contentError('Upload this photo to your salon first.',400); }
   }
   async function savePhoto(owner,input) {
-    const ctx=await context(owner),existing=input.id?ctx.photos.find(p=>p.id===input.id):null;
+    const ctx=await gallery(owner),existing=input.id?ctx.photos.find(p=>p.id===input.id):null;
     if(input.id && !existing) throw contentError('This photo could not be found.',404);
     if(input.treatment_id!=null && !ctx.treatments.some(t=>t.id===input.treatment_id)) throw contentError('Choose a treatment from your price list.',400);
     if(input.client_id!=null && !ctx.clients.some(c=>c.id===input.client_id)) throw contentError('Choose one of your clients.',400);

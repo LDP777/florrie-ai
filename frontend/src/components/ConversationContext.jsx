@@ -31,7 +31,7 @@ export function LinkedConversation({ clientId }) {
   ) : null;
 }
 
-export default function ConversationContext({ client, channel, messages, request, onDraft, open, setOpen }) {
+export default function ConversationContext({ book, checking, client, channel, messages, request, onDraft, open, setOpen }) {
   const base = '/api/salon-links/' + encodeURIComponent(client.id);
   const active = useRef(false),
     saving = useRef(false);
@@ -173,9 +173,9 @@ export default function ConversationContext({ client, channel, messages, request
                       {link.next.payment ? ' · ' + link.next.payment : ''} →
                     </Link>
                   )}
-                  <Link to="/clients" state={{ clientId: link.client }}>
-                    Open client profile →
-                  </Link>
+                  <Button disabled={busy || checking} onClick={() => book(link.client, link.next?.id)}>
+                    {link.next ? 'Book another visit' : 'Book this client'}
+                  </Button>
                   {link.last && (
                     <p>
                       Last visit · {link.last.treatment} on{' '}

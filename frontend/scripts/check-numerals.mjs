@@ -31,6 +31,7 @@ import { join } from 'node:path';
 import { installDomStub } from './lib/dom-stub.mjs';
 import http from 'node:http';
 import { launch } from './lib/browser.mjs';
+import { publicFonts } from './lib/public-fonts.mjs';
 
 const SRC = new URL('../src', import.meta.url).pathname;
 
@@ -66,6 +67,7 @@ const bundled = await build({
   stdin: { contents: entry, resolveDir: SRC, sourcefile: 'nm.jsx', loader: 'jsx' },
   bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic', logLevel: 'silent',
   outfile: 'numerals-harness.mjs',
+  ...publicFonts,
   external: ['react', 'react-dom', 'react-dom/server', 'react-router-dom'],
   define: {
     'process.env.NODE_ENV': '"production"',

@@ -81,8 +81,40 @@ function ContentForOwner({ owner, authId }) {
   async function openSheet(type,extra={}){setSheet({type,...extra});setSheetData(null);setSheetError('');const route={photos:'/photos',offers:'/offers',voice:'/voice',results:'/results?days=30',past:'/posts?status=posted'}[type];if(!route)return;const generation=++sheetGeneration.current;setSheetLoading(true);try{const data=await request(route);if(generation===sheetGeneration.current)setSheetData(data);}catch(err){if(generation===sheetGeneration.current)setSheetError(err.message);}finally{if(generation===sheetGeneration.current)setSheetLoading(false);}}
   function closeSheet(){sheetGeneration.current++;setSheet(null);setSheetError('');}
   async function copy(text){try{await navigator.clipboard.writeText(text);notify('Copied.');}catch{notify("Couldn't copy it. Select the words and copy them yourself.");}}
-  async function updatePhoto(id,changes){if(locked.current||hidden)return;locked.current=true;setBusy(true);try{await request('/photos',{method:'PATCH',body:{id,...changes}});const data=await request('/photos');setSheetData(data);refresh();}catch(err){setSheetError(err.message);notify(err.message);}finally{locked.current=false;setBusy(false);}}
-  async function uploadPhotos(files){if(locked.current||hidden)return;locked.current=true;setBusy(true);setSheetError('');try{for(const file of files){if(!/^image\//.test(file.type)||file.size>20*1024*1024)throw new Error('Choose an image under 20MB.');const path=objectPath(owner.id,'gallery',`${crypto.randomUUID()}-${file.name}`);await uploadFile({bucket:PRIVATE_BUCKET,path,file});const image_url=privateContentUrl(path);if(!image_url)throw new Error('Could not read the saved image. Try again.');await request('/photos',{method:'POST',body:{image_url,after_url:image_url,permission_status:'pending'}});}setSheetData(await request('/photos'));refresh();}catch(err){setSheetError(err.message);}finally{locked.current=false;setBusy(false);}}
+  async function updatePhoto(id,changes){if(locked.current||hidden)return;locked.current=true;setBusy(true);setSheetError('');try{await request('/photos',{method:'PATCH',body:{id,...changes}});const data=await request('/photos');setSheetData(data);refresh();}catch(err){setSheetError(err.message);notify(err.message);}finally{locked.current=false;setBusy(false);}}
+  async function uploadPhotos(files) {
+    if (locked.current || hidden || !files.length) return;
+    const generation = sheetGeneration.current;
+    const current = () => active.current && !privacy.current && generation === sheetGeneration.current;
+    locked.current = true;
+    setBusy(true);
+    setSheetError('');
+    try {
+      let savedId;
+      for (const file of files) {
+        if (!current()) return;
+        if (!file.type.startsWith('image/') || !file.size || file.size > 20*1024*1024)
+          throw new Error('Choose an image under 20 MB.');
+        const path = objectPath(owner.id, 'gallery', crypto.randomUUID() + '-' + file.name);
+        await uploadFile({bucket:PRIVATE_BUCKET,path,file});
+        const image_url = privateContentUrl(path);
+        if (!image_url) throw new Error('Could not read the saved image. Try again.');
+        const result = await request('/photos', {method:'POST', body:{image_url,after_url:image_url,permission_status:'pending'}});
+        savedId = result.photo?.id;
+      }
+      refresh();
+      const saved = await request('/photos');
+      if (!current()) return;
+      setSheetData(saved);
+      if (files.length === 1 && saved.photos.some(photo => photo.id === savedId))
+        setSheet(previous => previous?.type === 'photos' && !previous.picking ? {...previous,photoId:savedId} : previous);
+    } catch (err) {
+      if (current()) setSheetError(err.message);
+    } finally {
+      locked.current = false;
+      setBusy(false);
+    }
+  }
   async function forgetRule(id){try{await request(`/voice/${id}`,{method:'DELETE'});setSheetData(await request('/voice'));refresh();notify('Writing rule forgotten.');}catch(err){notify(err.message);}}
   async function connect(channel='instagram') {
     const provider=channel==='google'?'google':'instagram';
@@ -98,26 +130,35 @@ function ContentForOwner({ owner, authId }) {
     } catch(err){notify(err.message);}finally{locked.current=false;setBusy(false);}
   }
   async function disconnect(channel){if(locked.current)return;locked.current=true;setBusy(true);try{await request(channel==='google'?'/api/google-reviews/disconnect':'/api/instagram/disconnect',{method:'POST'},true);refresh();notify(`${channel==='google'?'Google Business Profile':'Instagram'} disconnected.`);}catch(err){notify(err.message);}finally{locked.current=false;setBusy(false);}}
+  async function shareGalleryPhoto(photo,stillOpen){
+    const fresh=await request('/photos');
+    if(!stillOpen()||privacy.current)return;
+    setSheetData(fresh);
+    const item=fresh.photos.find(p=>p.id===photo.id);
+    if(!item || postImage(item)!==postImage(photo))throw new Error('This photo changed. Open it again.');
+    if(!['granted','no_client'].includes(item.permission_status))throw new Error('Check photo permission before sharing.');
+    return shareContentImage(postImage(item),{canShare:()=>active.current&&!privacy.current&&stillOpen()});
+  }
   async function share(post){try{await shareContentImage(postImage(post));}catch(err){notify(err.message);}}
   const post=sheet?.postId?cache[sheet.postId]:null;
   const sheetProps={busy,onClose:closeSheet};
   return <main className="fl-content-studio cv2-page">
     {loading&&!home?<><header className="fl-content-heading"><h1>Content</h1></header><div className="cv2-card cv2-loading" role="status">Loading your saved posts...</div></>:home?<ContentHome data={home} busy={busy} onReview={()=>openDeck()} onPrepare={()=>prepare({type:'week'})} onAsk={text=>prepare(null,text)} onIdea={idea=>idea.type==='show_work'||/show off/i.test(idea.label||'')?openSheet('photos',{picking:true}):idea.request?prepare(idea.request):prepare(null,idea.text||idea.label)} onOpen={item=>{remember(item);setSheet({type:'item',postId:item.id});}} onSheet={openSheet} onConnect={connect} onPhotoUpdate={updatePhoto} onConsent={id=>navigate(`/photo-consent?clientId=${encodeURIComponent(id)}`)}/>:null}
-    {error&&<div className="cv2-error" role="alert"><p>{hidden?'Could not refresh your content.':error}</p><Button variant="secondary" onClick={()=>refresh(true)}>Try again</Button></div>}
+    {error&&<div className="cv2-error" role="alert"><p>{hidden?'Could not refresh your content.':error}</p><Button variant="secondary" onClick={()=>refresh(true)}>Try again</Button>{!hidden&&<Button variant="quiet" onClick={()=>openSheet('photos')}>Open saved photos</Button>}</div>}
     {deck&&!hidden&&<ContentReviewDeck posts={Object.values(cache)} ids={deck.ids} index={deck.index} approved={deck.approved||[]} owner={owner} busy={busy} onClose={closeDeck} onAdvance={item=>persistDeck({...deck,index:deck.index+1,approved:item?[...(deck.approved||[]),item]:(deck.approved||[])})} onApprove={approve} onChange={item=>setSheet({type:'change',postId:item.id})} onTime={item=>setSheet({type:'time',postId:item.id})} onRevise={revise} onUndo={undo} onDelete={deletePost} onSave={saveCaption} onConnect={connect} connected={home?.connections?.instagram?.connected&&!home?.connections?.instagram?.needs_reconnect} editing={editing} setEditing={setEditing}/>}
     {sheet&&sheetLoading?<ContentSheet title="Loading" onClose={closeSheet}><p role="status">Loading your saved details...</p></ContentSheet>:sheet&&sheetError&&!sheetData&&!post?<ContentSheet title="Couldn't load this" onClose={closeSheet}><p role="alert">{sheetError}</p><Button variant="secondary" onClick={()=>openSheet(sheet.type,sheet)}>Try again</Button></ContentSheet>:<>
       {sheet?.type==='change'&&post&&<ChangeSheet {...sheetProps} post={post} onRevise={instruction=>revise(post,instruction)} onEdit={()=>{setEditing(true);closeSheet();}} onTime={()=>setSheet({type:'time',postId:post.id})} onDelete={()=>deletePost(post,!!deck)}/>}
       {sheet?.type==='time'&&post&&<TimeSheet {...sheetProps} post={post} onTime={at=>setTime(post,at)}/>}
       {sheet?.type==='item'&&post&&<ItemSheet {...sheetProps} post={post} owner={owner} onTime={()=>setSheet({type:'time',postId:post.id})} onCopy={copy} onSelf={()=>setSheet({type:'self',postId:post.id})} onConnect={connect} onAction={async action=>{if(action==='delete')return deletePost(post);const data=await mutate(post,action);if(data){if(action==='move-back'){closeSheet();openDeck(post.id);}else notify(action==='retry'?'Florrie will check this post and try again.':'Post updated.');}}}/>}
       {sheet?.type==='self'&&post&&<PostYourselfSheet {...sheetProps} post={post} onShare={()=>share(post)} onCopy={copy} onPosted={async()=>{const data=await mutate(post,'posted-by-owner');if(data){setSheet({type:'item',postId:post.id});notify('Marked as posted by you.');}}}/>}
-      {sheet?.type==='photos'&&<PhotosSheet {...sheetProps} data={sheetData} picking={sheet.picking} onUpload={uploadPhotos} onUpdate={updatePhoto} onConsent={id=>navigate(`/photo-consent?clientId=${encodeURIComponent(id)}`)} onPrepare={photo_ids=>prepare({type:'show_work',photo_ids})}/>}
+      {sheet?.type==='photos'&&<PhotosSheet key={sheet.photoId||'gallery'} {...sheetProps} data={sheetData} photoId={sheet.photoId} error={sheetError||error} onShare={shareGalleryPhoto} picking={sheet.picking} onUpload={uploadPhotos} onUpdate={updatePhoto} onConsent={id=>navigate(`/photo-consent?clientId=${encodeURIComponent(id)}`)} onPrepare={photo_ids=>{setSheetError('');return prepare({type:'show_work',photo_ids});}}/>}
       {sheet?.type==='offers'&&<OffersSheet {...sheetProps} data={sheetData}/>}
       {sheet?.type==='voice'&&<VoiceSheet {...sheetProps} data={sheetData} onForget={forgetRule}/>}
       {sheet?.type==='connections'&&<ConnectionsSheet {...sheetProps} connections={home?.connections} onConnect={connect} onDisconnect={disconnect}/>}
       {sheet?.type==='results'&&<ResultsSheet {...sheetProps} data={sheetData} onPost={openPost}/>}
       {sheet?.type==='past'&&<PastPostsSheet {...sheetProps} data={sheetData} onOpen={item=>{remember(item);setSheet({type:'item',postId:item.id});}}/>}
     </>}
-    {sheetError&&(sheetData||post)&&<div className="cv2-toast cv2-error-toast"><span>{hidden?'Could not save this change.':sheetError}</span><Button variant="quiet" onClick={()=>setSheetError('')} aria-label="Dismiss error"><Icon name="x" size={18}/></Button></div>}
+    {sheetError&&(sheetData||post)&&sheet?.type!=='photos'&&<div className="cv2-toast cv2-error-toast"><span>{hidden?'Could not save this change.':sheetError}</span><Button variant="quiet" onClick={()=>setSheetError('')} aria-label="Dismiss error"><Icon name="x" size={18}/></Button></div>}
     {toast&&<div className="cv2-toast"><span>{toast.message}</span>{toast.action&&<Button variant="quiet" onClick={()=>{const action=toast.action;setToast(null);action.run();}}>{toast.action.label}</Button>}</div>}
     <span className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</span>
   </main>;

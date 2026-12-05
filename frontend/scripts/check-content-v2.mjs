@@ -65,6 +65,12 @@ function fixtureSource({mode,base}) {
   const owner={id:'b1',email:'owner@wren.test',business_name:'Wren Brow & Lash',first_name:'Wren',content_v2:true,owner_access_approved: true, onboarding_completed_at:'2026-01-01T00:00:00Z',trial_ends_at:'2099-01-01T00:00:00Z',subscription_status:'active',subscription_plan:'florrie',plan:'pro',timezone:'Europe/London',instagram_username:'wren.browlash'};
   window.fetch=async(input,options={})=>{
     const url=new URL(typeof input==='string'?input:input.url,location.href),path=url.pathname,method=options.method||'GET';
+    if(mode==='gallery' && path.includes('/storage/v1/object/')){
+      if(path.includes('/public/'))throw new Error('Private photo requested publicly');
+      if(path.includes('/sign/')||!window.allowPhoto)return json({error:'Access unavailable'},403);
+      const canvas=document.createElement('canvas');canvas.width=17;canvas.height=13;
+      return new Response(await new Promise(resolve=>canvas.toBlob(resolve)),{headers:{'content-type':'image/png'}});
+    }
     if(path.endsWith('/beauticians'))return json(owner);
     if(path==='/api/auth/me')return json({beautician:owner});
     if(path.startsWith('/api/content/v2/')){
@@ -72,6 +78,10 @@ function fixtureSource({mode,base}) {
       if(method!=='GET'){state.writes.push({sub,method,body});persist();}
       if(sub==='/home')return json(home());
       if(sub==='/photos'){
+        if(mode==='gallery'){
+          if(method==='PATCH')state.permission=body.permission_status;
+          return json({photos:[{id:'saved',image_url:'https://example.supabase.co/storage/v1/object/authenticated/florrie-private/b1/gallery/test.png',treatment_id:'t1',permission_status:state.permission||'pending'}],treatments:[{id:'t1',name:'Brows'}],clients:[]});
+        }
         if(mode==='first')await new Promise(resolve=>{window.releaseFirstPhotos=resolve;});
         return json({photos:[],treatments:[{id:'t1',name:'Brow lamination and tint'}],clients:[{id:'c1',first_name:'Jess',last_name:'Example'}]});
       }
@@ -110,7 +120,7 @@ function fixtureSource({mode,base}) {
 async function fixture(browser,mode='ready',width=390,height=844){
   const context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce'});
   context.setDefaultTimeout(10000);context.setDefaultNavigationTimeout(15000);
-  await context.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+  await context.route('**/*',route=>{const url=new URL(route.request().url());return url.hostname==='127.0.0.1'||url.protocol==='blob:'?route.continue():route.abort();});
   const source=`${fetchStubSource()}\n${sessionSeedSource(bundleSupabaseUrl(dist)).replaceAll('ellie@ellindigo.test','owner@wren.test')}\n(${fixtureSource.toString()})(${JSON.stringify({mode,base})});`;
   await context.addInitScript(source);
   const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
@@ -195,6 +205,26 @@ for(const [width,height] of sizes){
   checks.push(`${engine} ${width}: changed facts, consent block, failure/retry, connection, first visit, durable preparation`);
   if(width===390){f=await fixture(browser,'ready',width,height);p=f.page;await p.locator('.cv2-item-row').filter({hasText:'Lash lift reveal'}).click();await p.getByText('You film this.',{exact:true}).waitFor();await shot(p,'22-reel-plan',engine,width);await button(p,'Close sheet').last().click();await p.locator('.cv2-results-line').click();await p.getByRole('heading',{name:'Bookings from your posts',exact:true}).waitFor();assert.match(await p.locator('.cv2-sheet-body').innerText(),/Not measured/);await shot(p,'23-results',engine,width);await button(p,'Close sheet').last().click();await p.locator('.cv2-tool').filter({hasText:'Offers'}).click();await p.getByRole('heading',{name:'Offers',exact:true}).waitFor();assert.match(await p.locator('.cv2-sheet-body').innerText(),/FESTIVE10.*One per client/s);await shot(p,'24-offers',engine,width);await button(p,'Close sheet').last().click();await p.locator('.cv2-tool').filter({hasText:'How you write'}).click();await p.getByRole('heading',{name:'How you write',exact:true}).waitFor();await shot(p,'25-voice',engine,width);await clean(f);}
   if(width===390){
+    f=await fixture(browser,'gallery',width,height);p=f.page;
+    await p.locator('.cv2-tools').getByRole('button',{name:/Photos/}).click();
+    await p.getByRole('button',{name:/Preview photo 1/}).click();
+    await button(p,'Try preview again').waitFor();
+    await p.evaluate(()=>{window.allowPhoto=true;});
+    await button(p,'Try preview again').click();
+    await p.waitForFunction(()=>document.querySelector('.cv2-photo-preview img')?.naturalWidth===17);
+    assert.equal(await button(p,'Save or share photo').count(),0);
+    assert.equal(await button(p,'Make a draft').count(),0);
+    await button(p,'No client in it').click();
+    await button(p,'Save or share photo').waitFor();
+    await p.evaluate(()=>{cv2.permission='withdrawn';});
+    await button(p,'Save or share photo').click();
+    await p.getByText(/Permission withdrawn. You can still view/).waitFor();
+    assert.equal(await button(p,'Save or share photo').count(),0);
+    await button(p,'No client in it').click();
+    await button(p,'Make a draft').click();
+    await p.waitForFunction(()=>cv2.writes.some(w=>w.sub==='/preparations'));
+    assert.deepEqual(await p.evaluate(()=>cv2.writes.find(w=>w.sub==='/preparations').body.request),{type:'show_work',photo_ids:['saved']});
+    await clean(f);
     f=await fixture(browser,'ready',width,height);p=f.page;
     await button(p,'Check 3 posts').click();await button(p,'Change').click();await button(p,'Edit the words myself').click();
     await p.evaluate(()=>{cv2.conflict=true;});

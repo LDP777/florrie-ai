@@ -48,6 +48,11 @@ try {
           );
           const base = window.fetch;
           window.calls = [];
+          const push = history.pushState.bind(history);
+          history.pushState = (state, ...args) => {
+            if (state?.usr?.bookClient) window.lastBooking = state.usr.bookClient;
+            return push(state, ...args);
+          };
           if (location.pathname.startsWith('/book/')) {
             const key = Object.keys(localStorage).find(
               (k) => k.startsWith('sb-') && k.endsWith('-auth-token'),
@@ -138,10 +143,17 @@ try {
             }
             if (path.endsWith('/patch-draft/visit'))
               return result({ text: 'Check this fictional patch link ?book=patch' });
+            if (path.endsWith('/salon-links/social') && window.linkFailure)
+              return result({ error: 'Offline' }, 503);
             if (path.endsWith('/salon-links/social'))
               return result({
                 link: linked
-                  ? { state: 'linked', name: 'Grace', client: 'customer', next }
+                  ? {
+                      state: 'linked',
+                      name: 'Grace Verified',
+                      client: 'customer',
+                      next: window.noNext ? null : next,
+                    }
                   : {
                       id: 'request',
                       state: 'review',
@@ -220,6 +232,28 @@ try {
       await page.evaluate(() => JSON.parse(calls.find((c) => c[0].endsWith('/social/source'))[1])),
       { campaign: 'post', message: 'incoming', remove: false },
     );
+    await page.getByRole('button', { name: 'Links to client records and post enquiries' }).click();
+    await page.evaluate(() => {
+      window.linkFailure = true;
+    });
+    await button('Book her in').click();
+    await page.getByText(/Couldn’t check the booking record/).waitFor();
+    assert.equal(await page.evaluate(() => window.lastBooking), undefined);
+    await page.evaluate((noNext) => {
+      window.linkFailure = false;
+      window.noNext = noNext;
+    }, width === 320);
+    await button('Book her in').click();
+    if (width === 390) {
+      await button('Book another visit').waitFor();
+      assert.equal(await page.evaluate(() => window.lastBooking), undefined);
+      await button('Book another visit').click();
+    }
+    await page.waitForFunction(() => window.lastBooking);
+    assert.deepEqual(await page.evaluate(() => window.lastBooking), {
+      id: 'customer',
+      name: 'Grace Verified',
+    });
     await go('/today');
     await brief.getByRole('button', { name: /Salon 1/ }).click();
     await button('Check receipts').click();

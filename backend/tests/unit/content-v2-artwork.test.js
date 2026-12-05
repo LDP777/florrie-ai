@@ -100,6 +100,16 @@ describe('server Content artwork', () => {
     expect(db.storage.from).not.toHaveBeenCalledWith('florrie-private');
     expect(url).toContain('/storage/v1/object/public/content-images/');expect(bucket.getPublicUrl).toHaveBeenCalledTimes(1);
   });
+  it('never creates a public derivative of a private upload during the legacy rollout',async()=>{
+    const {db,bucket,files}=storage();
+    const key=owner+'/gallery/portrait.png';
+    files.set(key,await stripedPhoto());
+    const image_url=base+'/storage/v1/object/authenticated/florrie-private/'+key;
+    const url=await renderContentV2Artwork(owner,{media:{type:'photo',image_url}},profile,{db,supabaseUrl:base,env:{}});
+    expect(url).toContain('/object/authenticated/florrie-private/');
+    expect(db.storage.from).not.toHaveBeenCalledWith('content-images');
+    expect(bucket.getPublicUrl).not.toHaveBeenCalled();
+  });
   it('downloads a same-owner source using storage, never an arbitrary URL fetch', async () => {
     const { db, bucket, files } = storage();
     files.set(`${owner}/gallery/source.png`, await stripedPhoto());

@@ -20,3 +20,15 @@ test('reports provider failures, wrong formats and empty images', async () => {
 test('rejects oversized responses before buffering',async()=>{
   await assert.rejects(contentImageBlob('https://photos.example.test/image.jpg',{fetcher:async()=>new Response('image',{headers:{'content-type':'image/jpeg','content-length':String(21*1024*1024)}})}),/too large/);
 });
+
+test('private shares read authenticated bytes even after an old preview link expires', async () => {
+  for (const route of ['authenticated','sign']) {
+    const source='https://example.test/storage/v1/object/'+route+'/florrie-private/salon/gallery/photo.png?token=expired';
+    const image=new Blob(['private fixture'],{type:'image/png'});
+    const opts={fetcher:()=>assert.fail('never fetch a saved token or public equivalent'),download:async ref=>{
+      assert.equal(ref,source);return image;
+    }};
+    assert.equal(await contentImageBlob(source,opts),image);
+    await assert.rejects(contentImageBlob(source,{...opts,download:async()=>{throw Error('access denied');}}),/access denied/);
+  }
+});

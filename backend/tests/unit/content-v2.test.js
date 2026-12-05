@@ -315,6 +315,18 @@ describe('Content v2 real-column workflow',()=>{
     await expect(service.savePhoto(owner,{id:randomUUID(),permission_status:'no_client'})).rejects.toMatchObject({status:404});
     await expect(service.savePhoto(owner,{id:photoId,client_id:other})).rejects.toMatchObject({status:400});
   });
+  it('opens and edits only this salon’s saved photos without planning posts or reading diary slots',async()=>{
+    slotRead.mockRejectedValue(new Error('Diary unavailable'));
+    const photo=db.data.content_posts[0];
+    db.data.content_posts.push({...photo,id:randomUUID(),beautician_id:other},
+      {...photo,id:randomUUID(),deleted_at:NOW},{...photo,id:randomUUID(),post_type:'feed'});
+    expect((await service.photos(owner)).photos.map(p=>p.id)).toEqual([photoId]);
+    expect((await service.photos(owner)).photos[0].permission_status).toBe('granted');
+    db.data.photo_consents[0].revoked_at=NOW;
+    expect((await service.photos(owner)).photos[0].permission_status).toBe('withdrawn');
+    await service.savePhoto(owner,{id:photoId,treatment_id:brow});
+    expect(slotRead).not.toHaveBeenCalled();
+  });
   it('separates tracked confirmed bookings, pending and cancelled from inference',async()=>{
     const p=(await week()).find(p=>p.purpose.type==='show_work');Object.assign(db.data.content_posts.find(r=>r.id===p.id),{external_post_id:'confirmed',status:'posted',posted_at:'2026-11-21T18:00:00Z'});
     const campaign=db.data.content_campaigns.find(c=>c.post_id===p.id);

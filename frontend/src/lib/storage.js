@@ -233,6 +233,23 @@ export function publicUrl(value, { bucket = PUBLIC_BUCKET } = {}) {
   return data?.publicUrl || null;
 }
 
+// Ask our own storage client for the bytes. Never send the session to the
+// host in a stored URL, and never persist a temporary download link.
+export async function downloadPrivatePhoto(value) {
+  const ref = resolveRef(value);
+  if (!supabase || ref?.bucket !== PRIVATE_BUCKET ||
+      !/^[a-z0-9_-]+\/(gallery|content-v2|content-assistant)\//i.test(ref.path) ||
+      ref.path.split('/').some(part => !part || part === '.' || part === '..')) {
+    throw new Error('Open this photo again from Content.');
+  }
+  const {data, error} = await supabase.storage.from(PRIVATE_BUCKET).download(ref.path);
+  if (error || !data?.size) throw new Error('Couldn’t open this private photo. Check your connection and try again.');
+  if (data.size > 20 * 1024 * 1024 || !/^image\/(jpeg|png|webp|heic|heif)$/i.test(data.type)) {
+    throw new Error('Choose a JPEG, PNG or WebP photo under 20 MB.');
+  }
+  return data;
+}
+
 /** Durable private reference. This URL requires auth and is never a bearer link. */
 export function privateContentUrl(path) {
   if (!supabase || typeof path !== 'string' || !/^[a-z0-9_-]+\/(gallery|content-v2|content-assistant)\//i.test(path)) return null;

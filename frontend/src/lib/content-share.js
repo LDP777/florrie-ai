@@ -1,9 +1,13 @@
-import { resolveContentImage } from './content-image.js';
+import { isPrivateContentUrl, resolveContentImage } from './content-image.js';
 import { Capacitor } from '@capacitor/core';
 
 const LIMIT = 20 * 1024 * 1024;
 
-export async function contentImageBlob(source, { fetcher = fetch } = {}) {
+export async function contentImageBlob(source, { fetcher = fetch, download } = {}) {
+  if (isPrivateContentUrl(source)) {
+    const read = download || (await import('./storage.js')).downloadPrivatePhoto;
+    return read(source);
+  }
   let url;
   try { url = new URL(await resolveContentImage(source)); } catch { throw new Error('This image is not ready. Refresh the post and try again.'); }
   if (url.protocol !== 'https:' || url.username || url.password) throw new Error('This image link cannot be shared. Refresh the post and try again.');
@@ -33,8 +37,9 @@ export async function contentImageBlob(source, { fetcher = fetch } = {}) {
   } finally { clearTimeout(timer); }
 }
 
-export async function shareContentImage(source) {
+export async function shareContentImage(source, { canShare = () => true } = {}) {
   const blob = await contentImageBlob(source);
+  if (!canShare()) return { cancelled: true };
   const extension = blob.type === 'image/jpeg' ? 'jpg' : blob.type.split('/')[1];
   const filename = `florrie-post-${crypto.randomUUID()}.${extension}`;
   if (Capacitor.isNativePlatform()) {
@@ -47,6 +52,7 @@ export async function shareContentImage(source) {
     });
     const saved = await Filesystem.writeFile({ path: filename, directory: Directory.Cache, data });
     try {
+      if (!canShare()) return { cancelled: true };
       await Share.share({ files: [saved.uri], title: 'Your post image', dialogTitle: 'Save or share your post image' });
       return { shared: true };
     } catch (error) {

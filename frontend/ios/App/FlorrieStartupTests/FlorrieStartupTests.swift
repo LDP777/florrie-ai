@@ -36,7 +36,7 @@ final class FlorrieStartupTests: XCTestCase {
         XCTAssertEqual(scene.windows.filter { $0.rootViewController is CAPBridgeViewController }.count, 1)
         XCTAssertEqual(controller.bridge?.config.serverURL.scheme, "capacitor")
         try await waitForJS("document.readyState === 'complete' && document.getElementById('root')?.children.length > 0", in: webView)
-        for plugin in ["App", "Browser", "SignInWithApple", "FlorrieAppleAuth", "PushNotifications", "SplashScreen", "StatusBar", "Haptics"] {
+        for plugin in ["App", "Browser", "SignInWithApple", "FlorrieAppleAuth", "PushNotifications", "SplashScreen", "StatusBar", "Haptics", "Filesystem", "Share"] {
             let available = try await webView.evaluateJavaScript("window.Capacitor.isPluginAvailable('\(plugin)')")
             XCTAssertTrue(available as? Bool == true, plugin)
         }
