@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-12-05',
     changes: [
       {
+        id: 'spoken-time-choices',
+        commits: ['33d042abe'],
+        title: 'Clients can say “half five”',
+        description: 'Florrie can match “Friday at half five” to a time she offered. If the time comes out of the blue, check the chat in Inbox.',
+        to: '/inbox', linkLabel: 'Open Inbox',
+      },
+      {
         id: 'google-review-access-explained',
         commits: ['bf9043958'],
         title: 'Ask for Google reviews with just a link',
