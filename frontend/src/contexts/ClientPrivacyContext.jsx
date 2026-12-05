@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import Icon from '../components/ui/Icon.jsx';
 
 export const CLIENT_PRIVACY_KEY = 'florrie:hide-client-details:v1';
@@ -19,11 +20,17 @@ export function ClientPrivacyProvider({ children }) {
     return next;
   }), []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const sync = event => {
-      if (event.key === CLIENT_PRIVACY_KEY || event.key === null) setHidden(readPreference());
+      if (event.key !== CLIENT_PRIVACY_KEY && event.key !== null) return;
+      // A storage event can arrive just before paint. Conceal an open record
+      // before returning control to the browser, even on a busy tab.
+      const next = readPreference();
+      flushSync(() => setHidden(next));
     };
     window.addEventListener('storage', sync);
+    // Cover a change in another tab between the initial read and subscription.
+    setHidden(readPreference());
     return () => window.removeEventListener('storage', sync);
   }, []);
 

@@ -270,8 +270,13 @@ try {
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.equal(await eye().getAttribute('aria-pressed'),'false','This tab has not received the held storage event yet');
   assert.deepEqual(await page.evaluate(()=>privacyFixture.flash),[],'Another tab changing storage cannot arm this tab before event receipt');
-  await page.evaluate(()=>{privacyFixture.holdStorage=false;window.dispatchEvent(new StorageEvent('storage',{key:'florrie:hide-client-details:v1'}));});
-  await page.waitForFunction(()=>document.querySelector('.client-privacy-toggle')?.getAttribute('aria-pressed')==='true');
+  const concealedOnReceipt = await page.evaluate(() => {
+    privacyFixture.holdStorage = false;
+    window.dispatchEvent(new StorageEvent('storage', { key: 'florrie:hide-client-details:v1' }));
+    return document.querySelector('.client-privacy-toggle')?.getAttribute('aria-pressed') === 'true'
+      && !/Priya|Secretson|privateclient@example\.test|SENSITIVE-/.test(document.body.innerText);
+  });
+  assert.equal(concealedOnReceipt, true, 'Receiving a privacy change must conceal the open record before another frame can paint');
   await noPII('Open client history concealed across tabs');
   assert.equal(await profile.getByRole('heading',{name:'Appointment history',exact:true}).count(),0);
   await otherEye.click();await page.waitForFunction(()=>document.querySelector('.client-privacy-toggle')?.getAttribute('aria-pressed')==='false');
