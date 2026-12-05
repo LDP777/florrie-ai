@@ -266,6 +266,15 @@ try {
     + '\n\n<script>window.courseTextExecuted=true</script>\nFinal course paragraph.';
   for (const width of [320, 390]) {
     const { page, close } = await fixture({ path: '/courses', width });
+    const share = page.getByRole('group', { name: 'Share your training page' });
+    const publicPage = share.getByRole('link', { name: /View training page/ });
+    await publicPage.waitFor();
+    assert.equal(await publicPage.getAttribute('href'), '/training/fictional');
+    for (const control of [publicPage, share.getByRole('button', { name: 'Copy link', exact: true })]) {
+      const box = await control.boundingBox();
+      assert.ok(box && box.height >= 44 && box.width >= 44, 'Training page actions are easy to tap');
+    }
+    await fit(page);
     await page.getByRole('button', { name: '+ New course', exact: true }).click();
     await page.getByLabel('Course name', { exact: true }).fill('Full training outline');
     const editor = page.getByLabel('What students will learn', { exact: true });
@@ -296,11 +305,19 @@ try {
       fixture.navigate('/training/fictional');
     }, { row: display, trainer });
     for (const surface of ['catalogue', 'booking']) {
+      // Both pages have the same expander. Wait for the new page before
+      // measuring so the outgoing catalogue cannot satisfy the booking check.
+      if (surface === 'booking') {
+        await page.waitForURL(origin + '/training/fictional/' + display.id);
+        await page.locator('.training-price-total').waitFor();
+      }
       const expand = page.getByRole('button', { name: 'Read full description', exact: true });
       await expand.waitFor();
       const description = page.locator('p').filter({ hasText: 'Final course paragraph.' });
+      await description.waitFor();
       const collapsedHeight = (await description.boundingBox()).height;
       await expand.click();
+      await page.getByRole('button', { name: 'Show less', exact: true }).waitFor();
       assert.equal(await description.textContent(), complete);
       assert.ok((await description.boundingBox()).height > collapsedHeight * 2);
       assert.equal(await description.evaluate(node => getComputedStyle(node).whiteSpace), 'pre-wrap');

@@ -484,8 +484,17 @@ export default function Courses() {
       {beautician?.booking_slug && <div style={{ ...s.formCard, marginBottom: 16 }}>
         <strong>Your open training page</strong>
         <p style={s.dateHelp}>Share one link for all your courses. Students choose from the dates you set aside for training.</p>
-        <a href={`/training/${beautician.booking_slug}`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)', fontWeight: 600 }}>View training page ↗</a>
-        <Button variant="secondary" size="sm" onClick={async () => { try { await navigator.clipboard.writeText(`${window.location.origin}/training/${beautician.booking_slug}`); say('Training page link copied.'); } catch { say('Could not copy the link. Open your training page to share it.'); } }} style={{ marginLeft: 12 }}>Copy link</Button>
+        <div role="group" aria-label="Share your training page" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 12px' }}>
+          <a href={`/training/${beautician.booking_slug}`} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, color: 'var(--accent)', fontWeight: 600 }}>View training page ↗</a>
+          <Button variant="secondary" size="sm" style={{ minHeight: 44 }} onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(`${window.location.origin}/training/${beautician.booking_slug}`);
+              say('Training page link copied.');
+            } catch {
+              say('Could not copy the link. Open your training page to share it.');
+            }
+          }}>Copy link</Button>
+        </div>
       </div>}
       {loadError && <ErrorCard message={loadError} onDismiss={() => setLoadError('')} />}
       {notice && <div style={s.notice}><PrivateText>{notice}</PrivateText></div>}
