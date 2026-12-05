@@ -42,6 +42,8 @@ const fixture = calendarFixtureSource(bundleSupabaseUrl(dist), 'populated') + `
   ]};
   const deposits=['held','awaiting','applied','refunded','forfeited'].map((status,i)=>({id:'deposit-'+i,status,client:'Priya Secretson',treatment:'Lash lift & tint',amount:[1299,1799,3199,4499,5199][i],takenDate:'2026-08-07',appointmentDate:'2026-08-08',appointmentTime:'11:00',method:'card'}));
   const cancellations=[{...appointment,id:'cancel-unpaid',starts_at:'2026-08-07T11:00:00Z',status:'cancelled',cancellation_reason:'auto_cancelled_unpaid',deposit_paid:false,price_cents:5199,deposit_cents:1799},{...appointment,id:'cancel-paid',starts_at:'2026-08-07T14:00:00Z',status:'no_show',cancellation_reason:'SENSITIVE-NOTE',deposit_paid:true,price_cents:7499,deposit_cents:3199}];
+  const instagramOnly = sessionStorage.getItem('testInstagramOnly') === 'yes';
+  if (instagramOnly) Object.assign(client, { first_name:'Instagram User', last_name:null, has_whatsapp:false, has_phone:false });
   window.privacyFixture={client,message,appointment,writes:[],reads:[],flash:[],responseClient:JSON.stringify(client)};
   // Storage is shared before the browser delivers its asynchronous event to
   // this tab. Start measuring on local intent/event receipt, not another tab's
@@ -57,7 +59,7 @@ const fixture = calendarFixtureSource(bundleSupabaseUrl(dist), 'populated') + `
   const json = (body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
   window.fetch=async(input,opts={})=>{
     const u=new URL(typeof input==='string'?input:input.url,location.href),method=(opts.method||'GET').toUpperCase(),p=u.pathname;
-    privacyFixture.reads.push({path:p,method});
+    privacyFixture.reads.push({path:p,method,handleSearch:u.searchParams.get('or')?.includes('instagram_username.ilike.%priya')});
     if(!['GET','HEAD','OPTIONS'].includes(method)) { privacyFixture.writes.push({path:p,method}); localStorage.setItem('privacy-test-writes',JSON.stringify([...JSON.parse(localStorage.getItem('privacy-test-writes')||'[]'),{path:p,method}])); return json({error:'Mutations disabled in privacy regression'},409); }
     if(p==='/rest/v1/clients')return json(u.searchParams.get('id')?client:[client]);
     if(p==='/rest/v1/appointments')return json(location.pathname==='/cancellations'?cancellations:[appointment]);
@@ -70,8 +72,8 @@ const fixture = calendarFixtureSource(bundleSupabaseUrl(dist), 'populated') + `
     if(p==='/api/clients/inactive-review')return json({count:0,candidates:[]});
     if(p==='/api/clients/c1/payments')return json(clientPayments);
     if(p==='/api/appointments/deposits')return json({deposits});
-    if(p==='/api/inbox/threads')return json({threads:[{client_id:'c1',client_first_name:client.first_name,client_last_name:client.last_name,instagram_username:client.instagram_username,client_instagram_username:client.instagram_username,is_known_client:true,space:'clients',segment:'needs',unread_count:1,needs_attention:true,last_channel:'whatsapp',last_message_at:message.created_at,last_message_direction:'inbound',last_message_preview:message.body,last_inbound_preview:message.body,last_inbound_at:message.created_at,last_message_type:'client'}]});
-    if(p==='/api/inbox/thread/c1')return json({client,messages:[message],meta:{visits:9,last_visit_at:'2026-08-07T10:00:00Z',next_appointment_at:appointment.starts_at},drafts:[{id:'draft-1',body:'SENSITIVE-DRAFT for Priya'}],default_channel:'whatsapp'});
+    if(p==='/api/inbox/threads')return json({threads:[{client_id:'c1',client_first_name:client.first_name,client_last_name:client.last_name,instagram_username:client.instagram_username,client_instagram_username:client.instagram_username,is_known_client:true,space:'clients',segment:'needs',unread_count:1,needs_attention:true,last_channel:instagramOnly?'instagram':'whatsapp',last_message_at:message.created_at,last_message_direction:'inbound',last_message_preview:message.body,last_inbound_preview:message.body,last_inbound_at:message.created_at,last_message_type:'client'}]});
+    if(p==='/api/inbox/thread/c1')return json({client,messages:[message],meta:{visits:9,last_visit_at:'2026-08-07T10:00:00Z',next_appointment_at:appointment.starts_at},drafts:[{id:'draft-1',body:'SENSITIVE-DRAFT for Priya'}],default_channel:instagramOnly?'instagram':'whatsapp'});
     if(p==='/api/inbox/suggestions/c1')return json({suggestions:[{id:'suggestion-1',label:'SENSITIVE-DRAFT',text:'SENSITIVE-DRAFT to Priya'}]});
     if(p==='/api/outbound/pending')return json({pending:[]});
     if(p==='/api/escalations')return json({escalations:[]});
@@ -158,7 +160,10 @@ try {
   pass('Private blocked-time notes stay hidden while Close remains usable and Remove is disabled');
 
   await open('/clients');await page.getByRole('button',{name:/Priya Secretson/}).first().waitFor();
-  const search=page.getByPlaceholder('Search by name, phone, or email...');await search.fill('Priya');await setHidden(true);await noPII('Clients list and search');
+  const search=page.getByPlaceholder('Name, @username, phone or email');await page.getByText('@priya_secret_handle',{exact:true}).first().waitFor();
+  await search.fill('@priya_secret_handle');
+  await page.waitForFunction(()=>privacyFixture.reads.some(r=>r.path==='/rest/v1/clients'&&r.handleSearch));
+  await search.fill('Priya');await setHidden(true);await noPII('Clients list and search');
   assert.equal(await page.getByPlaceholder('Client search hidden').inputValue(),'');
   assert.equal(await page.getByRole('button',{name:'More client actions'}).isDisabled(),true);
   await page.getByRole('button',{name:/^• Client/}).first().click();
@@ -170,11 +175,33 @@ try {
   await snap('privacy-client-profile-mobile');
   // Close the actual profile overlay before using the shell control.
   await page.getByRole('button',{name:'×',exact:true}).last().click();
-  await setHidden(false);assert.equal(await page.getByPlaceholder('Search by name, phone, or email...').inputValue(),'Priya');
+  await setHidden(false);assert.equal(await page.getByPlaceholder('Name, @username, phone or email').inputValue(),'Priya');
   await page.getByRole('button',{name:/Priya Secretson/}).first().click();
   await page.getByRole('link',{name:/privateclient@example.test/}).waitFor();
   assert.equal(await page.evaluate(()=>JSON.stringify(privacyFixture.client)===privacyFixture.responseClient),true);
   pass('Clients conceals contacts, search and profile content; reveal restores original records and draft search');
+
+  await page.evaluate(()=>sessionStorage.setItem('testInstagramOnly','yes'));
+  await open('/inbox');
+  await page.getByPlaceholder('Search by name or @handle').fill('@priya_secret_handle');
+  const instagramRow=page.locator('.inbox-row').filter({hasText:'@priya_secret_handle'}).first();
+  await instagramRow.waitFor();
+  assert.equal((await instagramRow.innerText()).includes('Instagram User'),false);
+  await instagramRow.click();
+  const igHeader=page.locator('.fl-chat-header');
+  await igHeader.getByText('@priya_secret_handle',{exact:true}).waitFor();
+  assert.equal((await igHeader.innerText()).includes('Instagram User'),false);
+  for (const width of [320,390]) {
+    await page.setViewportSize({width,height:844});
+    const fits=await igHeader.getByText('@priya_secret_handle',{exact:true}).evaluate(el =>
+      el.scrollWidth <= el.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth);
+    assert.ok(fits, 'The complete username fits at '+width+'px');
+  }
+  await snap('instagram-username');
+  await setHidden(true);await noPII('Instagram username');
+  await setHidden(false);
+  await page.evaluate(()=>sessionStorage.removeItem('testInstagramOnly'));
+  pass('Instagram username replaces the placeholder in search and conversation, and the eye conceals it');
 
   await open('/inbox');await page.locator('.inbox-row').filter({hasText:'Priya Secretson'}).waitFor();await setHidden(true);await noPII('Inbox list');
   assert.ok((await page.locator('.inbox-row').innerText()).includes('Message hidden'));

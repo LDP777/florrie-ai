@@ -18,6 +18,14 @@ import {
 
 const router = Router();
 
+function clientSearch(term) {
+  const base = buildSearchFilter(term, ['first_name', 'last_name', 'email']);
+  const handle = term.replace(/^@+/, '');
+  if (!/^[a-z0-9._]{1,30}$/i.test(handle)) return base;
+  const username = 'instagram_username.ilike.%' + handle.replaceAll('_', '\\_') + '%';
+  return [base, username].filter(Boolean).join(',');
+}
+
 /**
  * GET /api/clients
  * List all clients. Supports pagination and filtering.
@@ -49,7 +57,7 @@ router.get('/', requireAuth, async (req, res) => {
 
   if (req.query.search) {
     for (const term of String(req.query.search).trim().split(/\s+/).slice(0, 8)) {
-      const searchFilter = buildSearchFilter(term, ['first_name', 'last_name', 'email']);
+      const searchFilter = clientSearch(term);
       if (searchFilter) query = query.or(searchFilter);
     }
   }
@@ -68,7 +76,7 @@ router.get('/', requireAuth, async (req, res) => {
     if (req.query.status) retry = retry.eq('status', req.query.status);
     if (req.query.search) {
       for (const term of String(req.query.search).trim().split(/\s+/).slice(0, 8)) {
-        const sf = buildSearchFilter(term, ['first_name', 'last_name', 'email']);
+        const sf = clientSearch(term);
         if (sf) retry = retry.or(sf);
       }
     }
@@ -98,7 +106,7 @@ router.get('/inactive-review', requireAuth, async (req, res) => {
 
     const { data: all, error } = await supabase
       .from('clients')
-      .select('id, first_name, last_name, last_visit_at, created_at, total_visits, archived_at, blocked_at')
+      .select('id, first_name, last_name, instagram_username, last_visit_at, created_at, total_visits, archived_at, blocked_at')
       .eq('beautician_id', req.beautician.id);
     if (error) {
       // Fail soft: the card simply does not appear. Never break the page.
@@ -136,6 +144,7 @@ router.get('/inactive-review', requireAuth, async (req, res) => {
         id: c.id,
         first_name: c.first_name,
         last_name: c.last_name,
+        instagram_username: c.instagram_username || null,
         last_visit_at: c.last_visit_at,
         total_visits: c.total_visits || 0,
       })),

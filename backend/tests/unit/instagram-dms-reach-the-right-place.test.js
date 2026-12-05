@@ -494,12 +494,25 @@ describe('owner-first Instagram conversations and delivery ordering', () => {
     expect(sends).toHaveLength(0);
   });
 
+  it('finds the correct handle in a salon-started conversation when direct profile access is unavailable', async () => {
+    seedSalon({ instagram_dm_mode: 'off' });
+    graph[`graph.instagram.com/v21.0/${SENDER}`] = () => ({ ok: false, status: 400, body: { error: { code: 230 } } });
+    graph['/me/conversations?'] = () => ok({ data: [{ participants: { data: [
+      { id: IG_ACCOUNT, username: 'salon' }, { id: SENDER, username: 'the_right_person' },
+    ] } }] });
+    await postWebhook(delivery([ownerEvent()]));
+    await vi.waitFor(() => expect(db.clients[0]?.instagram_username).toBe('the_right_person'));
+    expect(db.messages).toHaveLength(1);
+    expect(db.messages[0].authored_by).toBe('human');
+    expect(sends).toHaveLength(0);
+  });
+
   it('records a native owner-first message and reuses its scoped identity when the client answers', async () => {
     seedSalon({ instagram_dm_mode: 'off' });
     await postWebhook(delivery([ownerEvent()]));
     expect(db.clients).toHaveLength(1);
     const id = db.clients[0].id;
-    expect(db.clients[0]).toMatchObject({ beautician_id: 'b-ellie', instagram_id: SENDER, first_name: 'Instagram User' });
+    await vi.waitFor(() => expect(db.clients[0]).toMatchObject({ beautician_id: 'b-ellie', instagram_id: SENDER, first_name: 'Sophie', instagram_username: 'sophie.b' }));
     expect(db.messages[0]).toMatchObject({ client_id: id, authored_by: 'human', direction: 'outbound', created_at: '2026-08-31T21:39:00.000Z' });
     expect(sends).toHaveLength(0);
     await postWebhook(dm({ mid: 'birthday-thanks', text: 'Thank you gorg ♥️♥️' }));

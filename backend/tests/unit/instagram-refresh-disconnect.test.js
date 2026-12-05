@@ -8,11 +8,10 @@ vi.mock('../../src/config.js',()=>({supabase:{from(table){
     if(patch){if(matches()){Object.assign(state.profile,patch);return {data:[{id:state.profile.id}],error:null};}return {data:[],error:null};}
     return {data:matches()?[{...state.profile}]:[],error:null};
   };
-  const q={select:()=>q,not:()=>q,eq:(k,v)=>{filters.push([k,v]);return q;},update:p=>{patch=p;return q;},or:()=>q,limit:()=>q,
+  const q={select:()=>q,not:()=>q,eq:(k,v)=>{filters.push([k,v]);return q;},update:p=>{patch=p;return q;},or:()=>q,order:()=>q,limit:()=>q,
     maybeSingle:async()=>{const result=settle();return {...result,data:result.data[0]||null};},then:(resolve,reject)=>Promise.resolve(settle()).then(resolve,reject)};
   return q;
 }}}));
-vi.mock('../../src/routes/instagram-webhooks.js',()=>({fetchInstagramIdentity:vi.fn()}));
 vi.mock('@sentry/node',()=>({captureMessage:vi.fn()}));
 const {refreshInstagramTokens}=await import('../../src/services/instagram-token-refresh.js');
 beforeEach(()=>{state.profile={id:'salon',instagram_page_id:'111',instagram_page_token:'old-token'};state.clientReads=0;});

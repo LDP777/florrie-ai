@@ -32,6 +32,7 @@ import { isOptOutMessage, applyOptOut, OPT_OUT_CONFIRMATION } from '../lib/opt-o
 import { queueReplyLearning } from '../services/reply-learning.js';
 import { describeInstagramStoryReply, formatInstagramStoryReply, isUnavailableStoryContext } from '../lib/instagram-story-context.js';
 import { isSocialLead } from '../lib/inbox-space.js';
+import { fetchInstagramIdentity, fillInstagramIdentity, PLACEHOLDER_NAME } from '../services/instagram-identity.js';
 
 const router = Router();
 
@@ -291,6 +292,14 @@ async function ownerEchoClient(beauticianId, instagramId) {
   return null;
 }
 
+async function identifyEchoRecipient(owner, clientId, instagramId) {
+  const { data, error } = await supabase.from('clients')
+    .select('id,first_name,instagram_id,instagram_username')
+    .eq('beautician_id', owner.id).eq('id', clientId).eq('instagram_id', instagramId).maybeSingle();
+  if (error) throw new Error('Instagram recipient lookup failed');
+  if (data && !data.instagram_username?.trim()) await fillInstagramIdentity(supabase, owner, data);
+}
+
 async function handleInstagramEcho(event, entryId, { deferLearning = false } = {}) {
   const mid = event.message?.mid;
   const text = typeof event.message?.text === 'string' ? event.message.text : '';
@@ -383,6 +392,11 @@ async function handleInstagramEcho(event, entryId, { deferLearning = false } = {
 
   logger.info({ beauticianId: beautician.id, clientId: client.id },
     'Instagram echo: recorded the owner\'s own reply');
+  // An artist may be the first person to write. Store her message before
+  // looking up the recipient so a slow profile can never delay the handover.
+  void identifyEchoRecipient(beautician, client.id, clientIgId).catch(() => {
+    logger.warn({ clientId: client.id }, 'Instagram echo profile will be retried');
+  });
   // An uncertain echo must still pause Florrie in this thread, but must not
   // teach her. Only checked text replies enter the private approval queue;
   // media can change the meaning of a caption, and no suggestion is approved
@@ -596,31 +610,10 @@ export function describeInstagramAttachment(attachment) {
   };
 }
 
-const PLACEHOLDER_NAME = 'Instagram User';
-
-/**
- * Write the @handle onto the client record.
- *
- * Deliberately separate from the insert/update that creates the client: the
- * column arrives in migration 016, which is applied by hand, and a client
- * record failing to save because of a missing column would lose the DM
- * entirely. Best effort, logged, never thrown.
- */
-async function saveInstagramUsername(clientId, username) {
-  if (!clientId || !username) return;
-  const { error } = await supabase
-    .from('clients')
-    .update({ instagram_username: username })
-    .eq('id', clientId);
-  if (error) {
-    logger.warn({ err: error, clientId }, 'Could not save instagram_username (migration 016 applied?)');
-  }
-}
-
 /**
  * Mark a stored message as junk.
  *
- * Same reasoning as saveInstagramUsername: the flag is a nice-to-have on the
+ * The flag is a nice-to-have on the
  * row, and the suppression decisions below are already made in memory, so a
  * failed write costs us a label rather than a message.
  */
@@ -677,18 +670,21 @@ async function processInstagramDM(beautician, senderId, messageText, messageId, 
     // Try to get profile info from Instagram
     const { name, username } = await fetchInstagramIdentity(senderId, beautician.instagram_page_token);
 
-    // Create new client
-    const { data: newClient, error: clientInsertErr } = await supabase
-      .from('clients')
-      .insert({
-        beautician_id: beautician.id,
-        first_name: name || 'Instagram User',
-        instagram_id: senderId,
-        preferred_channel: 'instagram',
-        status: 'new',
-      })
-      .select()
-      .single();
+    const record = {
+      beautician_id: beautician.id,
+      first_name: name || PLACEHOLDER_NAME,
+      instagram_id: senderId,
+      preferred_channel: 'instagram',
+      status: 'new',
+    };
+    const insert = row => supabase.from('clients').insert(row).select().single();
+    let { data: newClient, error: clientInsertErr } = await insert(
+      username ? { ...record, instagram_username: username } : record
+    );
+    // A database awaiting the username column can still receive its DMs.
+    if (username && ['42703', 'PGRST204'].includes(clientInsertErr?.code)) {
+      ({ data: newClient, error: clientInsertErr } = await insert(record));
+    }
 
     if (clientInsertErr) {
       // This error was swallowed until 31 August 2026, and swallowing it was
@@ -702,34 +698,13 @@ async function processInstagramDM(beautician, senderId, messageText, messageId, 
 
     client = newClient;
     if (newClient) {
-      await saveInstagramUsername(newClient.id, username);
-      if (username) client = { ...newClient, instagram_username: username };
       logger.info({ beauticianId: beautician.id, instagramId: senderId, named: !!name, handled: !!username }, 'Created new client from Instagram DM');
     }
-  } else if (client.first_name === PLACEHOLDER_NAME || client.instagram_username === null) {
-    // Self-heal. Everyone who DM'd before the lookup worked is stuck as
-    // "Instagram User" with no handle; retry on their next message and keep
-    // whatever Instagram gives us. While her token is expired this is a no-op.
-    //
-    // `instagram_username === null` means the column is there and empty, so it
-    // is worth asking again. `undefined` means migration 016 has not landed,
-    // and chasing a handle we cannot store would burn a Graph call per DM.
-    const { name, username } = await fetchInstagramIdentity(senderId, beautician.instagram_page_token);
-    if (name && name !== PLACEHOLDER_NAME && client.first_name === PLACEHOLDER_NAME) {
-      const { data: renamed } = await supabase
-        .from('clients')
-        .update({ first_name: name })
-        .eq('id', client.id)
-        .select()
-        .single();
-      if (renamed) {
-        client = renamed;
-        logger.info({ clientId: client.id, instagramId: senderId }, 'Backfilled Instagram client name');
-      }
-    }
-    if (username && client.instagram_username === null) {
-      await saveInstagramUsername(client.id, username);
-      client = { ...client, instagram_username: username };
+  } else {
+    try {
+      client = { ...client, ...await fillInstagramIdentity(supabase, beautician, client) };
+    } catch {
+      logger.warn({ clientId: client.id }, 'Instagram sender profile will be retried');
     }
   }
 
@@ -962,63 +937,5 @@ async function processInstagramDM(beautician, senderId, messageText, messageId, 
   }
 }
 
-/**
- * Ask Instagram who this sender actually is.
- * Returns { name, username }, either of which may be null.
- *
- * This was failing silently for every DM (every client landed as "Instagram
- * User"), because a non-ok response was swallowed with no log. It now logs the
- * Graph error so we can see WHY.
- *
- * The username is what Ellie recognises people by, so it is returned in its
- * own right rather than being melted into the display name. Note that as of
- * 2026-06-21 her token is expired, so every one of these calls comes back as
- * an OAuthException. That is survivable by design: callers treat a null
- * identity as "not known yet" and try again on the next message or on the
- * nightly backfill, so this starts working the moment she reconnects.
- */
-export async function fetchInstagramIdentity(userId, token) {
-  const empty = { name: null, username: null };
-  const igToken = token || process.env.INSTAGRAM_PAGE_TOKEN;
-  if (!igToken) {
-    logger.warn({ userId }, 'IG profile lookup skipped: no page token');
-    return empty;
-  }
-
-  // Try richest -> simplest. Requesting `username` for a sender on a personal
-  // Instagram account makes the WHOLE call 400 (username is only exposed for
-  // pro accounts / with advanced access), which is why every DM was landing as
-  // "Instagram User". `name` is available for any sender who messaged you, so
-  // fall back to it alone.
-  const attempts = ['name,username', 'name', 'username'];
-  let lastErr = null;
-  for (const fields of attempts) {
-    try {
-      const res = await fetch(
-        `https://graph.instagram.com/v21.0/${userId}?fields=${fields}`,
-        { headers: { Authorization: `Bearer ${igToken}` } }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        lastErr = data?.error || { status: res.status };
-        continue; // drop a field and retry
-      }
-      const username = normaliseHandle(data.username);
-      const name = data.name || (username ? `@${username}` : null);
-      if (name || username) return { name, username };
-      lastErr = { reason: 'no name/username in response', data };
-    } catch (err) {
-      lastErr = { message: String(err) };
-    }
-  }
-  logger.warn({ userId, lastErr }, 'IG profile lookup failed after all field attempts');
-  return empty;
-}
-
-/** Store handles bare, with no leading @, so lookups and display agree. */
-function normaliseHandle(raw) {
-  const h = String(raw || '').trim().replace(/^@+/, '');
-  return h || null;
-}
-
+export { fetchInstagramIdentity };
 export default router;

@@ -30,7 +30,7 @@ const router = Router();
 router.get('/', requireAuth, async (req, res) => {
   const { data, error } = await supabase
     .from('messages')
-    .select('*, clients(first_name, last_name, phone, email, whatsapp_id)')
+    .select('*, clients(first_name, last_name, phone, email, whatsapp_id, instagram_username)')
     .eq('beautician_id', req.beautician.id)
     .eq('escalated', true)
     .eq('resolved', false)

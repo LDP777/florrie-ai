@@ -1,3 +1,4 @@
+import { clientLabel, usernameSearch } from '../lib/client-label.js';
 import { LinkedConversation } from '../components/ConversationContext.jsx';
 import { useClientPrivacy, PrivateText, PrivateSection } from '../contexts/ClientPrivacyContext.jsx';
 import ConsultationSection from '../components/ClientCareRecord.jsx';
@@ -291,13 +292,15 @@ export default function Clients() {
         // the search input and only run the phone match if there's something
         // numeric left, otherwise Postgres complains about an empty pattern.
         const digits = search.replace(/\D/g, '');
-        const escaped = search.replace(/[%,]/g, '');
+        const escaped = search.replace(/[%,()"\\]/g, '');
         const parts = [
           `first_name.ilike.%${escaped}%`,
           `last_name.ilike.%${escaped}%`,
           `email.ilike.%${escaped}%`,
         ];
-        if (digits.length >= 3) parts.push(`phone.ilike.%${digits}%`);
+        const handle = usernameSearch(search);
+        if (handle) parts.push(handle);
+        if (digits.length >= 3 && !search.trim().startsWith('@')) parts.push(`phone.ilike.%${digits}%`);
         q = q.or(parts.join(','));
       }
 
@@ -334,7 +337,7 @@ export default function Clients() {
       // Imported batch: newest first inside the batch.
       sorted.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
     } else if (sort === 'az') {
-      sorted.sort((a, b) => `${a.first_name} ${a.last_name || ''}`.localeCompare(`${b.first_name} ${b.last_name || ''}`));
+      sorted.sort((a, b) => clientLabel(a).title.localeCompare(clientLabel(b).title));
     } else if (sort === 'visits') {
       sorted.sort((a, b) => (b.total_visits || 0) - (a.total_visits || 0));
     } else if (sort === 'added') {
@@ -418,7 +421,7 @@ export default function Clients() {
     return acc;
   }, {});
   const filtered = showArchived
-    ? [...archivedClients].sort((a, b) => `${a.first_name} ${a.last_name || ''}`.localeCompare(`${b.first_name} ${b.last_name || ''}`))
+    ? [...archivedClients].sort((a, b) => clientLabel(a).title.localeCompare(clientLabel(b).title))
     : applyFilterSort(activeClients);
 
   // She has 868 of these and can see six. Rendering all of them cost 7,028 DOM
@@ -731,7 +734,7 @@ export default function Clients() {
       <div style={styles.searchWrap}>
         <input
           type="text"
-          placeholder={hidden ? "Client search hidden" : "Search by name, phone, or email..."}
+          placeholder={hidden ? "Client search hidden" : "Name, @username, phone or email"}
           value={hidden ? '' : search}
           disabled={hidden}
           onChange={e => setSearch(e.target.value)}
@@ -875,13 +878,14 @@ export default function Clients() {
                   </div>
                 )}
                 <div style={styles.clientAvatar}>
-                  {hidden ? '•' : (c.first_name?.[0] || '?').toUpperCase()}
+                  {hidden ? '•' : clientLabel(c).title.replace(/^@/, '')[0].toUpperCase()}
                 </div>
                 <div style={styles.clientInfo}>
                   <span style={styles.clientName}>
-                    <PrivateText placeholder="Client">{c.first_name} {c.last_name || ''}</PrivateText>
+                    <PrivateText placeholder="Client">{clientLabel(c).title}</PrivateText>
                     {c.imported_from && <span style={styles.importedChip}>imported</span>}
                   </span>
+                  {!hidden && clientLabel(c).detail && <span style={{ ...styles.clientMeta, overflowWrap: 'anywhere' }}>{clientLabel(c).detail}</span>}
                   {(() => {
                     const line = clientStateLine(c, nextApptMap[c.id]);
                     return (
@@ -987,7 +991,7 @@ export default function Clients() {
               (inactiveReview?.candidates || []).map(c => (
                 <div key={c.id} style={styles.reviewRow}>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={styles.reviewRowName}><PrivateText placeholder="Client">{c.first_name} {c.last_name || ''}</PrivateText></div>
+                    <div style={styles.reviewRowName}><PrivateText placeholder="Client">{clientLabel(c).title}</PrivateText></div>
                     <div style={styles.reviewRowMeta}>
                       {c.last_visit_at
                         ? `Last visit ${new Date(c.last_visit_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`
@@ -1071,7 +1075,7 @@ function ClientDetailPanel({ detail, onClose, onNavigate, onChanged }) {
   const [archiving, setArchiving] = useState(false);
   async function toggleArchive() {
     const next = !archived;
-    if (next && !confirm(`Archive ${client.first_name || 'this client'}? They will be hidden from your client list. Nothing is deleted, and they come straight back if they book or message again.`)) return;
+    if (next && !confirm(`Archive ${clientLabel(client).title}? They will be hidden from your client list. Nothing is deleted, and they come straight back if they book or message again.`)) return;
     setArchiving(true);
     try {
       const token = (await supabase.auth.getSession())?.data?.session?.access_token;
@@ -1094,7 +1098,7 @@ function ClientDetailPanel({ detail, onClose, onNavigate, onChanged }) {
   const [blocking, setBlocking] = useState(false);
   async function toggleBlock() {
     const next = !blocked;
-    if (next && !confirm(`Block ${client.first_name || 'this client'}? They will not be able to book online. You can still add them yourself, and you can unblock them any time.`)) return;
+    if (next && !confirm(`Block ${clientLabel(client).title}? They will not be able to book online. You can still add them yourself, and you can unblock them any time.`)) return;
     setBlocking(true);
     try {
       const token = (await supabase.auth.getSession())?.data?.session?.access_token;
@@ -1213,9 +1217,10 @@ function ClientDetailPanel({ detail, onClose, onNavigate, onChanged }) {
         {/* Header */}
         <div style={styles.detailHeader}>
           <div style={styles.detailAvatar}>
-            <PrivateText placeholder="•">{(client?.first_name?.[0] || '?').toUpperCase()}</PrivateText>
+            <PrivateText placeholder="•">{clientLabel(client).title.replace(/^@/, '')[0].toUpperCase()}</PrivateText>
           </div>
-          <h2 style={styles.detailName}><PrivateText placeholder="Client">{client?.first_name} {client?.last_name || ''}</PrivateText></h2>
+          <h2 style={{ ...styles.detailName, overflowWrap: 'anywhere' }}><PrivateText placeholder="Client">{clientLabel(client).title}</PrivateText></h2>
+          {!hidden && clientLabel(client).detail && <span style={{ ...styles.clientMeta, overflowWrap: 'anywhere' }}>{clientLabel(client).detail}</span>}
           <div style={styles.detailBadges}>
             <span style={{ ...styles.healthBadge,
               background: healthColor === '#306F33' ? 'var(--success-bg)'
@@ -1351,10 +1356,10 @@ function ClientDetailPanel({ detail, onClose, onNavigate, onChanged }) {
             <div style={styles.aiInsight}>
               <span style={{ fontSize: 14 }}><Icon name="sparkles" size={15} /></span>
               <span style={styles.aiInsightText}>
-                {healthLabel === 'Dormant' ? `${client?.first_name} hasn't been in for ${daysSinceVisit} days. Send a comeback message?`
-                  : healthLabel === 'Cooling' ? `${client?.first_name}'s visits are slowing down. A rebook nudge might help.`
-                  : client?.total_visits >= 5 ? `${client?.first_name} is a loyal regular, ${client?.total_visits} visits. Consider a loyalty treat.`
-                  : `${client?.first_name} is building a habit. Keep the experience great.`}
+                {healthLabel === 'Dormant' ? `${clientLabel(client).title} hasn't been in for ${daysSinceVisit} days. Send a comeback message?`
+                  : healthLabel === 'Cooling' ? `${clientLabel(client).title}'s visits are slowing down. A rebook nudge might help.`
+                  : client?.total_visits >= 5 ? `${clientLabel(client).title} is a loyal regular, ${client?.total_visits} visits. Consider a loyalty treat.`
+                  : `${clientLabel(client).title} is building a habit. Keep the experience great.`}
               </span>
             </div>
 

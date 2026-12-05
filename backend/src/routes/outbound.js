@@ -27,7 +27,7 @@ router.use(requireAuth);
 router.get('/pending', async (req, res) => {
   const { data, error } = await supabase
     .from('outbound_sends')
-    .select('id, client_id, message_type, tier, channel, status, reason, body, created_at, clients(first_name, last_name)')
+    .select('id, client_id, message_type, tier, channel, status, reason, body, created_at, clients(first_name, last_name, instagram_username)')
     .eq('beautician_id', req.beautician.id)
     .eq('status', 'pending_approval')
     .order('created_at', { ascending: true })

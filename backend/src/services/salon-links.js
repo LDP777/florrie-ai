@@ -107,7 +107,9 @@ export async function linkedProfile(db, owner, id, timezone) {
       id: link.id,
       state: 'thread',
       thread: thread.id,
-      name: thread.instagram_username || name(thread),
+      name: thread.instagram_username
+        ? '@' + thread.instagram_username.replace(/^@+/, '')
+        : /^instagram user$/i.test(name(thread)) ? 'Username unavailable' : name(thread),
     };
   }
   const target = await person(db, owner, link.client_id);

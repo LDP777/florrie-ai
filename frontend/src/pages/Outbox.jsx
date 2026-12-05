@@ -1,3 +1,4 @@
+import { clientLabel } from '../lib/client-label.js';
 import { PrivateText, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import { successfulBatchIds } from './more-reliability.js';
 /**
@@ -74,17 +75,8 @@ function channelMeta(channel) {
   return { icon: 'forum', label: c ? c.charAt(0).toUpperCase() + c.slice(1) : 'Message' };
 }
 
-function displayNameOf(first, last) {
-  // Show first + last so Ellie can tell apart clients who share a first name.
-  // This is a label she sees only; the client-facing message body is separate.
-  const f = (first || '').trim();
-  const l = (last || '').trim();
-  if (f && l) return `${f} ${l}`;
-  return f || l || 'A client';
-}
-
 function initialOf(name) {
-  return (name || 'C').trim().charAt(0).toUpperCase() || 'C';
+  return (name || 'C').trim().replace(/^@/, '').charAt(0).toUpperCase() || 'C';
 }
 
 async function authedFetch(path, opts = {}) {
@@ -113,7 +105,7 @@ async function authedFetch(path, opts = {}) {
 
 // Normalise a held proactive row into the shared shape.
 function fromHold(row) {
-  const first = displayNameOf(row.clients?.first_name, row.clients?.last_name);
+  const first = row.clients ? clientLabel(row.clients, row.channel === 'instagram').title : 'A client';
   return {
     key: `hold-${row.id}`,
     kind: 'hold',
@@ -139,7 +131,7 @@ function fromHold(row) {
 // editable text is Florrie's suggested reply (ai_response), not the client's
 // inbound message.
 function fromEscalation(row) {
-  const first = displayNameOf(row.clients?.first_name, row.clients?.last_name);
+  const first = row.clients ? clientLabel(row.clients, row.channel === 'instagram').title : 'A client';
   return {
     key: `reply-${row.id}`,
     kind: 'reply',

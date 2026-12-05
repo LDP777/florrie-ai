@@ -104,6 +104,7 @@ jobs:
       - run: npm run check:voice:browser --workspace frontend
       - run: node scripts/check-password-recovery.mjs
         working-directory: frontend
+      - run: node --test frontend/src/lib/client-label.test.mjs
       - run: npm run check:connected --workspace frontend
       - run: npm run check:content:v2 --workspace frontend
         env:

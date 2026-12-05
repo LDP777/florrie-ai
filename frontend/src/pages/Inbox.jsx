@@ -1,3 +1,4 @@
+import { clientLabel, isPlaceholderName, instagramUsername } from '../lib/client-label.js';
 import ConversationContext from '../components/ConversationContext.jsx';
 import { explainHold } from '../lib/hold-reasons.js';
 import { useClientPrivacy, PrivateText, PrivateSection } from '../contexts/ClientPrivacyContext.jsx';
@@ -258,31 +259,6 @@ function segmentOf(t) {
   return fallbackSegment(t);
 }
 
-// Instagram contacts usually arrive with no name, so the webhook stores
-// "Instagram User". For those the @handle IS the identity, so it replaces the
-// placeholder rather than sitting next to it.
-const PLACEHOLDER_NAMES = new Set(['instagram user', 'client', 'unknown']);
-function isPlaceholderName(name) {
-  return !name || PLACEHOLDER_NAMES.has(name.trim().toLowerCase());
-}
-function handleOf(t) {
-  const h = (t.instagram_username || '').trim().replace(/^@/, '');
-  return h || null;
-}
-function displayName(t) {
-  const name = clientFullName(t);
-  const handle = handleOf(t);
-  if (handle && isPlaceholderName(name)) return `@${handle}`;
-  return name;
-}
-// The handle shown BESIDE a real name. Null when the handle is already doing
-// duty as the name, so a row never reads "@ellie @ellie".
-function secondaryHandle(t) {
-  const handle = handleOf(t);
-  if (!handle || isPlaceholderName(clientFullName(t))) return null;
-  return `@${handle}`;
-}
-
 /**
  * The two spaces. Split by RELATIONSHIP, not channel: since Instagram DMs
  * went live the single list was taken over by stranger noise, burying the
@@ -332,7 +308,7 @@ function readStoredSpace() {
 // contacts have no name to search for.
 function threadMatches(t, q) {
   if (!q) return true;
-  const handle = handleOf(t);
+  const handle = instagramUsername(t.instagram_username);
   return clientFullName(t).toLowerCase().includes(q)
     || (handle ? handle.toLowerCase().includes(q) : false);
 }
@@ -856,8 +832,9 @@ function ThreadList({ sections, visibleCount, error, search, onSearch, onOpen, o
 // scroll past the whole lane and lose nothing.
 function ThreadRow({ thread, active, onOpen, onDelete, muted = false, quiet = false, hideTypeChip = false }) {
   const { hidden } = useClientPrivacy();
-  const name = hidden ? 'Client' : displayName(thread);
-  const handle = hidden ? null : secondaryHandle(thread);
+  const label = clientLabel(thread, thread.last_channel === 'instagram');
+  const name = hidden ? 'Client' : label.title;
+  const handle = hidden ? null : label.detail;
   const isUnread = thread.unread_count > 0;
   const loud = isUnread && !quiet;
   const flagged = !quiet && !!thread.needs_attention;
@@ -922,11 +899,10 @@ function ThreadRow({ thread, active, onOpen, onDelete, muted = false, quiet = fa
           <span style={S.rowTop}>
             <span style={S.rowNameWrap}>
               <span style={{ ...S.rowName,
+                ...(name.startsWith('@') ? { whiteSpace: 'normal', overflowWrap: 'anywhere' } : {}),
                 ...((automated || muted) && !owed ? S.rowNameMuted : {}),
                 fontWeight: owed || loud ? 700 : (automated || muted) ? 500 : 600,
               }}>{name}</span>
-              {/* The handle is how she recognises an Instagram contact, so it
-                  rides beside the name rather than hiding on the profile. */}
               {handle && <span style={S.rowHandle}>{handle}</span>}
             </span>
             <span style={{ ...S.rowTime, ...((automated || muted) && !owed ? S.rowTimeMuted : {}) }}>
@@ -1313,12 +1289,8 @@ function Conversation({ clientId, onBack, onSent, embedded = false }) {
   }
   const holdExplanation = explainHold(state.handoff?.reason, 'They have asked a question. Read the latest messages before replying.');
   const handoffExplanation = holdExplanation === state.handoff?.reason ? 'Florrie held this for you. Read the latest messages before replying.' : holdExplanation;
-  const storedName = [client?.first_name, client?.last_name].filter(Boolean).join(' ');
-  const igHandle = (client?.instagram_username || '').trim().replace(/^@/, '') || null;
-  // Same rule as the list: when all we have is "Instagram User", the handle is
-  // the only identity she can recognise, so it becomes the title.
-  const fullName = igHandle && isPlaceholderName(storedName) ? `@${igHandle}` : (storedName || 'Client');
-  const headerHandle = igHandle && !isPlaceholderName(storedName) ? `@${igHandle}` : null;
+  const fullName = clientLabel(client).title;
+  const heading = clientLabel(client, channel === 'instagram');
 
   // Fold runs of consecutive Florrie-sent messages (2+) behind a quiet
   // divider, so stretches she handled alone read as one line, not noise.
@@ -1388,8 +1360,8 @@ function Conversation({ clientId, onBack, onSent, embedded = false }) {
       <ConvoHeader
         onBack={onBack}
         embedded={embedded}
-        clientName={fullName}
-        handle={headerHandle}
+        clientName={heading.title}
+        handle={heading.detail}
         navigate={navigate}
         clientId={client?.id}
         channel={channel}
@@ -1664,7 +1636,7 @@ function ConvoHeader({ book, bookingCheck, links, linksOpen, toggleLinks, onBack
     : Number.isFinite(meta?.visits) ? `${meta.visits} visit${meta.visits === 1 ? '' : 's'}` : null;
   return (
     <div className="fl-chat-header" style={S.convoHeader}>
-      <div style={S.convoTopRow}>
+      <div className={!hidden && clientName.startsWith('@') ? "ig-person" : undefined} style={S.convoTopRow}>
         {!embedded && (
           <button onClick={onBack} style={S.backBtn} aria-label="Back to inbox">
             <Icon name={iconName('chevron_left')} size={22} inline />
@@ -1673,13 +1645,15 @@ function ConvoHeader({ book, bookingCheck, links, linksOpen, toggleLinks, onBack
         <span className={links?"cc-avatar":undefined} style={{ ...S.convoAvatar,
           boxShadow: channel ? `0 0 0 2px ${channelOf(channel).tint}99` : 'inset 0 0 0 1px rgba(146,64,94,0.05)',
         }}>{hidden ? '•' : initialOf(clientName)}</span>
-        <div style={S.convoNameCol}>
-          <span style={S.convoNameRow}>
-            <span style={S.convoName}><PrivateText placeholder="Client">{clientName}</PrivateText></span>
+        <div className="chat-person" style={S.convoNameCol}>
+          <span className="chat-person-title" style={S.convoNameRow}>
+            <span style={clientName.startsWith('@') && !hidden ? { ...S.convoName, whiteSpace: 'normal', overflowWrap: 'anywhere' } : S.convoName}><PrivateText placeholder="Client">{clientName}</PrivateText></span>
             {channel && <ChannelMark channel={channel} size={16} />}
           </span>
-          {handle && !hidden && <span style={S.metaLine}>{handle}</span>}
-          {visitSummary && !hidden && <span className="fl-chat-visit" style={S.metaLine}>{visitSummary}</span>}
+          {!hidden && (handle || visitSummary) && <span className="chat-person-details">
+            {handle && <span style={S.metaLine}>{handle}</span>}
+            {visitSummary && <span className="fl-chat-visit" style={S.metaLine}>{visitSummary}</span>}
+          </span>}
         </div>
         {links && <button type="button" style={S.viewProfileBtn} aria-expanded={linksOpen}
           aria-label="Links to client records and post enquiries" onClick={toggleLinks}>{linksOpen?'Close':'Links'}</button>}
@@ -2219,12 +2193,11 @@ const S = {
   },
   rowBody: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 },
   rowTop: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 },
-  // Name and handle share one line. The name gives up space first, so a long
-  // real name truncates before the handle disappears entirely.
-  rowNameWrap: { display: 'flex', alignItems: 'baseline', gap: 5, minWidth: 0, overflow: 'hidden' },
+  // Keep the Instagram handle readable on narrow phones.
+  rowNameWrap: { display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 1, minWidth: 0, overflow: 'hidden' },
   rowHandle: {
     fontSize: 11.5, color: 'var(--text-muted, #6B5D54)', fontWeight: 500, flexShrink: 0,
-    maxWidth: '46%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+    maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
   },
   rowName: { fontSize: 15, color: 'var(--text-primary, #241B17)', letterSpacing: '-0.01em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
   rowTime: { fontSize: 11, color: 'var(--text-muted, #6B5D54)', flexShrink: 0, fontWeight: 500, letterSpacing: '0.01em' },
