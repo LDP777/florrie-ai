@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-12-05',
     changes: [
       {
+        id: 'instagram-handles',
+        commits: ['022d04e'],
+        title: 'Find Instagram chats by username',
+        description: 'Instagram chats show the @username when available. You can search for it in Inbox and Clients. Saved names stay on the client record.',
+        to: '/inbox', linkLabel: 'Open Inbox',
+      },
+      {
         id: 'open-saved-photos',
         title: 'Open a saved photo',
         description: 'Tap a photo in Content to see it in full. Check permission to save or share it. Pick a treatment to make a draft.',
