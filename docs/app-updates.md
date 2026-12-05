@@ -1,13 +1,15 @@
-# In-app updates
+# What’s new
 
-The **More → What’s new** page is at `/updates`. Its content lives in `frontend/src/pages/app-updates.js` and ships with the app. It needs no extra account permission or database request.
+Artists open **More → What’s new** at `/updates`. Edit `frontend/src/pages/app-updates.js` once. The build includes an offline copy and publishes the same notes at `/florrie-updates.json`. The public file contains plain text and links, without commit evidence. Never put salon data, credentials, private links or internal incidents in it.
 
-When releasing a useful change:
+More and What’s new check the feed when opened, when the app returns to the foreground and when connectivity returns. A dot beside What’s new means the latest group has changed since that salon last opened it on this device. The page keeps the last working copy if a check fails. Search covers all dates.
 
-1. Add a short entry to the dated history, newest first. Use the actual release date. Group small related fixes into one entry.
-2. Say what the salon owner can now do, in a short title and one or two plain sentences. Keep implementation details and promises of future features out.
-3. Link to the relevant screen when useful. Check that the route exists on web and iPhone.
-4. Record the supporting commit IDs in `commits` for future checks. These are not displayed in the app.
-5. Build and check `/more` and `/updates`, including a narrow phone. Add the release commit ID after it exists if the entry is added in the same release.
+An iPhone needs the first build with this reader installed once. Earlier builds have a fixed list. Later builds can read new announcements without an installation. A note can describe a feature that still needs an app update. Older readers only offer links to exact destinations they already know.
 
-The initial history covers verified releases on 14, 16, 17 and 18 November 2026. It is deliberately selective. It contains no client records, credentials or claims that pending platform approvals are complete.
+## With each release
+
+1. Check what an artist or client can do. Add a dated entry for each useful change, newest first. Keep the ID stable when correcting wording.
+2. Write a short title and one or two sentences. Name the button or screen to use. Keep plans, unverified approvals and private details out.
+3. Link directly to the right tool or tab. Include the supporting commits in `commits`. If necessary, commit the feature locally first, then the note, and push them together.
+4. Run `npm run build --workspace frontend`, `node --test frontend/src/lib/update-history.test.mjs` and `node frontend/scripts/check-updates.mjs`. Check search, links and phone layout. CI flags product changes without a history edit for review. Internal fixes do not require a public note.
+5. After deployment, check the live JSON and the signed-in page. A successful iPhone archive alone cannot confirm TestFlight distribution.

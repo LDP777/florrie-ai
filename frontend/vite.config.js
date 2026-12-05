@@ -3,6 +3,26 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import fs from 'fs';
 import path from 'path';
+import { APP_UPDATES } from './src/pages/app-updates.js';
+import { publicHistory, readHistory } from './src/lib/update-history.js';
+
+// Publish only salon-facing copy. Native builds fetch this same static asset.
+const historyFeed = publicHistory(APP_UPDATES);
+if (!readHistory(historyFeed, APP_UPDATES)) throw new Error('Invalid What’s new history');
+const historyJSON = JSON.stringify(historyFeed);
+const updatesPlugin = {
+  name: 'florrie-updates',
+  generateBundle() {
+    this.emitFile({ type: 'asset', fileName: 'florrie-updates.json', source: historyJSON });
+  },
+  configureServer(server) {
+    server.middlewares.use('/florrie-updates.json', (_req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.end(historyJSON);
+    });
+  },
+};
 
 // Custom plugin to force-clean dist before build
 const cleanDistPlugin = {
@@ -50,6 +70,7 @@ export default defineConfig({
   },
   plugins: [
     cleanDistPlugin,
+    updatesPlugin,
     react(),
     VitePWA({
       // Self-destruct the service worker: it kept precaching the app JS and serving

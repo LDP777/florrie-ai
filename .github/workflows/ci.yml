@@ -58,6 +58,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Check whether artists need a What's new entry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # A reminder for the release author. Maintenance needs no public note.
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BEFORE" || BEFORE=HEAD^
+          fi
+          if ! git diff --quiet "$BEFORE" HEAD -- frontend/src backend/src supabase/migrations &&
+             git diff --quiet "$BEFORE" HEAD -- frontend/src/pages/app-updates.js; then
+            echo "::warning file=frontend/src/pages/app-updates.js::Product files changed without a What's new entry. Check whether artists need a short note and a link."
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -87,6 +102,8 @@ jobs:
       # rather than in `npm run build` (Xcode Cloud has no chromium).
       - run: npx playwright install --with-deps chromium webkit
         working-directory: frontend
+      - run: node --test frontend/src/lib/update-history.test.mjs
+      - run: node frontend/scripts/check-updates.mjs
       - run: node frontend/scripts/check-ai-permission.mjs
       - run: npm run check:glass --workspace frontend
       - run: npm run check:more-commerce --workspace frontend
