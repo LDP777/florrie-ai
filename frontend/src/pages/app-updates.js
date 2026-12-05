@@ -2,6 +2,46 @@
 // Dates are release dates, not commit-author dates. See docs/app-updates.md.
 export const APP_UPDATES = [
   {
+    date: '2026-12-05',
+    changes: [
+      {
+        id: 'daily-client-brief',
+        title: 'See what needs you today',
+        description: 'Your brief shows upcoming client checks. Open a record, log a previous patch test or draft a message to arrange one.',
+        to: '/today', linkLabel: 'See your brief',
+        commits: ['73ec6e9'],
+      },
+      {
+        id: 'openings-in-brief',
+        title: 'Find someone for a gap',
+        description: 'Openings shows who might want the time and why. Choose who to ask or draft a post for that gap.',
+        to: '/today', linkLabel: 'Open Today',
+        commits: ['73ec6e9'],
+      },
+      {
+        id: 'verified-chat-record',
+        title: 'See bookings beside an Instagram chat',
+        description: 'Tap Links in a chat to invite the client. They verify their email and you approve the match. You can then see their visits and next booking.',
+        to: '/inbox', linkLabel: 'Open Inbox',
+        commits: ['73ec6e9'],
+      },
+      {
+        id: 'track-post-links',
+        title: 'See which posts bring in bookings',
+        description: 'Share a post’s booking link. Results shows opens, bookings and recorded card payments. You can also mark an enquiry against the post in Inbox.',
+        to: '/content', linkLabel: 'Open Content',
+        commits: ['73ec6e9'],
+      },
+      {
+        id: 'check-card-receipts',
+        title: 'Check a card receipt',
+        description: 'If a recent deposit or full payment doesn’t match a booking, open Ledger in Money to see what needs checking.',
+        to: '/money', linkLabel: 'Open Money',
+        commits: ['73ec6e9'],
+      },
+    ],
+  },
+  {
     date: '2026-12-04',
     changes: [
       {
