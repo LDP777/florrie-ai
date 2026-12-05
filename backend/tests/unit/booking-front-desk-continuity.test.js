@@ -185,6 +185,31 @@ describe('the front desk finishes the treatment question it actually asked', () 
     expect(fixture.confirmed).toEqual([]);
   });
 
+  it('leaves a spoken time for the artist when there is no offer', async () => {
+    fixture.intent = 'booking_request';
+    const result = await receive('Friday at half five please xx');
+    expect(result.handled).not.toBe(true);
+    expect(fixture.db.messages[0]).toMatchObject({ escalated: true, escalated_reason: 'participation:answer_context_unverified' });
+    expect(fixture.delivered).toEqual([]);
+    expect(fixture.db.appointments || []).toEqual([]);
+  });
+  it('matches a spoken time against the offered day and checks the diary', async () => {
+    fixture.slots = fixture.slots.map(s => ({ ...s, date: '2026-10-02', iso: '2026-10-02T' + s.time + ':00.000Z' }));
+    fixture.intent = 'booking_request';
+    expect((await receive('Can I book brow lamination please?')).handled).toBe(true);
+    vi.setSystemTime(+NOW + 1000);
+    expect((await receive('Friday at half five please xx')).handled).toBe(true);
+    expect(fixture.db.appointments).toMatchObject([{ starts_at: fixture.slots[2].iso, status: 'confirmed' }]);
+    expect(fixture.modelCalls).toHaveLength(1);
+  });
+  it('does not reserve the same clock time on a different day', async () => {
+    fixture.intent = 'booking_request';
+    expect((await receive('Can I book brow lamination please?')).handled).toBe(true);
+    vi.setSystemTime(+NOW + 1000);
+    await receive('Friday at half five please xx'); // Only Monday was offered.
+    expect(fixture.db.appointments || []).toEqual([]);
+    expect(fixture.confirmed).toEqual([]);
+  });
   it('finishes a time choice through the actual front desk and booking engine', async () => {
     fixture.intent = 'booking_request';
     expect((await receive('Can I book brow lamination please?')).handled).toBe(true);

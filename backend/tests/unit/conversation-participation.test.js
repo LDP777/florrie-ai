@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { participationDecision } from '../../src/lib/conversation-participation.js';
+import { isShortServiceAnswer, participationDecision } from '../../src/lib/conversation-participation.js';
 
 const NOW = Date.parse('2026-10-04T20:00:00Z');
 const at = ageMs => new Date(NOW - ageMs).toISOString();
@@ -68,10 +68,17 @@ describe('friendly framing never suppresses actual work or human handoff', () =>
 });
 
 describe('answers to service questions are protected from silence', () => {
+  it.each(['Not half five', 'After half five', 'Half five?', 'Friday at half five or Saturday',
+    'Need to leave by quarter to six', 'Half five next week', 'Half 💕 past 5', 'Friday at half five 👎'])(
+    'keeps ambiguous spoken replies out of the direct choice path: %s',
+    message => expect(isShortServiceAnswer(message)).toBe(false),
+  );
   it.each([
     'Yes', 'yes please ♥️', 'No xx', 'Okay lovely 💕', 'Sure thanks xx', 'That works',
     'The second one', 'Both please', 'Neither thanks', '👍', '👌🏽', '✅',
     '4pm', 'Friday at 4:30 please xx', '7 October', '7th December please', 'Tomorrow',
+    'Friday at half five please xx', 'Half past 4 thanks', 'Quarter to six on Monday x',
+    'Quarter past three please ❤️',
     'Hybrid stain please', 'Brow lamination and hybrid dye please if possible xx', 'Lash lift',
   ])('does not quiet a possible answer even without readable context: %s', message => {
     expect(decision(message, { conversationReadable: false }).action).toBe('continue');

@@ -1,3 +1,4 @@
+import { isSpokenSlotAnswer } from './booking-rules.js';
 import { hasExplicitBookingRequest } from './booking-request.js';
 import { appointmentChangeIntent } from './appointment-message-scenario.js';
 import { asksForHuman, atTheDoorPhrase } from './grounded-reply.js';
@@ -31,7 +32,7 @@ const MAX_ANSWER_AGE_MS = 24 * 60 * 60 * 1000;
 
 export function isShortServiceAnswer(message) {
   const text = undecorated(message);
-  return ANSWER.test(text) || SLOT_ANSWER.test(text)
+  return ANSWER.test(text) || SLOT_ANSWER.test(text) || isSpokenSlotAnswer(message)
     || /^(?:(?:the )?(?:first|second|third|1st|2nd|3rd)(?: one)?|that one|please|go on then)(?:[\s,!]*(?:please|thanks|x+))*[.!\s]*$/i.test(text)
     || (!words(message) && CHOICE_EMOJI.test(message));
 }
@@ -93,7 +94,8 @@ export function participationDecision({ message, classification = null, conversa
   if (!text) return outcome('review', 'participation_invalid');
   const framed = FRAME.test(text) || /^\s*["“].+["”]\s*$/s.test(text);
   const acknowledgementQuestion = /[?？]/u.test(text) && fullSocialClosure(text.replace(/[?？]/gu, ''), ownerName);
-  const answerFragment = isShortServiceAnswer(text) || treatmentAnswer(text);
+  const answerFragment = isShortServiceAnswer(text) || treatmentAnswer(text)
+    || isSpokenSlotAnswer(undecorated(text).replace(/\?+$/, ''));
   const explicitAction = Boolean(bookingContinuation || asksForHuman(text, ownerName) || atTheDoorPhrase(text)
     || appointmentChangeIntent(text) || hasExplicitBookingRequest(text) || isBookingProblem(text)
     || needsAPerson(text).yes || DIRECT_REQUEST.test(text)

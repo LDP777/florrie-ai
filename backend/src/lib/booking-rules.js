@@ -627,6 +627,20 @@ const WORD_HOURS = {
   seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
 };
 
+// A short, exact choice can answer a recent offer. Keep conditions, deadlines
+// and alternatives on the clarification path. The original message still has
+// to match a real slot. Only allow positive decoration after the clock.
+const spokenClock = '(?:half(?: past)?|quarter (?:past|to)) (?:' + Object.keys(WORD_HOURS).join('|') + '|0?[1-9]|1[0-2])';
+const spokenDay = '(?:on )?(?:' + WEEKDAYS.join('|') + '|today|tomorrow|tonight)';
+const SPOKEN_SLOT_ANSWER = new RegExp(
+  '^(?:' + spokenDay + '[, ]+(?:at )?' + spokenClock + '|(?:at )?' + spokenClock + '(?: ' + spokenDay + ')?)' +
+  '(?:[, ]+(?:please|thanks|thank you|x+))*[.! ]*$',
+);
+export function isSpokenSlotAnswer(message) {
+  const text = String(message || '').toLowerCase().trim().replace(/\s+/g, ' ').replace(/[❤♥💕💗💖🥰😊🙏👍✅\uFE0F .!]+$/u, '');
+  return SPOKEN_SLOT_ANSWER.test(text);
+}
+
 // A salon does not open at four in the morning, so a bare hour under eight is
 // the afternoon. Same assumption the reply claims guard makes, deliberately:
 // the two must agree or a time Florrie offered could be refused on the way out.
@@ -645,7 +659,7 @@ const hhmm = (h, m) => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0
  * next one runs: "half 3" is consumed as 15:30 and never re-read as a bare 3.
  */
 export function timeCandidates(text) {
-  let body = ` ${calendarMentions(text).remainder} `;
+  let body = ` ${calendarMentions(text).remainder.replace(/\s+/g, ' ')} `;
   const found = new Set();
   const eat = (re, fn) => {
     body = body.replace(re, (...args) => {
@@ -778,6 +792,15 @@ export function matchSlotChoice(text, offered, { fromWall = null } = {}) {
   const times = timeCandidates(body);
   if (times.length) {
     let byTime = pool.filter(s => times.includes(s.time));
+    // A long day can contain both 08:30 and 20:30. Ask which one the
+    // client means before putting anything in the diary.
+    if (byTime.length && times.length === 1 && isSpokenSlotAnswer(body)) {
+      const [hour, minute] = times[0].split(':').map(Number);
+      const other = hhmm((hour + 12) % 24, minute);
+      if (pool.some(s => s.time === other)) {
+        return { ambiguous: true, candidates: pool.filter(s => s.time === times[0] || s.time === other) };
+      }
+    }
 
     // "the 3 one" when the offer was 3.30pm. A bare hour reads as o'clock, so
     // an exact match finds nothing, and Florrie used to ask again. She is not

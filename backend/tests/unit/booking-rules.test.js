@@ -266,6 +266,7 @@ describe('timeCandidates', () => {
   });
 
   it('does not re-read "half 3" as a bare 3', () => {
+    expect(timeCandidates('half   past 5')).toEqual(['17:30']);
     expect(timeCandidates('friday at half 3')).toEqual(['15:30']);
   });
 
@@ -302,6 +303,13 @@ describe('matchSlotChoice', () => {
 
   it('resolves an ordinal position', () => {
     expect(matchSlotChoice('second one please', OFFERED, { fromWall: FRI }).slot.time).toBe('16:00');
+  });
+
+  it('asks which half eight when the salon offered morning and evening', () => {
+    const choices = [slot('2026-08-07', '08:30'), slot('2026-08-07', '20:30')];
+    expect(matchSlotChoice('Half eight please', [...choices, ...OFFERED], { fromWall: FRI }))
+      .toEqual({ ambiguous: true, candidates: choices });
+    expect(matchSlotChoice('8:30pm', choices, { fromWall: FRI }).slot).toEqual(choices[1]);
   });
 
   it('resolves a plain "7pm"', () => {
