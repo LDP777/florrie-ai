@@ -198,6 +198,7 @@ export default function RebookReminders() {
         {tabs.map(t => (
           <button
             key={t.key}
+            aria-pressed={tab === t.key}
             onClick={() => setTab(t.key)}
             style={{ ...s.tab,
               color: tab === t.key ? 'var(--accent, #92405e)' : 'var(--text-muted, #6B5D54)',
@@ -221,6 +222,7 @@ export default function RebookReminders() {
               {MESSAGE_TEMPLATES.map(t => (
                 <button
                   key={t.id}
+                  aria-pressed={selectedTemplate === t.id}
                   onClick={() => setSelectedTemplate(t.id)}
                   style={{ ...s.templateChip,
                     background: selectedTemplate === t.id ? 'var(--accent, #92405e)' : 'var(--card-bg, #FFFCF9)',
@@ -244,6 +246,7 @@ export default function RebookReminders() {
               ].map(ch => (
                 <button disabled={clientDetailsHidden}
                   key={ch.key}
+                  aria-pressed={sendChannel === ch.key}
                   onClick={() => setSendChannel(ch.key)}
                   style={{ ...s.templateChip,
                     background: sendChannel === ch.key ? 'var(--accent, #92405e)' : 'var(--card-bg, #FFFCF9)',
@@ -363,9 +366,10 @@ const s = {
   },
   statValue: { fontSize: 20, fontWeight: 700, color: 'var(--text, #241B17)' },
   statLabel: { fontSize: 10, color: 'var(--text-muted, #6B5D54)', textTransform: 'uppercase', letterSpacing: '0.03em' },
-  tabBar: { display: 'flex', borderBottom: '1px solid var(--border, #E8DDD4)', marginBottom: 14 },
+  tabBar: { display: 'flex', flexWrap: 'wrap', borderBottom: '1px solid var(--border, #E8DDD4)', marginBottom: 14 },
   tab: {
-    flex: 1, padding: '10px 0', background: 'none', border: 'none',
+    minHeight: 44, minWidth: 44,
+    flex: '1 1 82px', padding: '10px 0', background: 'none', border: 'none',
     cursor: 'pointer', fontSize: 12, fontFamily: 'inherit', textAlign: 'center',
     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
   },
@@ -379,6 +383,7 @@ const s = {
   templateLabel: { fontSize: 12, color: 'var(--text-muted, #6B5D54)', fontWeight: 500 },
   templateChips: { display: 'flex', gap: 6, flexWrap: 'wrap' },
   templateChip: {
+    minHeight: 44, minWidth: 44,
     padding: '5px 12px', borderRadius: 16, fontSize: 12, fontWeight: 500,
     cursor: 'pointer', fontFamily: 'inherit',
   },
@@ -412,11 +417,13 @@ const s = {
   },
   cardActions: { display: 'flex', gap: 8 },
   sendBtn: {
+    minHeight: 44, minWidth: 44,
     flex: 1, padding: '9px 0', borderRadius: 10, border: 'none',
     background: 'var(--accent, #92405e)', color: 'var(--bg-card, #FFFCF9)', fontSize: 13, fontWeight: 600,
     cursor: 'pointer', fontFamily: 'inherit',
   },
   editBtn: {
+    minHeight: 44, minWidth: 44,
     padding: '9px 16px', borderRadius: 10, border: '1px solid var(--border, #E8DDD4)',
     background: 'var(--card-bg, #FFFCF9)', color: 'var(--text, #241B17)',
     fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit',
@@ -426,6 +433,7 @@ const s = {
     display: 'flex', alignItems: 'center', gap: 4,
   },
   bulkBtn: {
+    minHeight: 44, minWidth: 44,
     width: '100%', padding: '13px 0', marginTop: 16, borderRadius: 10,
     border: 'none', background: 'linear-gradient(135deg, var(--accent, #92405e), var(--accent-hover, #782b49))',
     color: 'var(--bg-card, #FFFCF9)', fontSize: 14, fontWeight: 700, cursor: 'pointer',

@@ -348,9 +348,9 @@ export default function Integrations() {
       </div>
 
       {/* Category filter */}
-      <div style={{ display: 'flex', gap: 6, overflowX: 'auto', marginBottom: 16, paddingBottom: 4 }}>
+      <div role="group" aria-label="Filter integrations" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 16, paddingBottom: 4 }}>
         {categories.map(c => (
-          <button className="fl-tap" key={c} onClick={() => setFilter(c)} style={{ ...ds.btnGhost, fontSize: 11, padding: '6px 12px', whiteSpace: 'nowrap',
+          <button className="fl-tap" key={c} aria-pressed={filter === c} onClick={() => setFilter(c)} style={{ ...ds.btnGhost, minHeight: 44, minWidth: 44, fontSize: 11, padding: '6px 12px', whiteSpace: 'nowrap',
             background: filter === c ? 'var(--accent)' : 'var(--bg-subtle)',
             color: filter === c ? 'var(--bg-card, #FFFCF9)' : 'var(--text-secondary)',
           }}>{c}</button>
@@ -403,7 +403,7 @@ export default function Integrations() {
                   {integ.status === 'connected' && integ.settingsPath && (
                     <div style={{ display: 'flex', gap: 8 }}>
                       <button
-                        style={{ ...ds.btnGhost, flex: 1, fontSize: 11, background: 'var(--accent-light)', color: 'var(--accent)' }}
+                        style={{ ...ds.btnGhost, minHeight: 44, flex: 1, fontSize: 11, background: 'var(--accent-light)', color: 'var(--accent)' }}
                         onClick={e => { e.stopPropagation(); navigate(integ.settingsPath); }}
                       >Settings</button>
                     </div>
@@ -411,7 +411,7 @@ export default function Integrations() {
 
                   {integ.status === 'available' && integ.connectPath && (
                     <button className="fl-tap"
-                      style={{ ...ds.btnPrimary, padding: '10px 0', fontSize: 13 }}
+                      style={{ ...ds.btnPrimary, minHeight: 44, padding: '10px 0', fontSize: 13 }}
                       onClick={e => { e.stopPropagation(); handleConnect(integ.id); }}
                       disabled={connecting === integ.id}
                     >{connecting === integ.id ? 'Connecting…' : `Connect ${integ.name} →`}</button>
@@ -456,7 +456,7 @@ export default function Integrations() {
                         Reconnecting takes a few seconds and fixes it.
                       </p>
                       <button className="fl-tap"
-                        style={{ ...ds.btnPrimary, padding: '10px 0', fontSize: 13 }}
+                        style={{ ...ds.btnPrimary, minHeight: 44, padding: '10px 0', fontSize: 13 }}
                         onClick={e => { e.stopPropagation(); handleConnect(integ.id); }}
                         disabled={connecting === integ.id}
                       >{connecting === integ.id ? 'Reconnecting…' : `Reconnect ${integ.name} →`}</button>
