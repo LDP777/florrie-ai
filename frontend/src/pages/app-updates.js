@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-12-05',
     changes: [
       {
+        id: 'google-review-access-explained',
+        commits: ['bf9043958'],
+        title: 'Ask for Google reviews with just a link',
+        description: 'Open Reviews to see how your link works and what Florrie can read. You can ask clients for a review while the option to read and reply in Florrie is still unavailable.',
+        to: '/reviews', linkLabel: 'Open Reviews',
+      },
+      {
         id: 'inbox-same-chat',
         commits: ['a8b4071b1'],
         title: 'Fewer missed questions',
