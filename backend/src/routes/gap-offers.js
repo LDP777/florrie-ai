@@ -295,6 +295,28 @@ async function rankedPeople(owner, people, gap, now, menu) {
   return matchGapClients(people, gap, requests, appointments, now, menu);
 }
 
+// Ledger keeps historical issues visible. Today and older builds retain their
+// rolling 30-day view. Resolve the owner only from the authenticated session.
+router.get('/receipts/history', async (req,res) => {
+  res.set('Cache-Control','no-store');
+  const raw = req.query.offset ?? '0';
+  if (typeof raw !== 'string' || !/^\d{1,8}$/.test(raw)) {
+    return res.status(400).json({error:'Choose a valid receipt page.'});
+  }
+  const offset = Number(raw), size = 10;
+  try {
+    const history = supabase.rpc('salon_card_receipt_issues',
+      {p_owner:req.beautician.id, p_since:null}, {count:'exact'});
+    const group = req.query.group === 'deleted'
+      ? history.eq('issue','deleted') : history.neq('issue','deleted');
+    const {data,error,count} = await group.order('row_index').range(offset,offset+size-1);
+    if (error || !Array.isArray(data) || !Number.isSafeInteger(count)) throw error || new Error();
+    return res.json({receipts:data,total:count,pageSize:size});
+  } catch (error) {
+    logger.warn({code:error?.code,owner:req.beautician.id},'Card receipt history unavailable');
+    return res.status(503).json({error:'Could not check card receipts. Please try again.'});
+  }
+});
 router.get('/receipts',route(async owner=>({
   receipts:await checked(supabase.rpc('salon_receipt_checks',{p_owner:owner.id})),
 })));

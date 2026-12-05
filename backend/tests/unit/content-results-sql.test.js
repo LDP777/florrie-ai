@@ -20,6 +20,10 @@ beforeAll(async()=>{
  create table messages(id uuid primary key);
  create table transactions(appointment_id uuid,client_id uuid,beautician_id uuid,stripe_payment_intent_id text,amount_cents int,type text,status text,created_at timestamptz default now());`);
  await db.exec(readFileSync(new URL('../../../supabase/migrations/20261205014903_connected_salon.sql',import.meta.url),'utf8'));
+ await db.exec(readFileSync(new URL('../../../supabase/migrations/20261205142326_keep_card_receipt_history.sql',import.meta.url),'utf8'));
+ await db.exec(`create table stripe_events(type text,beautician_id uuid,data jsonb);
+ create table deleted_appointments(id uuid primary key,beautician_id uuid,client_id uuid,starts_at timestamptz,stripe_payment_intent_id text);`);
+ await db.exec(readFileSync(new URL('../../../supabase/migrations/20261205142705_identify_receipts_for_deleted_bookings.sql',import.meta.url),'utf8'));
 },20000);
 afterAll(()=>db.close());
 beforeEach(async()=>{
@@ -71,6 +75,56 @@ describe('Connected salon checks',()=>{
    await db.query("update clients set beautician_id=$1 where id=$2",[owner,client]);
    await db.exec("update salon_profile_links set expires_at=now()-interval '1 hour'");
    expect(await claim()).toBe(false);
+ });
+ it('keeps older unmatched receipts in Ledger, isolates salons, masks references and keeps Today recent',async()=>{
+   await db.query(`insert into transactions values
+     (null,null,$1,'pi_old_12345678',1700,'deposit','completed',now()-interval '31 days'),
+     (null,null,$1,'pi_old_12345678',1700,'deposit','completed',now()-interval '31 days'),
+     (null,null,$1,'pi_new_12345678',2100,'full_payment','completed',now()),
+     (null,null,$2,'pi_other_00000000',3400,'deposit','completed',now()),
+     (null,null,$1,'pi_failed_00000000',100,'deposit','failed',now())`,[owner,other]);
+   const history='select row_index::int as n,reference,pence::int,issue from salon_card_receipt_issues($1,null) order by row_index';
+   expect((await db.query(history,[owner])).rows).toEqual([
+     {n:1,reference:'12345678',pence:2100,issue:'unlinked'},
+     {n:2,reference:'12345678',pence:1700,issue:'unlinked'},
+   ]);
+   expect((await db.query(history+' limit 1 offset 1',[owner])).rows[0].pence).toBe(1700);
+   expect((await db.query('select pence::int from salon_receipt_checks($1)',[owner])).rows).toEqual([{pence:2100}]);
+   for(const [role,allowed] of [['anon',false],['authenticated',false],['service_role',true]]) {
+     const {rows}=await db.query("select has_function_privilege($1,'public.salon_card_receipt_issues(uuid,timestamptz)','execute') ok",[role]);
+     expect(rows[0].ok).toBe(allowed);
+   }
+ });
+ it('separates deleted bookings only with matching live Stripe evidence and never revives the visit',async()=>{
+   const original='88888888-8888-4888-8888-888888888888';
+   await db.query("insert into transactions values(null,$1,$2,'pi_historic',1700,'deposit','completed',now())",[client,owner]);
+   await db.query("insert into deleted_appointments values($1,$2,$3,'2026-07-14 11:00Z',null)",[original,owner,client]);
+   const event={id:'pi_historic',status:'succeeded',currency:'gbp',amount_received:1700,livemode:true,
+     metadata:{appointment_id:original,beautician_id:owner,client_id:client}};
+   const add=(obj,who=owner)=>db.query("insert into stripe_events values('payment_intent.succeeded',$1,$2)",[who,obj]);
+   const rows=async()=> (await db.query('select issue,appointment_id,visit_day from salon_card_receipt_issues($1,null)',[owner])).rows;
+   const unresolved=async()=>expect((await rows())[0].issue).toBe('unlinked');
+   await unresolved();
+   await add(event,other);
+   await unresolved();
+   for(const mismatch of [{currency:'usd'},{amount_received:1699},{livemode:false},{status:'pending'},
+      {metadata:{...event.metadata,client_id:thread}},{metadata:{...event.metadata,beautician_id:other}},
+      {metadata:{...event.metadata,appointment_id:appointment}},{metadata:{}}]){
+     await add({...event,...mismatch});
+     await unresolved();
+     await db.exec('delete from stripe_events');
+   }
+   await add({data:{object:event}});
+   expect(await rows()).toEqual([{issue:'deleted',appointment_id:null,visit_day:'2026-07-14'}]);
+   expect((await db.query('select * from salon_receipt_checks($1)',[owner])).rows).toEqual([]);
+   await add({...event,metadata:{...event.metadata,appointment_id:appointment}});
+   await unresolved();
+   await db.exec('delete from stripe_events');
+   await add(event);
+   await db.exec("update deleted_appointments set stripe_payment_intent_id='pi_other'");
+   await unresolved();
+   await db.query('update deleted_appointments set stripe_payment_intent_id=null,beautician_id=$1',[other]);
+   await unresolved();
  });
  it('denies direct access to visitors and signed-in clients',async()=>{
    for(const role of ['anon','authenticated']){

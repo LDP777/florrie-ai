@@ -111,10 +111,20 @@ try {
                       { kind: 'gap', gap, matches: [{ name: 'Holly', reason: 'On the waitlist for brows' }] },
                     ],
                   });
-            if (path.endsWith('/gap-offers/receipts'))
-              return result({
-                receipts: [{ reference: 'example1', received: '2026-12-31', issue: 'unlinked', pence: 900 }],
+            if (path.endsWith('/gap-offers/receipts/history')) {
+              const params = new URL(input.url || input, location.href).searchParams;
+              if (params.get('group') === 'deleted') return result({
+                total: 1, pageSize: 10,
+                receipts: [{ reference:'deleted1', received:'2026-11-30', issue:'deleted', pence:900, visit_day:'2026-12-04' }],
               });
+              const older = params.get('offset') === '10';
+              if (older && window.failHistory) return result({},503);
+              return result({
+                total: 11, pageSize: 10,
+                receipts: older ? [{ reference:'older123', received:'2025-05-14', issue:'unlinked', pence:1900 }]
+                  : Array.from({length:10},(_,i)=>({reference:'example'+i,received:'2026-12-31',issue:'unlinked',pence:900})),
+              });
+            }
             if (path.endsWith('/gap-offers/people'))
               return result({
                 people: [
@@ -257,7 +267,22 @@ try {
     await go('/today');
     await brief.getByRole('button', { name: /Salon 1/ }).click();
     await button('Check receipts').click();
-    await page.getByText('Stripe reference ending example1').waitFor();
+    await page.getByText('Stripe reference ending example1',{exact:true}).waitFor();
+    await page.getByText('Payments for deleted bookings (1)').click();
+    await page.getByText('Original visit · 4 Dec 2026').waitFor();
+    await page.locator('.client-privacy-toggle:visible').first().click();
+    await page.getByText('Stripe reference ending deleted1').waitFor({state:'detached'});
+    await page.locator('.client-privacy-toggle:visible').first().click();
+    await page.evaluate(()=>{ window.failHistory=true; });
+    await button('Older').click();
+    await page.getByText(/Couldn’t check card receipts/).waitFor();
+    await page.evaluate(()=>{ window.failHistory=false; });
+    await button('Try again').click();
+    await page.getByText('Stripe reference ending older123').waitFor();
+    await page.getByText(/14 May 2025/).waitFor();
+    await fits();
+    await button('Newer').click();
+    await page.getByText('Stripe reference ending example1',{exact:true}).waitFor();
     await go('/today');
     await page.evaluate(() => {
       window.unavailable = true;

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { beforeEach, afterAll, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({}));
-vi.mock('../../src/config.js', () => ({ supabase: { from: (table) => state.from(table) } }));
+vi.mock('../../src/config.js', () => ({ supabase: { from: (table) => state.from(table), rpc: (...args) => state.rpc(...args) } }));
 vi.mock('../../src/middleware/auth.js', () => ({
   requireAuth: (req, res, next) => {
     if (!req.headers.authorization) return res.sendStatus(401);
@@ -375,4 +375,26 @@ it('allows an explicit lash request after a brow visit', async () => {
   });
   state.db.waitlist[0].treatment_id = 'lashes';
   expect((await call('people', time)).people[0].reason).toMatch(/Lash tint/);
+});
+
+it('pages the complete receipt list only for the signed-in salon and fails visibly', async () => {
+  const headers = { authorization: 'Bearer demo' };
+  const range = vi.fn().mockResolvedValue({ data: [{ issue: 'unlinked' }], count: 11 });
+  const order = vi.fn(() => ({ range }));
+  const eq = vi.fn(() => ({ order })), neq = vi.fn(() => ({ order }));
+  state.rpc = vi.fn(() => ({ eq, neq }));
+  expect((await fetch(url('/receipts/history'))).status).toBe(401);
+  expect((await fetch(url('/receipts/history?offset=-1'), { headers })).status).toBe(400);
+  expect(state.rpc).not.toHaveBeenCalled();
+  const res = await fetch(url('/receipts/history?offset=10&owner=another'), { headers });
+  expect(res.headers.get('cache-control')).toBe('no-store');
+  expect(await res.json()).toEqual({ receipts: [{ issue: 'unlinked' }], total: 11, pageSize: 10 });
+  expect(state.rpc).toHaveBeenCalledWith('salon_card_receipt_issues', { p_owner: state.owner.id, p_since: null }, { count: 'exact' });
+  expect(order).toHaveBeenCalledWith('row_index');
+  expect(range).toHaveBeenCalledWith(10,19);
+  expect(neq).toHaveBeenCalledWith('issue','deleted');
+  expect((await fetch(url('/receipts/history?group=deleted'), { headers })).status).toBe(200);
+  expect(eq).toHaveBeenCalledWith('issue','deleted');
+  range.mockResolvedValue({ data:null, error:{code:'offline'} });
+  expect((await fetch(url('/receipts/history'), { headers })).status).toBe(503);
 });
