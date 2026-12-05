@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-12-05',
     changes: [
       {
+        id: 'open-saved-photos',
+        title: 'Open a saved photo',
+        description: 'Tap a photo in Content to see it in full. Check permission to save or share it. Pick a treatment to make a draft.',
+        to: '/content', linkLabel: 'Open Content',
+        commits: ['26946e5'],
+      },
+      {
         id: 'daily-client-brief',
         title: 'See what needs you today',
         description: 'Your brief shows upcoming client checks. Open a record, log a previous patch test or draft a message to arrange one.',
@@ -21,9 +28,9 @@ export const APP_UPDATES = [
       {
         id: 'verified-chat-record',
         title: 'See bookings beside an Instagram chat',
-        description: 'Tap Links in a chat to invite the client. They verify their email and you approve the match. You can then see their visits and next booking.',
+        description: 'The client verifies their email and you approve the match. Book from the chat using their existing record, or check their next visit first.',
         to: '/inbox', linkLabel: 'Open Inbox',
-        commits: ['73ec6e9'],
+        commits: ['73ec6e9', '26946e5'],
       },
       {
         id: 'track-post-links',
