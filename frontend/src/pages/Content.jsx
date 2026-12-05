@@ -32,7 +32,8 @@ function ContentForOwner({ owner, authId }) {
     const auth=await Promise.race([supabase.auth.getSession(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Your sign-in check is taking too long. Please try again.')),10000);})]).finally(()=>clearTimeout(timer));
     if (!active.current || generation!==epoch.current) throw new Error('Your account changed. Reopen Content.');
     if(auth.error||!auth.data?.session?.access_token||auth.data.session.user?.id!==authId)throw new Error('Sign in again to open your saved content.');
-    const result=await contentRequest(`${API_BASE}${external?path:`/api/content/v2${path}`}`,{token:auth.data.session.access_token,...options});
+    const endpoint=external?path:`/api/content/v2${path}${path.includes('?')?'&':'?'}private_refs=1`;
+    const result=await contentRequest(`${API_BASE}${endpoint}`,{token:auth.data.session.access_token,...options});
     if (!active.current || generation!==epoch.current) throw new Error('Your account changed. Reopen Content.');
     return result;
   },[authId]);

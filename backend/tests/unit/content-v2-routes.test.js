@@ -7,21 +7,35 @@ vi.mock('../../src/middleware/auth.js',()=>({requireAuth(req,res,next){
 import { createContentV2Router } from '../../src/routes/content-v2.js';
 
 const owner='11111111-1111-4111-8111-111111111111',post='22222222-2222-4222-8222-222222222222',request='33333333-3333-4333-8333-333333333333';
-function fixture() {
+function fixture(preview) {
   const names=['home','prepare','preparation','ask','listPosts','getPost','connections','edit','revise','undo','approve','timing','action','results','photos','savePhoto','voice','forget','offers'];
   const service=Object.fromEntries(names.map(name=>[name,vi.fn(async()=>({ok:true}))]));
   service.getPost.mockResolvedValue({id:post,caption:'Saved words',status:'draft',version:1,material_hash:'checked'});
   service.connections.mockResolvedValue({instagram:{connected:true}});
-  const router=createContentV2Router(service);
+  const router=createContentV2Router(service,preview);
   const call=(method,url,body={},actor={id:owner,content_v2:true})=>new Promise((resolve,reject)=>{
     const req={method,url,headers:{},body,query:Object.fromEntries(new URL(url,'https://fixture.invalid').searchParams),
       ...(actor?{user:{id:'authenticated-user'},beautician:actor}:{})};
-    const res={statusCode:200,status(status){this.statusCode=status;return this;},json(value){resolve({status:this.statusCode,body:value});return this;}};
+    const headers={};
+    const res={setHeader(k,v){headers[k]=v;},statusCode:200,status(status){this.statusCode=status;return this;},json(value){resolve({status:this.statusCode,body:value,headers});return this;}};
     router.handle(req,res,error=>error?reject(error):resolve({status:404,body:{error:'No route'}}));
   });
   return {service,call};
 }
 describe('Content v2 route contracts',()=>{
+  it('keeps private responses out of caches and only adapts previews for older clients',async()=>{
+    const preview=vi.fn(async()=>({old:true}));
+    const {call}=fixture(preview);
+    const current=await call('GET','/home?private_refs=1');
+    expect(current.headers['Cache-Control']).toBe('private, no-store');
+    expect(current.body).toEqual({ok:true});
+    expect(preview).not.toHaveBeenCalled();
+    const old=await call('GET','/home');
+    expect(old.body).toEqual({old:true});
+    expect(preview).toHaveBeenCalledWith(owner,{ok:true});
+    expect((await call('GET','/home',{},null)).status).toBe(401);
+    expect(preview).toHaveBeenCalledTimes(1);
+  });
   it('requires authentication and a server-controlled flag before accessing data',async()=>{
     const {service,call}=fixture();
     expect((await call('GET','/home',{},null)).status).toBe(401);

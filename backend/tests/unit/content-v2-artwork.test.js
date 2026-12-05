@@ -93,12 +93,13 @@ describe('server Content artwork', () => {
     expect(changed).not.toBe(first);
     expect(bucket.upload.mock.calls[0][2]).toEqual({ contentType: 'image/jpeg', cacheControl: '3600', upsert: false });
   });
-  it('keeps generated artwork readable by build 888 until the private rollout is enabled',async()=>{
+  it('stores new artwork privately even before legacy links are retired',async()=>{
     const {db,bucket}=storage();
-    const url=await renderContentV2Artwork(owner,layout('offer'),profile,{db,supabaseUrl:base,env:{}});
-    expect(db.storage.from).toHaveBeenCalledWith('content-images');
-    expect(db.storage.from).not.toHaveBeenCalledWith('florrie-private');
-    expect(url).toContain('/storage/v1/object/public/content-images/');expect(bucket.getPublicUrl).toHaveBeenCalledTimes(1);
+    const url=await renderContentV2Artwork(owner,layout('offer'),profile,{db,supabaseUrl:base,env:{CONTENT_DRAFT_PRIVACY_ENABLED:'false'}});
+    expect(db.storage.from).toHaveBeenCalledWith('florrie-private');
+    expect(db.storage.from).not.toHaveBeenCalledWith('content-images');
+    expect(url).toContain('/storage/v1/object/authenticated/florrie-private/');
+    expect(bucket.getPublicUrl).not.toHaveBeenCalled();
   });
   it('never creates a public derivative of a private upload during the legacy rollout',async()=>{
     const {db,bucket,files}=storage();

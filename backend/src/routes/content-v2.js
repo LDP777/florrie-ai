@@ -1,26 +1,29 @@
 import { requireAiPermission, sendAiPermissionError } from '../lib/ai-permission.js';
+import { legacyPreviews } from '../services/content-v2/preview-links.js';
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { contentV2 } from '../services/content-v2/index.js';
 import { isUuid, publicPost, contentError } from '../services/content-v2/state.js';
 import logger from '../lib/logger.js';
 
-export function createContentV2Router(service=contentV2) {
+export function createContentV2Router(service=contentV2,preview=legacyPreviews) {
   const router=Router();
   router.use(requireAuth);
   router.use((req,res,next)=>{
     if(req.beautician.content_v2!==true) return res.status(404).json({error:'This Content update is not enabled for your salon yet.'});
+    res.setHeader('Cache-Control','private, no-store');
     next();
   });
   const handle=fn=>async(req,res)=>{
+    const forDisplay=result=>req.query.private_refs==='1' ? result : preview(req.beautician.id,result);
     try {
       if(req.params.id && !isUuid(req.params.id)) throw contentError('Choose a saved item.',400);
       const result=await fn(req,req.beautician.id);
-      res.json(result);
+      res.json(await forDisplay(result));
     } catch(error) { if (sendAiPermissionError(res, error)) return;
       if(!error.status || error.status>=500) logger.warn({err:error,owner:req.beautician?.id},'Content request failed');
       res.status(error.status || 503).json({error:error.status?error.message:'Could not finish that request. Try again.',
-        ...(error.code?{code:error.code}:{}),...(error.post?{post:error.post}:{}),...(error.preparation?{preparation:error.preparation}:{})});
+        ...(error.code?{code:error.code}:{}),...(error.post?{post:await forDisplay(error.post)}:{}),...(error.preparation?{preparation:await forDisplay(error.preparation)}:{})});
     }
   };
   router.get('/home',handle((req,owner)=>service.home(owner)));

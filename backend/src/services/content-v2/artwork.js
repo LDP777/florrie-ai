@@ -106,15 +106,11 @@ export async function renderContentV2Image(post, profile = {}, { loadImage, shar
     .jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toBuffer();
 }
 
-export async function renderContentV2Artwork(owner, post, profile, { db = supabase, supabaseUrl = process.env.SUPABASE_URL, sharpImpl = sharp, env = process.env } = {}) {
+export async function renderContentV2Artwork(owner, post, profile, { db = supabase, supabaseUrl = process.env.SUPABASE_URL, sharpImpl = sharp } = {}) {
   if (typeof owner !== 'string' || !/^[a-z0-9_-]+$/i.test(owner)) throw fail('Choose a saved salon before making this artwork.');
-  // A crop or before/after made from a private upload stays private even
-  // while older builds still rely on the original public artwork links.
-  let privateDestination = env.CONTENT_DRAFT_PRIVACY_ENABLED === 'true';
   const loadImage = async url => {
     contentImagePath(owner, url, supabaseUrl);
     const ref = contentAsset(owner, url, supabaseUrl);
-    if (ref.private) privateDestination = true;
     const result = await db.storage.from(ref.bucket).download(ref.key);
     if (result.error || !result.data) throw fail('The saved photo could not be downloaded. Try again.');
     if (result.data.size > MAX_BYTES) throw fail('This photo is too large. Try a smaller photo.');
@@ -122,7 +118,7 @@ export async function renderContentV2Artwork(owner, post, profile, { db = supaba
   };
   const buffer = await renderContentV2Image(post, profile, { loadImage, sharpImpl });
   const key = `${owner}/content-v2/artwork-${digest(buffer)}.jpg`;
-  const bucket = db.storage.from(privateDestination ? CONTENT_PRIVATE_BUCKET : 'content-images');
+  const bucket = db.storage.from(CONTENT_PRIVATE_BUCKET);
   const saved = await bucket.upload(key, buffer, { contentType: 'image/jpeg', cacheControl: '3600', upsert: false });
   if (saved.error) {
     if (String(saved.error.statusCode || saved.error.status) !== '409' && saved.error.error !== 'Duplicate' && saved.error.code !== 'Duplicate')
@@ -131,10 +127,5 @@ export async function renderContentV2Artwork(owner, post, profile, { db = supaba
     if (existing.error || !existing.data || digest(Buffer.from(await existing.data.arrayBuffer())) !== digest(buffer))
       throw fail('The saved image could not be verified. Try again.');
   }
-  if (privateDestination) return privateContentReference(owner, key, supabaseUrl);
-  const result = bucket.getPublicUrl(key);
-  if (result.error || !result.data?.publicUrl) throw fail('The saved image link could not be read. Try again.');
-  const reference = contentAsset(owner, result.data.publicUrl, supabaseUrl);
-  if (reference.bucket !== 'content-images' || reference.key !== key) throw fail('The saved image link could not be read. Try again.');
-  return reference.reference;
+  return privateContentReference(owner, key, supabaseUrl);
 }
