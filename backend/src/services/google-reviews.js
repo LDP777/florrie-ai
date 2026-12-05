@@ -84,20 +84,30 @@ export function createGoogleReviews({ db, fetchImpl=fetch, env=process.env }) {
     if(!locationPattern.test(saved.location_name||'')) throw problem('Choose your Google Business Profile first.',409);
     return {access,location:saved.location_name,connection_version:connectionVersion(saved)};
   }
+  // A slow Google response can arrive after a disconnect, a different sign-in
+  // or a profile switch. Check before showing text, passing it to AI or replying.
+  async function requireSameConnection(owner,version) {
+    const latest=await row(owner);
+    if(!ready() || !latest?.tokens || connectionVersion(latest)!==version) {
+      throw problem('The Google connection changed. Reload reviews and check your business again.',409);
+    }
+  }
   async function review(owner,id) {
     if(!reviewIdPattern.test(id||'')) throw problem('Choose a Google review.',400);
     const {access,location,connection_version}=await context(owner);
     const name=`${location}/reviews/${id}`;
     const result=await json(`https://mybusiness.googleapis.com/v4/${name}`,auth(access));
     if(result.name!==name) throw problem('Google returned a different review. Reload before replying.');
+    await requireSameConnection(owner,connection_version);
     return {review:result,access,name,connection_version};
   }
   return {
     ready,
     publishingContext: context,
     async status(owner) {
-      if(!ready()) return {available:false,connected:false,reason:'Florrie is finishing Google setup. You can still collect reviews with your review link.'};
       const saved=await row(owner);
+      // Removing a stored grant must work even if new connections are paused.
+      if(!ready()) return {available:false,connected:false,can_disconnect:!!saved?.tokens,reason:'You can still collect reviews with your review link.'};
       const status={available:true,connected:!!saved?.tokens,location:saved?.location_name?{name:saved.location_name,title:'Your Google Business Profile'}:null};
       if(saved?.tokens) {
         try {
@@ -111,6 +121,8 @@ export function createGoogleReviews({ db, fetchImpl=fetch, env=process.env }) {
           if(error.code==='google_reconnect_required') {
             status.connected=false;
             status.reconnect_required=true;
+            status.can_disconnect=true;
+            status.location=null;
           }
           status.check_error=error.message || 'The saved Google connection could not be verified. Try again.';
         }
@@ -156,10 +168,11 @@ export function createGoogleReviews({ db, fetchImpl=fetch, env=process.env }) {
     },
     async list(owner,cursor) {
       if(cursor && (typeof cursor!=='string'||cursor.length>2000)) throw problem('Reload reviews to continue.',400);
-      const {access,location}=await context(owner);
+      const {access,location,connection_version}=await context(owner);
       const url=new URL(`https://mybusiness.googleapis.com/v4/${location}/reviews`);
       url.searchParams.set('pageSize','25');url.searchParams.set('orderBy','updateTime desc');if(cursor)url.searchParams.set('pageToken',cursor);
       const data=await json(url.href,auth(access));
+      await requireSameConnection(owner,connection_version);
       if(data.reviews!==undefined&&!Array.isArray(data.reviews)) throw problem('Google returned an incomplete review list.');
       // Google content is read live, never saved, indexed or used to train Florrie.
       return {...data,reviews:(data.reviews||[]).map(r=>({...r,fingerprint:reviewFingerprint(r)})),fetched_at:new Date().toISOString()};
@@ -168,12 +181,8 @@ export function createGoogleReviews({ db, fetchImpl=fetch, env=process.env }) {
     async reply(owner,id,text,fingerprint,approved) {
       if(approved!==true || typeof text!=='string' || !text.trim() || text.length>4096) throw problem('Review the reply and approve it before publishing.',400);
       const current=await review(owner,id);
-      // The owner can disconnect, reconnect or select a different business while
-      // Google's read is in flight. Do not publish through that earlier grant.
-      const latest=await row(owner);
-      if(!ready() || !latest?.tokens || connectionVersion(latest)!==current.connection_version) {
-        throw problem('The Google connection changed. Reload reviews and approve the reply again.',409);
-      }
+      // review() rechecks the grant after Google's read. Keep the remaining
+      // approval checks synchronous up to dispatching the write.
       if(current.review.reviewReply?.comment===text.trim()) return {reply:current.review.reviewReply,already_posted:true};
       if(fingerprint!==reviewFingerprint(current.review)) throw problem('This review or its reply changed on Google. Reload and review it again.',409);
       const result=await json(`https://mybusiness.googleapis.com/v4/${current.name}/reply`,{...auth(current.access),method:'PUT',headers:{...auth(current.access).headers,'Content-Type':'application/json'},body:JSON.stringify({comment:text.trim()})});

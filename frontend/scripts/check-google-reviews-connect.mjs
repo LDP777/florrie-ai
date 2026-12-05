@@ -19,7 +19,7 @@ const bundle = await build({
       const url=new URL(String(input),location.origin),path=url.pathname.replace('/api/google-reviews','');
       const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json'}});
       fixture.requests.push({path,search:url.search,method:options.method||'GET',body:options.body?JSON.parse(options.body):null,authorization:options.headers?.Authorization});
-      if(path==='/status')return json(fixture.status);
+      if(path==='/status')return fixture.failStatus?json({error:'Connection check failed.'},503):json(fixture.status);
       if(path==='/connect')return json({url:fixture.invalidUrl?'https://untrusted.test/':'https://accounts.google.com/o/oauth2/v2/auth?client_id=fictional&state=fictional&prompt=consent+select_account'});
       if(path==='/locations')return fixture.failLocations?json({error:'Could not load business profiles.'},503):json({locations:fixture.locations});
       if(path==='/location'){
@@ -40,7 +40,12 @@ const bundle = await build({
         if(fixture.failReply)return json({error:'The reply result is uncertain. Reload Google reviews before trying again.'},503);
         fixture.reply=JSON.parse(options.body).text;return json({reply:{comment:fixture.reply}});
       }
-      if(path==='/disconnect'){fixture.status={available:true,connected:false};return json({disconnected:true});}
+      if(path==='/disconnect'){
+        if(fixture.failDisconnect)return json({error:'Could not disconnect Google.'},503);
+        fixture.status={available:fixture.status.available,connected:false};
+        if(fixture.failAfterDisconnect)fixture.failStatus=true;
+        return json({disconnected:true});
+      }
       throw Error('Unexpected request '+path);
     };
   ` },
@@ -118,8 +123,37 @@ try {
   assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/disconnect').length),1);
   assert.equal(await page.getByText('Review for North Studio',{exact:true}).count(),0);
 
+  await start(()=>{fixture.status={available:false,connected:false,can_disconnect:true};});
+  await page.getByText('Google reviews are paused',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Disconnect reviews',exact:true}).click();
+  await page.getByText('Google reviews disconnected from this salon.',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>fixture.requests.some(r=>['/connect','/locations','/reviews'].includes(r.path))),false);
+  await page.getByText('Manage Google access',{exact:true}).click();
+  assert.equal(await page.getByRole('link',{name:/your Google Account/}).getAttribute('href'),'https://myaccount.google.com/connections');
+
+  await start(()=>{fixture.status={available:true,connected:true,location:fixture.locations[0]};fixture.failAfterDisconnect=true;});
+  await page.getByText(/to Anthropic.*Write my own/).waitFor();
+  await page.getByRole('button',{name:'Write my own',exact:true}).click();
+  await page.getByRole('textbox',{name:'Google review reply'}).fill('Private unfinished reply');
+  await page.getByRole('button',{name:'Disconnect reviews',exact:true}).click();
+  await page.getByRole('alert').filter({hasText:'Connection check failed'}).waitFor();
+  assert.equal(await page.getByText('Review for North Studio',{exact:true}).count(),0);
+  assert.equal(await page.getByRole('textbox',{name:'Google review reply'}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Disconnect reviews',exact:true}).count(),0);
+  assert.equal(await page.evaluate(()=>fixture.requests.some(r=>r.path.endsWith('/reply')||r.path.endsWith('/draft'))),false);
+
+  await start(()=>{fixture.status={available:true,connected:false,reconnect_required:true};fixture.failDisconnect=true;});
+  await page.getByRole('button',{name:'Disconnect reviews',exact:true}).click();
+  await page.getByRole('alert').filter({hasText:'Could not disconnect Google'}).waitFor();
+  assert.equal(await page.getByText('Google reviews disconnected from this salon.',{exact:true}).count(),0);
+  await page.evaluate(()=>fixture.failDisconnect=false);
+  await page.getByRole('button',{name:'Disconnect reviews',exact:true}).click();
+  await page.getByText('Google reviews disconnected from this salon.',{exact:true}).waitFor();
+
   await start(()=>{fixture.status={available:false,connected:false};});
   await page.getByText('Google connection coming soon',{exact:true}).waitFor();
+  await page.getByText('Do I need to connect Google?',{exact:true}).click();
+  assert.equal(await page.getByRole('link',{name:/How Florrie handles reviews/}).getAttribute('href'),'/privacy#google-reviews');
   await page.getByRole('link',{name:'Set up my review link'}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Connect Google',exact:true}).count(),0);
   assert.equal(await page.evaluate(()=>fixture.requests.some(r=>r.path==='/connect')),false,'platform approval does not start a broken customer connection');

@@ -17,6 +17,25 @@ function ok(body,status=200){return {ok:status<400,status,json:async()=>body};}
 function seed(id=owner,credentials={}){const key=createHash('sha256').update(`florrie.google-reviews.tokens:${env.OAUTH_STATE_SECRET}`).digest('hex');rows.push({beautician_id:id,tokens:encrypt({access_token:'access',refresh_token:'refresh',expires_at:Date.now()+3600000,...credentials},key),location_name:location,location_title:'Fictional salon'});}
 beforeEach(()=>{rows=[];writeError=false;readError=false;process.env.OAUTH_STATE_SECRET='shared-test-secret';env={GOOGLE_REVIEWS_ENABLED:'true',GOOGLE_REVIEWS_CLIENT_ID:'test-client',GOOGLE_REVIEWS_CLIENT_SECRET:'test-secret',GOOGLE_REVIEWS_REDIRECT_URI:'https://api.test/api/google-reviews/callback',OAUTH_STATE_SECRET:process.env.OAUTH_STATE_SECRET};network=vi.fn(async()=>ok(current));service=createGoogleReviews({db:database(),fetchImpl:network,env});});
 describe('Google reviews require a real authorised connection',()=>{
+ it('allows removal during a pause without contacting Google or exposing the other salon',async()=>{
+  seed();seed(other);const untouched={...rows[1]};env.GOOGLE_REVIEWS_ENABLED='false';
+  const status=await service.status(owner);
+  expect(status).toMatchObject({available:false,connected:false,can_disconnect:true});
+  expect(status).not.toHaveProperty('tokens');expect(status).not.toHaveProperty('location');
+  await service.disconnect(owner);
+  expect(await service.status(owner)).toMatchObject({available:false,connected:false,can_disconnect:false});
+  expect(rows).toEqual([untouched]);expect(network).not.toHaveBeenCalled();
+ });
+ it('lets the owner remove expired credentials without reconnecting',async()=>{
+  seed(owner,{expires_at:0});network.mockResolvedValue(ok({error:'invalid_grant'},400));
+  expect(await service.status(owner)).toMatchObject({connected:false,reconnect_required:true,can_disconnect:true,location:null});
+  await service.disconnect(owner);expect(rows).toEqual([]);expect(network).toHaveBeenCalledTimes(1);
+ });
+ it.each(['list','draft'])('discards a late %s response after disconnection',async action=>{
+  seed();network.mockImplementationOnce(async()=>{await service.disconnect(owner);return ok(action==='list'?{reviews:[current]}:current);});
+  await expect(action==='list'?service.list(owner):service.review(owner,'review_1')).rejects.toMatchObject({status:409});
+  expect(rows).toEqual([]);expect(network).toHaveBeenCalledTimes(1);
+ });
  it('does not offer a connection before provider setup is enabled',async()=>{env.GOOGLE_REVIEWS_ENABLED='false';expect(await service.status(owner)).toMatchObject({available:false,connected:false});await expect(service.connect(owner)).rejects.toThrow('not available');expect(network).not.toHaveBeenCalled();});
  it('does not expose tokens or nonces in status',async()=>{seed();network.mockResolvedValue(ok({title:'Fictional salon'}));expect(await service.status(owner)).toEqual({available:true,connected:true,location:{name:location,title:'Fictional salon'}});});
  it('checks the owner on every read',async()=>{seed(other);await expect(service.list(owner)).rejects.toThrow('Connect');expect(network).not.toHaveBeenCalled();});

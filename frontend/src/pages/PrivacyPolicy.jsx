@@ -1,10 +1,16 @@
+import { useEffect } from 'react';
+
 /** Public privacy notice. Keep provider and retention statements tied to the service. */
 export default function PrivacyPolicy() {
+  // The public page can mount after the browser has tried to find the anchor.
+  useEffect(() => {
+    if (window.location.hash === '#google-reviews') document.getElementById('google-reviews')?.scrollIntoView();
+  }, []);
   return (
     <div style={s.container}>
       <article style={s.article}>
         <h1 style={s.h1}>Privacy Policy</h1>
-        <p style={s.meta}>Last updated: 29 November 2026</p>
+        <p style={s.meta}>Last updated 5 December 2026</p>
 
         <section style={s.section}>
           <h2 style={s.h2}>Who we are</h2>
@@ -76,6 +82,14 @@ export default function PrivacyPolicy() {
           <h2 style={s.h2}>WhatsApp, SMS and email</h2>
           <p style={s.p}>Connected messaging services exchange client messages, confirmations, reminders and replies on the salon’s behalf. Florrie stores conversation and delivery records for the salon’s inbox and, where used, supplies relevant context to its AI features.</p>
           <p id="sms" style={s.p}>Messages sent from a number that accepts replies support <strong>STOP</strong> to opt out and <strong>HELP</strong> for help. Texts sent from the Florrie sender name cannot receive replies and say so in the message. Use the booking link or contact the salon to change your reminder preferences. Marketing is disabled on that one-way SMS route. Message frequency depends on bookings and conversations; mobile network charges may apply.</p>
+        </section>
+
+        <section id="google-reviews" style={s.section}>
+          <h2 style={s.h2}>Google reviews</h2>
+          <p style={s.p}>A salon can share a review link. Clients choose whether to post their review on Google.</p>
+          <p style={s.p}>Where Business Profile connections are available, the salon can sign in to Google and choose a profile. Florrie stores encrypted access credentials and the profile identifier. It reads reviews and replies from Google when you open them. It does not add Google review text to your training notes or marketing posts.</p>
+          <p style={s.p}>If you allow AI and ask for a draft, Florrie sends the review text, rating, salon name and writing guidance to Anthropic. You can also write your own reply without AI. Florrie only publishes a reply on Google when you approve it.</p>
+          <p style={s.p}>Disconnect reviews in Florrie to remove this salon’s saved review connection. Replies you have published stay on Google. You can also withdraw access in <a href="https://myaccount.google.com/connections" style={s.link}>your Google Account</a>. Check which services share that permission first.</p>
         </section>
 
         <section id="connected-email" style={s.section}>
