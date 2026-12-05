@@ -829,7 +829,9 @@ export async function processInboundMessage(messageId, beautician, client, messa
     // On any error, escalate
     await supabase.from('messages').update({
       escalated: true,
-      escalated_reason: 'processing_unavailable'
+      escalated_reason: err.code === 'AI_PERMISSION_REQUIRED' ? 'AI permission is needed in Settings.'
+        : err.code === 'AI_PERMISSION_UNAVAILABLE' ? 'Could not check AI permission. Please review this message.'
+          : 'Florrie couldn’t verify a reply. Please check the conversation.'
     }).eq('id', messageId);
 
     return { handled: false, error: 'Could not verify a reply. Please check the conversation.' };
