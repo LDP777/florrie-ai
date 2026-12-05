@@ -5,6 +5,26 @@ export const APP_UPDATES = [
     date: '2026-12-05',
     changes: [
       {
+        id: 'inbox-same-chat',
+        commits: ['a8b4071b1'],
+        title: 'Fewer missed questions',
+        description: 'Florrie can pick out a booking request in a longer message. A reminder, a failed send or a reply in another chat won’t clear a question waiting for you.',
+        to: '/inbox', linkLabel: 'Open Inbox',
+      },
+      {
+        id: 'older-drafts-private',
+        commits: ['a8b4071b1'],
+        title: 'Older draft photos are private',
+        description: 'We moved the remaining draft photos into private storage. Their old public links have stopped working. Published photos stay visible.',
+        to: '/content', linkLabel: 'Open Content',
+      },
+      {
+        id: 'deletion-progress-recovery',
+        commits: ['a8b4071b1'],
+        title: 'Check account deletion after signing out',
+        description: 'The website saves a receipt before you delete your account. If the connection drops, choose Check account deletion on the sign-in screen on the same device.',
+      },
+      {
         id: 'instagram-handles',
         commits: ['022d04e'],
         title: 'See Instagram usernames in your inbox',
