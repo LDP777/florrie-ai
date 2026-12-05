@@ -40,7 +40,7 @@ export default function ReviewSendingSettings({ ownerId, hasLink, onSaved }) {
     } catch(err) { if (active.current) setError(err.message || 'Could not save. Your choice is still here.'); }
     finally { lock.current = false; if (active.current) setBusy(false); }
   }
-  const status = !hasLink ? 'Add your Google review link first' : settings?.paused ? 'Client messages are paused' : settings?.mode === 'off' ? 'Switched off' : !settings?.startedAt ? 'Automatic visits are not set up yet' : settings.mode === 'auto' ? 'Sends after completed visits' : 'Drafts wait in Outbox';
+  const status = !hasLink ? 'Add your Google review link first' : settings?.paused ? 'Client messages are paused' : settings?.mode === 'off' ? 'Switched off' : !['ask','auto'].includes(settings?.mode) || !Number.isFinite(Date.parse(settings?.startedAt)) ? 'Requests haven’t started. Choose an option below.' : settings.mode === 'auto' ? 'Sends after completed visits' : 'Drafts wait in Outbox';
   return <section aria-label="Review sending preferences" id="review-sending" style={{borderTop:'1px solid var(--border)',marginTop:20,paddingTop:16}}>
     <h3 style={{fontSize:16,margin:'0 0 6px'}}>After each visit</h3>
     {settings ? <>

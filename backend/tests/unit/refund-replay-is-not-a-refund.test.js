@@ -41,7 +41,7 @@ const fakeStripe = {
       const c = charges[id];
       if (!c) throw Object.assign(new Error('No such payment_intent'), { statusCode: 404 });
       // The live charge object, so amount_refunded reads as it does at Stripe.
-      return { id, amount: c.amount, amount_received: c.amount, latest_charge: { ...c } };
+      return { id, ...c.intent, amount: c.amount, amount_received: c.amount, latest_charge: { ...c } };
     },
   },
   refunds: {
@@ -89,7 +89,8 @@ function makeBuilder(table) {
     return { data: rows(), error: null };
   };
   const b = {
-    select() { return b; },
+    select() { return b; }, limit() { return b; },
+    in(c, values) { preds.push(r => values.includes(r[c])); return b; },
     update(p) { pending = p; return b; },
     insert(p) { db[table].push({ ...p }); return b; },
     eq(c, v) { preds.push(r => r[c] === v); return b; },
@@ -251,5 +252,32 @@ describe('what must not change', () => {
     } finally {
       fakeStripe.paymentIntents.retrieve = realRetrieve;
     }
+  });
+});
+
+describe('webhook-first historical payments', () => {
+  beforeEach(() => {
+    Object.assign(db.appointments[0], { client_id: 'client', stripe_payment_intent_id: null });
+    const metadata = { client_id: 'client', appointment_id: 'appt-1', beautician_id: 'biz-1' };
+    charges[PI].intent = { metadata, currency: 'gbp', status: 'succeeded' };
+    db.transactions.push({ ...metadata, type: 'deposit', amount_cents: 5000, status: 'completed', stripe_payment_intent_id: PI });
+  });
+  const request = () => refund({ appointment_id: 'appt-1', amount_cents: 1500 });
+  it('recovers a verified receipt and keeps the Stripe ceiling', async () => {
+    expect((await request()).body.success).toBe(true);
+    expect((await refund({ appointment_id: 'appt-1', amount_cents: 4000 })).status).toBe(400);
+    expect(stripeState.refundCalls).toHaveLength(1);
+  });
+  it.each(['other salon','other client','multiple','wrong amount','pending','currency','wrong booking'])('refuses %s', async reason => {
+    const tx = db.transactions[0];
+    if (reason === 'other salon') tx.beautician_id = 'other';
+    if (reason === 'other client') tx.client_id = 'other';
+    if (reason === 'multiple') db.transactions.push({ ...tx });
+    if (reason === 'wrong amount') tx.amount_cents++;
+    if (reason === 'pending') charges[PI].intent.status = 'processing';
+    if (reason === 'currency') charges[PI].intent.currency = 'usd';
+    if (reason === 'wrong booking') charges[PI].intent.metadata.appointment_id = 'other';
+    expect((await request()).status).toBeGreaterThanOrEqual(400);
+    expect(stripeState.refundCalls).toHaveLength(0);
   });
 });

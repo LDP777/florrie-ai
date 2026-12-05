@@ -12,7 +12,7 @@ status.readiness = setupChecklist(status,owner);
 const store = `
 import {useState} from 'react';
 window.fixture={owner:${JSON.stringify(owner)},status:${JSON.stringify(status)},permission:{granted:false,decided:true,version:'anthropic-2026-11-29'},failPermission:false,received:false,failProof:false,failSetup:false,hold:false,requests:[],listeners:new Set()};
-window.fetch=async(url,options={})=>{const parsed=new URL(url,location.origin);fixture.requests.push({path:parsed.pathname,method:options.method||'GET'});if(parsed.pathname.endsWith('/ai-permission'))return Response.json({permission:fixture.permission},{status:fixture.failPermission?503:200});if(fixture.hold){fixture.hold=false;await new Promise(r=>fixture.release=r);}return Response.json(parsed.pathname.endsWith('/status')?fixture.status:{received:fixture.received,received_at:fixture.received?new Date().toISOString():null},{status:parsed.pathname.endsWith('/status')?(fixture.failSetup?503:200):(fixture.failProof?503:200)});};
+window.fetch=async(url,options={})=>{const parsed=new URL(url,location.origin);fixture.requests.push({path:parsed.pathname,method:options.method||'GET'});if(parsed.pathname.endsWith('/setup/check'))return Response.json(fixture.check || {visits:[{when:'2026-12-07T10:30',forms:2,confirmation:true},{when:'2026-12-08T09:00',client:'fixture-client',forms:1,patch:'check_record'}],costs:1,reviews:'link'});if(parsed.pathname.endsWith('/ai-permission'))return Response.json({permission:fixture.permission},{status:fixture.failPermission?503:200});if(fixture.hold){fixture.hold=false;await new Promise(r=>fixture.release=r);}return Response.json(parsed.pathname.endsWith('/status')?fixture.status:{received:fixture.received,received_at:fixture.received?new Date().toISOString():null},{status:parsed.pathname.endsWith('/status')?(fixture.failSetup?503:200):(fixture.failProof?503:200)});};
 export const supabase={auth:{getSession:async()=>({data:{session:{access_token:'fixture',user:{id:fixture.owner.auth_id}}}}),refreshSession:async()=>({data:{session:{access_token:'fixture',user:{id:fixture.owner.auth_id}}}}),onAuthStateChange:fn=>{fixture.listeners.add(fn);return {data:{subscription:{unsubscribe:()=>fixture.listeners.delete(fn)}}};}}};
 export function useBeautician(){const [value,set]=useState(fixture.owner);fixture.changeOwner=()=>{fixture.owner={id:'salon-two',auth_id:'user-two'};for(const fn of fixture.listeners)fn('SIGNED_OUT',null);set(fixture.owner);};return {beautician:value};}
 `;
@@ -76,6 +76,19 @@ try {
   assert.equal(await page.evaluate(()=>fixture.requests.some(r=>r.method!=='GET')),false);
   await page.getByRole('button',{name:'Start a new check'}).click();assert.notEqual(await page.locator('code').innerText(),code);assert.equal(await page.getByRole('link',{name:'Open Inbox'}).count(),0);
   for(const width of [320,768,1280]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);}
+  await page.goto(origin+'/setup?check=1');
+  const visit=page.getByRole('link',{name:/2 forms pending/});
+  assert.equal(await page.getByRole('link',{name:/Check patch-test cover/}).getAttribute('href'),'/compliance?tab=records&clientId=fixture-client');
+  assert.equal(await visit.getAttribute('href'),'/calendar?view=day&date=2026-12-07');
+  assert.equal(await page.getByRole('link',{name:/One schedule is behind/}).getAttribute('href'),'/money?tab=expenses');
+  await page.getByText(/Add your Google review link/).waitFor();
+  await page.setViewportSize({width:320,height:740});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  if(process.env.SETUP_PROOF_DIR)await page.screenshot({path:join(process.env.SETUP_PROOF_DIR,'salon-check.png'),fullPage:true});
+  await page.evaluate(()=>{fixture.check={visits:null,costs:null,reviews:'off'};});
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();
+  await page.getByText(/Couldn’t check the diary/).waitFor();
+  assert.equal(await visit.count(),0);
   assert.deepEqual(errors,[]);console.log('PASS: enquiry challenge survives reload, distinguishes delayed delivery from errors and only shows success after evidence; no sends or settings writes');
   await context.close();
 }finally{await browser.close();await new Promise(r=>server.close(r));}

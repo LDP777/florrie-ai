@@ -72,6 +72,7 @@ export default function Compliance() {
       {[['checks', 'Upcoming checks'], ['records', 'Client records'], ['templates', 'Form templates']].map(([key, label]) =>
         <Button key={key} variant={tab === key ? 'primary' : 'quiet'} aria-pressed={tab === key} onClick={() => setParams(key === 'checks' ? {} : { tab: key })} style={{ whiteSpace: 'normal', minWidth: 0, flex: '1 1 0', fontSize: 12, padding: '8px 5px' }}>{label}</Button>)}
     </nav>
+    {tab === 'checks' && <Link to="/setup?check=1" style={{display:'inline-flex',alignItems:'center',gap:8,minHeight:44,marginBottom:12,color:'var(--accent)'}}>Check this week’s outstanding forms <Icon name="arrow-right" size={16}/></Link>}
     {tab === 'checks' && <section aria-label="Consultations to review" style={{ marginBottom: 28 }}>
       <h2 style={S.heading}>Consultations to review</h2><p style={{ ...S.description, margin: '8px 0 16px' }}>Client-reported concerns and answers needing your attention. Receiving a form does not clear a client for treatment.</p>
       {reviews.loading ? <p role="status">Checking consultations…</p> : reviews.error ? renderError(reviews.error) : !reviews.rows?.length ? <p style={S.description}>No consultation concerns waiting for review.</p> : <div className="care-hub__queue">

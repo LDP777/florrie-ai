@@ -15,8 +15,14 @@ import logger from '../lib/logger.js';
 import { salonDepositIsConfigured } from '../lib/booking-rules.js';
 import { validWorkingHours, setupChecklist, replySettings, validateConnectionProof } from '../lib/setup-readiness.js';
 
+import { salonCheck } from '../lib/salon-check.js';
+
 const router = Router();
 router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+
+router.get('/check', requireAuth, async (req, res) => {
+  res.json(await salonCheck(supabase, req.beautician.id));
+});
 
 /** Run a bounded count query; an unavailable count is unknown. */
 async function safeCount(label, build) {

@@ -47,6 +47,9 @@ export default function More() {
       <input ref={searchInput} type="search" aria-label="Search More tools" placeholder="Search forms, payments, settings…" value={query} onChange={event => { setQuery(event.target.value); setCustomising(false); }} onKeyDown={event => { if (event.key === 'Escape') clearSearch(); }} />
       {query && <button type="button" className="more-clear" aria-label="Clear search" onClick={clearSearch}><Icon name={iconName('close')} size={18} /></button>}
     </div>
+    {!searching && !customising && <Link to="/setup?check=1" style={{display:'flex',alignItems:'center',gap:10,minHeight:48,marginTop:10,color:'var(--accent)',textDecoration:'none',fontWeight:600}}>
+      <Icon name="check" size={18}/>Salon check<Icon name="chevron-right" size={16}/>
+    </Link>}
     <div className="more-organise"><h2>{customising ? 'Choose your tools' : searching ? 'Find a tool' : 'Close to hand'}</h2><button type="button" className="more-organise-button" aria-pressed={customising} onClick={() => { setCustomising(value => !value); setQuery(''); }}><Icon name="settings" size={17} />{customising ? 'Done' : 'Tool switches'}<Icon name={customising ? 'check' : 'chevron-right'} size={16} /></button></div>
     {!searching && !customising && <>
       <section className="more-shortcuts" aria-label="Close to hand">

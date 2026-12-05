@@ -382,6 +382,8 @@ describe('a paid booking-page booking tells her once, whoever gets there first',
       { 'stripe-signature': 'good' });
     expect(hook.status).toBe(200);
 
+    expect(db.appointments[0].stripe_payment_intent_id).toBe('pi_live');
+
     // The client's browser lands a moment later, as it always does.
     const redirect = await get('/api/booking/confirm/cs_live?slug=ellindigo&mt=mt-1');
     expect(redirect.status).toBe(302);

@@ -30,7 +30,7 @@
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync, unlinkSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { installDomStub } from './lib/dom-stub.mjs';
 import http from 'node:http';
 import { launch } from './lib/browser.mjs';
@@ -69,6 +69,12 @@ const bundled = await build({
   stdin: { contents: entry, resolveDir: SRC, sourcefile: 'sa.jsx', loader: 'jsx' },
   bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic', logLevel: 'silent',
   outfile: 'safearea-harness.mjs',
+  // Resolve the same public font files as Vite. Missing files must still fail.
+  plugins: [{ name: 'public-fonts', setup(build) {
+    build.onResolve({ filter: /^\/florrie-landing\/fonts\/[a-z0-9-]+\.woff2$/ }, ({ path }) =>
+      ({ path: resolve(SRC, '../public', path.slice(1)) }));
+  } }],
+  loader: { '.woff2': 'dataurl' },
   external: ['react', 'react-dom', 'react-dom/server', 'react-router-dom'],
   define: {
     'process.env.NODE_ENV': '"production"',

@@ -130,7 +130,7 @@ export default function CancellationLog() {
       {/* Period filter */}
       <div style={S.periodRow}>
         {['7d', '30d', '90d'].map(p => (
-          <button key={p} onClick={() => setPeriod(p)} style={{ ...S.periodChip, ...(period === p ? S.periodActive : {}) }}>
+          <button key={p} aria-pressed={period === p} onClick={() => setPeriod(p)} style={{ ...S.periodChip, ...(period === p ? S.periodActive : {}) }}>
             {p === '7d' ? '7 days' : p === '30d' ? '30 days' : '90 days'}
           </button>
         ))}
@@ -151,7 +151,7 @@ export default function CancellationLog() {
       {/* Tabs */}
       <div style={S.tabs}>
         {['log', 'insights'].map(t => (
-          <button key={t} onClick={() => setTab(t)} style={{ ...S.tab, ...(tab === t ? S.tabActive : {}) }}>
+          <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)} style={{ ...S.tab, ...(tab === t ? S.tabActive : {}) }}>
             {t.charAt(0).toUpperCase() + t.slice(1)}
           </button>
         ))}
@@ -162,7 +162,7 @@ export default function CancellationLog() {
         <>
           <div style={S.filterRow}>
             {['all', 'no-show', 'late-cancel', 'cancelled', 'unpaid'].map(f => (
-              <button key={f} onClick={() => setFilterType(f)} style={{ ...S.filterChip, ...(filterType === f ? S.filterActive : {}) }}>
+              <button key={f} aria-pressed={filterType === f} onClick={() => setFilterType(f)} style={{ ...S.filterChip, ...(filterType === f ? S.filterActive : {}) }}>
                 {f === 'all' ? 'All' : TYPE_CONFIG[f]?.label || f}
               </button>
             ))}
@@ -326,18 +326,18 @@ function computeNotice(cancelledAt, startsAt) {
 const S = {
   page: { padding: '20px 16px 32px', fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif", maxWidth: 480, margin: '0 auto' },
   errorBanner: { background: 'var(--danger-bg, #F7E4E4)', color: 'var(--danger, #9E2B32)', padding: '10px 12px', borderRadius: 10, fontSize: 13 },
-  periodRow: { display: 'flex', gap: 8, marginBottom: 16 },
-  periodChip: { padding: '6px 14px', borderRadius: 16, border: '1px solid var(--border, var(--border, #E8DDD4))', background: 'var(--bg-card, #FFFCF9)', color: 'var(--text-secondary, #574A42)', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' },
+  periodRow: { display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
+  periodChip: { minHeight: 44, padding: '6px 14px', borderRadius: 16, border: '1px solid var(--border, var(--border, #E8DDD4))', background: 'var(--bg-card, #FFFCF9)', color: 'var(--text-secondary, #574A42)', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' },
   periodActive: { background: 'var(--accent)', color: 'var(--on-accent, #fff)', border: '1px solid var(--accent)' },
   statsGrid: { display: 'flex', gap: 8, marginBottom: 16 },
   statCard: { flex: 1, background: 'var(--bg-card, #FFFCF9)', borderRadius: 10, padding: '12px 8px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 },
   statValue: { fontSize: 17, fontWeight: 700 },
   statLabel: { fontSize: 10, color: 'var(--text-muted, #6B5D54)' },
   tabs: { display: 'flex', gap: 8, marginBottom: 12 },
-  tab: { flex: 1, padding: '10px 0', border: 'none', borderRadius: 10, background: 'var(--bg-card, #FFFCF9)', color: 'var(--text-muted, #6B5D54)', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' },
+  tab: { minHeight: 44, flex: 1, padding: '10px 0', border: 'none', borderRadius: 10, background: 'var(--bg-card, #FFFCF9)', color: 'var(--text-muted, #6B5D54)', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' },
   tabActive: { background: 'var(--accent, #92405e)', color: 'var(--bg-card, #FFFCF9)' },
-  filterRow: { display: 'flex', gap: 6, marginBottom: 12, overflowX: 'auto' },
-  filterChip: { padding: '6px 12px', borderRadius: 16, border: '1px solid var(--border, var(--border, #E8DDD4))', background: 'var(--bg-card, #FFFCF9)', color: 'var(--text-secondary, #574A42)', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' },
+  filterRow: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
+  filterChip: { minHeight: 44, padding: '6px 12px', borderRadius: 16, border: '1px solid var(--border, var(--border, #E8DDD4))', background: 'var(--bg-card, #FFFCF9)', color: 'var(--text-secondary, #574A42)', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' },
   filterActive: { background: 'var(--accent, #92405e)', color: 'var(--bg-card, #FFFCF9)', border: '1px solid var(--accent, #92405e)' },
   list: { display: 'flex', flexDirection: 'column', gap: 10 },
   empty: { textAlign: 'center', color: 'var(--text-muted, #6B5D54)', fontSize: 14, padding: 32 },
@@ -357,7 +357,7 @@ const S = {
   depositTag: { padding: '3px 8px', borderRadius: 'var(--radius-xs)', background: 'var(--success-bg, #E9F0EB)', color: 'var(--success, #386F52)', fontSize: 11, fontWeight: 500 },
   noticeTag: { padding: '3px 8px', borderRadius: 'var(--radius-xs)', background: 'var(--border, var(--border, #E8DDD4))', color: 'var(--text-secondary, #574A42)', fontSize: 11 },
   rebookedTag: { padding: '3px 8px', borderRadius: 'var(--radius-xs)', background: 'var(--success-bg, #E9F0EB)', color: 'var(--success, #386F52)', fontSize: 11, fontWeight: 600 },
-  rebookBtn: { padding: '3px 10px', borderRadius: 'var(--radius-xs)', background: 'var(--accent, #92405e)', color: 'var(--bg-card, #FFFCF9)', border: 'none', fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' },
+  rebookBtn: { minHeight: 44, padding: '3px 10px', borderRadius: 'var(--radius-xs)', background: 'var(--accent, #92405e)', color: 'var(--bg-card, #FFFCF9)', border: 'none', fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' },
   insightsContainer: { display: 'flex', flexDirection: 'column', gap: 12 },
   card: { background: 'var(--bg-card, #FFFCF9)', borderRadius: 16, padding: 16 },
   cardTitle: { fontSize: 15, fontWeight: 700, color: 'var(--text-primary, #241B17)', margin: '0 0 12px' },

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { supabase, useBeautician } from '../lib/supabase.js';
 import { API_BASE } from '../lib/config.js';
 import { readAuthenticatedJson } from '../lib/authenticated-json.js';
@@ -14,29 +14,35 @@ export default function SetupHub() {
 }
 function SalonSetup({ owner }) {
   const aiPermission = useAiPermission();
+  const [params] = useSearchParams();
+  const checking = params.get('check') === '1';
+  const [check, setCheck] = useState(undefined);
   const [status, setStatus] = useState(null), [error, setError] = useState(''), [reload, setReload] = useState(0);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     let active = true;
-    setError(''); setStatus(null);
+    setError(''); setStatus(null); setCheck(undefined);
     const auth = Object.fromEntries(['getSession', 'refreshSession'].map(method => [method, async () => {
       const result = await supabase.auth[method]();
       if (result.data?.session?.user?.id !== owner.auth_id) throw new Error('Your account changed. Reopen setup.');
       return result;
     }]));
-    readAuthenticatedJson({ auth, url: `${API_BASE}/api/setup/status` }).then(data => {
+    if (checking) readAuthenticatedJson({ auth, url: `${API_BASE}/api/setup/check` })
+      .then(data => { if (active) setCheck(data); })
+      .catch(() => { if (active) setCheck(null); });
+    else readAuthenticatedJson({ auth, url: `${API_BASE}/api/setup/status` }).then(data => {
       if (!Array.isArray(data?.readiness?.items)) throw new Error('Setup is being updated. Try again shortly.');
       if (active) setStatus(data);
     }).catch(e => { if (active) setError(e.message); });
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT' || session?.user?.id && session.user.id !== owner.auth_id) {
-        active = false; setStatus(null); setError('Your account changed. Reopen setup for your signed-in salon.');
+        active = false; setCheck(null); setStatus(null); setError('Your account changed. Reopen setup for your signed-in salon.');
       }
     });
     const visible = () => { if (document.visibilityState === 'visible') setReload(n => n + 1); };
     document.addEventListener('visibilitychange', visible);
     return () => { active = false; listener?.subscription?.unsubscribe(); document.removeEventListener('visibilitychange', visible); };
-  }, [owner.auth_id, reload]);
+  }, [owner.auth_id, reload, checking]);
   const items = status?.readiness?.items || [], next = items.find(i => !i.optional && i.state !== 'ready');
   const replies = status ? describeReplies(status, aiPermission) : null;
   const groups = [...new Set(items.map(i => i.group))];
@@ -44,6 +50,12 @@ function SalonSetup({ owner }) {
   async function copyLink() {
     try { await navigator.clipboard.writeText(bookingUrl); setCopied(true); } catch { setError('Could not copy. Open your booking page and copy its address.'); }
   }
+  if (checking) return <main className="salon-setup"><style>{css}</style>
+    <Link className="su-back" to="/more">All tools</Link>
+    <PageHeader title="Salon check" action={<Button variant="quiet" onClick={() => setReload(n => n + 1)}>Refresh</Button>}/>
+    {check === undefined ? <p role="status">Checking your salon…</p> : !check ? <p role="alert">Couldn’t run these checks. Tap Refresh to try again.</p> : <SalonChecks check={check}/>}
+    <Link className="su-row" to="/setup">Booking setup and connections <Icon name="arrow-right" size={16}/></Link>
+  </main>;
   return <main className="salon-setup"><style>{css}</style>
     <Link className="su-back" to="/more">All tools</Link>
     <PageHeader eyebrow="YOUR SALON, READY" title="Make Florrie yours." subtitle="Pick up where you left off. Your saved settings stay with your salon."/>
@@ -67,6 +79,40 @@ function SalonSetup({ owner }) {
       <p className="su-footnote">These checks describe your saved setup. Message delivery needs a test in Connections. Setup never switches on replies or changes your appointments.</p>
     </>}
   </main>;
+}
+
+function CheckLink({ to, title, detail }) {
+  return <Link className="su-row" to={to}><span className="su-row-body"><span className="su-label">{title}</span>
+    <span className="su-detail">{detail}</span></span><Icon name="chevron-right" size={17}/></Link>;
+}
+
+function SalonChecks({ check }) {
+  const [all, setAll] = useState(false);
+  const visits = check.visits;
+  const patchNote = { check_record:'Check patch-test cover before they can sign', review:'Review the test record',
+    timing_review:'Check test timing', booked:'Patch test booked', waiting:'Waiting period in progress',
+    ready:'Review the outstanding form', not_required:'Review the outstanding form' };
+  const reviews = { link: 'Add your Google review link to get started', start: 'Choose how to request reviews after visits',
+    paused: 'Client messages are paused', off: 'Switched off', ask: 'Set to ask you before sending', auto: 'Set to send automatically' };
+  return <>
+    <section className="su-group"><h2>Next seven days</h2>
+      {!Array.isArray(visits) ? <p role="alert">Couldn’t check the diary. Open your calendar to check bookings.</p>
+        : visits.length === 0 ? <p>No pending forms or missing confirmation records on confirmed bookings.</p>
+        : <>
+          <p className="su-detail">Open a client record to check a form or test. Missing confirmations open the diary.</p>
+          {visits.slice(0, all ? visits.length : 4).map(({when, forms, confirmation, client, patch}, i) =>
+            <CheckLink key={when+i} to={client && !confirmation ? `/compliance?tab=records&clientId=${encodeURIComponent(client)}` : `/calendar?view=day&date=${when.slice(0,10)}`}
+              title={new Date(when+'Z').toLocaleString('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'UTC'})}
+              detail={[forms > 0 && (patchNote[patch] || 'Check test record'), forms > 0 && (forms === 1 ? 'One form pending' : forms+' forms pending'), confirmation && 'No confirmation recorded'].filter(Boolean).join(' · ')}/>)}
+          {visits.length > 4 && <Button variant="quiet" onClick={() => setAll(v => !v)}>{all ? 'Show fewer' : 'Show all '+visits.length+' bookings to check'}</Button>}
+        </>}
+    </section>
+    <section className="su-group"><h2>Across your salon</h2>
+      <CheckLink to="/money?tab=expenses" title="Regular costs" detail={!Number.isInteger(check.costs) ? 'Couldn’t check your costs' : check.costs === 0 ? 'No overdue entries' : check.costs === 1 ? 'One schedule is behind' : check.costs+' schedules are behind'}/>
+      <CheckLink to="/reviews" title="Google review requests" detail={reviews[check.reviews] || 'Couldn’t check your settings'}/>
+      <CheckLink to="/compliance" title="Client checks" detail="Check patch tests and flagged answers"/>
+    </section>
+  </>;
 }
 
 function describeReplies({ replies, channels }, ai) {

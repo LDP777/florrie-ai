@@ -1,0 +1,92 @@
+import { patchPreparation } from './booking-preparation.js';
+import { googleReviewLink } from './google-review-link.mjs';
+
+// Diary times are stored as local wall times in UTC-shaped columns.
+function diaryClock(now, zone) {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: zone || 'Europe/London',
+    year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23' });
+  const p = Object.fromEntries(parts.formatToParts(now).map(x => [x.type, x.value]));
+  return new Date(Date.UTC(+p.year, +p.month-1, +p.day, +p.hour, +p.minute, +p.second));
+}
+
+async function check(query, project) {
+  try {
+    const result = await query().abortSignal(AbortSignal.timeout(6000));
+    return result.error ? null : await project(result);
+  } catch { return null; }
+}
+
+export function reviewState(b) {
+  if (!b) return null;
+  if (b.autonomy?.review_request === 'off') return 'off';
+  if (!googleReviewLink(b)) return 'link';
+  const mode = b.autonomy?.review_request;
+  if (!['auto','ask'].includes(mode) || !Number.isFinite(Date.parse(b.autonomy?.review_request_started_at))) return 'start';
+  if (b.client_reminder_prefs?.paused === true) return 'paused';
+  return mode;
+}
+
+// Use the same treatment coverage and waiting rules as Manage my booking.
+// Batch by salon. Never fetch form answers, contact details, or signatures.
+async function patchStates(db, b, rows, now) {
+  const pending = rows.filter(r => r.consultation_responses.length && r.client_id);
+  if (!pending.length || pending.length > 50) return new Map();
+  const ids = [...new Set(pending.map(r => r.client_id))];
+  const read = async (table, fields, key, values) => {
+    if (!values.length) return [];
+    if (values.length > 100) throw Error('Too many records');
+    const result = await db.from(table).select(fields).eq('beautician_id',b.id)
+      .in(key,values).limit(501).abortSignal(AbortSignal.timeout(3500));
+    if (result.error || !result.data || result.data.length > 500) throw Error('Incomplete records');
+    return result.data;
+  };
+  const treatmentsFor = r => [...new Set([r.treatment_id,...(r.extra_treatment_ids || [])].filter(Boolean))];
+  const [clients, treatments, patches] = await Promise.all([
+    read('clients','id,total_visits,last_visit_at','id',ids),
+    read('treatments','id,requires_patch_test','id',[...new Set(pending.flatMap(treatmentsFor))]),
+    read('patch_tests','id,client_id,treatment_id,covered_treatment_ids,parent_appointment_id,appointment_id,status,result,test_date,performed_at','client_id',ids),
+  ]);
+  const visits = await read('appointments','id,client_id,starts_at,ends_at,status,treatment_id','id',
+    [...new Set(patches.map(p=>p.appointment_id).filter(Boolean))]);
+  const states = new Map();
+  for (const r of pending) {
+    const client = clients.find(c=>c.id===r.client_id);
+    const menu = treatments.filter(t=>treatmentsFor(r).includes(t.id));
+    if (!client || !menu.length || menu.length !== treatmentsFor(r).length) continue;
+    const mine = p => p.client_id===r.client_id;
+    const patch = patchPreparation({ appointment:{...r, beauticians:b,
+      returning_client:client.total_visits>0 || !!client.last_visit_at}, treatments:menu,
+      patches:patches.filter(mine), visits:visits.filter(mine), now:now.getTime() });
+    // Missing evidence always needs a human check, including unimported history.
+    states.set(r.id,patch.state === 'needed' ? 'check_record' : patch.state);
+  }
+  return states;
+}
+
+export async function salonCheck(db, owner, now = new Date()) {
+  const b = await check(() => db.from('beauticians')
+    .select('id,patch_test_expiry_months,timezone,google_review_link,google_place_id,autonomy,client_reminder_prefs').eq('id', owner).single(), r => r.data);
+  let start;
+  try { if (b) start = diaryClock(now, b.timezone); } catch { /* unknown diary window */ }
+  const end = start && new Date(start.getTime() + 7 * 86400000);
+  const [visits, costs] = start ? await Promise.all([
+    check(() => db.from('appointments')
+      .select('id,client_id,treatment_id,extra_treatment_ids,starts_at,confirmation_sent_at,consultation_responses(status)')
+      .eq('beautician_id', owner).eq('status','confirmed')
+      .eq('consultation_responses.beautician_id', owner).eq('consultation_responses.status','pending')
+      .gte('starts_at', start.toISOString()).lt('starts_at', end.toISOString())
+      .order('starts_at').limit(501), async ({data}) => {
+        if (!Array.isArray(data) || data.length > 500) return null;
+        const states = await patchStates(db,b,data,now).catch(() => new Map());
+        return data.flatMap(row => {
+          const forms = row.consultation_responses.length;
+          const confirmation = !row.confirmation_sent_at;
+          return forms || confirmation ? [{ when: row.starts_at.slice(0,16), forms, confirmation, ...(forms ? { client:row.client_id, patch:states.get(row.id) || null } : {}) }] : [];
+        });
+      }),
+    check(() => db.from('recurring_expenses').select('id', {count:'exact',head:true})
+      .eq('beautician_id', owner).eq('active',true).lt('next_due_date', start.toISOString().slice(0,10)),
+      r => Number.isInteger(r.count) ? r.count : null),
+  ]) : [null, null];
+  return { visits, costs, reviews: reviewState(b) };
+}

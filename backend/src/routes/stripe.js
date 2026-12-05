@@ -775,7 +775,7 @@ router.post('/refund', requireAuth, requireStripe, async (req, res) => {
     // Get appointment
     const { data: appointment } = await supabase
       .from('appointments')
-      .select('id, stripe_payment_intent_id, deposit_cents, price_cents, beautician_id')
+      .select('id, client_id, stripe_payment_intent_id, deposit_cents, price_cents, beautician_id')
       .eq('id', appointment_id)
       .eq('beautician_id', req.beautician.id)
       .single();
@@ -784,6 +784,21 @@ router.post('/refund', requireAuth, requireStripe, async (req, res) => {
       return res.status(404).json({ error: 'Appointment not found' });
     }
 
+    // Older webhook-first bookings have a receipt but no appointment pointer.
+    // Resolve only a single original charge. Never guess between payments.
+    let receipt;
+    if (!appointment.stripe_payment_intent_id && appointment.client_id) {
+      const { data, error } = await supabase.from('transactions')
+        .select('stripe_payment_intent_id, amount_cents, client_id')
+        .eq('beautician_id', req.beautician.id).eq('appointment_id', appointment.id)
+        .eq('status', 'completed').in('type', ['deposit', 'full_payment']).limit(2);
+      if (error) return res.status(503).json({ error: 'Could not check the payment. Please try again.' });
+      if (data?.length > 1) return res.status(409).json({ error: 'Several payments match. Check the original payment in Stripe before refunding.' });
+      receipt = data?.[0];
+      if (receipt?.client_id === appointment.client_id && /^pi_[a-zA-Z0-9_]+$/.test(receipt.stripe_payment_intent_id)) {
+        appointment.stripe_payment_intent_id = receipt.stripe_payment_intent_id;
+      }
+    }
     if (!appointment.stripe_payment_intent_id) {
       return res.status(400).json({ error: 'No payment found for this appointment' });
     }
@@ -799,6 +814,13 @@ router.post('/refund', requireAuth, requireStripe, async (req, res) => {
     const charge = intent?.latest_charge && typeof intent.latest_charge === 'object'
       ? intent.latest_charge
       : null;
+
+    if (receipt && (intent?.id !== receipt.stripe_payment_intent_id || intent.status !== 'succeeded'
+        || intent.currency !== 'gbp' || intent.amount_received !== receipt.amount_cents
+        || intent.metadata?.appointment_id !== appointment.id || intent.metadata?.beautician_id !== req.beautician.id
+        || intent.metadata?.client_id !== appointment.client_id || !charge?.id || !Number.isInteger(charge.amount_refunded))) {
+      return res.status(409).json({ error: 'Could not verify the original card payment. Check it in Stripe before refunding.' });
+    }
 
     const chargeAmountCents = Math.round(Number(
       charge?.amount ?? intent?.amount_received ?? intent?.amount ?? 0,
@@ -1494,6 +1516,14 @@ router.post('/webhook', async (req, res) => {
             })
             .eq('id', appointmentId).select('id');
           if (paidWrite.error || !paidWrite.data?.length) throw new Error('Could not record paid booking');
+          // Checkout often creates the intent after the booking page has loaded.
+          // A later resend or replay must never replace a different original charge.
+          if (!instagramHold && beauticianId && clientId && typeof session.payment_intent === 'string' && session.payment_intent.startsWith('pi_')) {
+            const pin = await supabase.from('appointments').update({ stripe_payment_intent_id: session.payment_intent })
+              .eq('id', appointmentId).eq('beautician_id', beauticianId).eq('client_id', clientId)
+              .is('stripe_payment_intent_id', null);
+            if (pin.error) throw new Error('Could not attach booking payment');
+          }
           await confirmWithDurableIntent(appointmentId, 'stripe_webhook');
 
           // Log the transaction, ONCE. The confirmation redirect

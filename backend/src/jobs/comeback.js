@@ -42,7 +42,7 @@ export async function runComeback() {
   if (bErr) {
     logger.error({ err: bErr }, 'Failed to fetch beauticians');
     logger.error('Failed to fetch beauticians:', bErr.message);
-    process.exit(1);
+    throw bErr;
   }
 
   // Win-back texts cost money per send. Expired trials and cancelled salons
@@ -71,11 +71,20 @@ export async function runComeback() {
       .from('clients')
       .select('id, first_name, last_name, phone, last_visit_at')
       .eq('beautician_id', beautician.id)
+      // Skip ineligible clients before building personal messages or logging
+      // attempts. guardedSend still rechecks current consent immediately before sending.
+      .eq('marketing_consent', true)
+      .is('marketing_opted_out_at', null)
       .not('phone', 'is', null)
       .lt('last_visit_at', cutoffDate.toISOString())
       .not('last_visit_at', 'is', null);
 
-    if (cErr || !lapsedClients?.length) continue;
+    if (cErr) {
+      totalFailed++;
+      logger.warn({ code: cErr.code }, 'Comeback eligibility check failed');
+      continue;
+    }
+    if (!lapsedClients?.length) continue;
 
     // Don't win-back anyone who already has a future booking, they're coming back.
     const futureBooked = await getFutureBookedClientIds(beautician.id);
@@ -87,7 +96,7 @@ export async function runComeback() {
       const nudgeCutoff = new Date();
       nudgeCutoff.setDate(nudgeCutoff.getDate() - RENUDGE_COOLDOWN_DAYS);
 
-      const { data: existing } = await supabase
+      const { data: existing, error: historyError } = await supabase
         .from('client_nudges')
         .select('id')
         .eq('beautician_id', beautician.id)
@@ -96,6 +105,7 @@ export async function runComeback() {
         .gte('sent_at', nudgeCutoff.toISOString())
         .maybeSingle();
 
+      if (historyError) { totalFailed++; continue; }
       if (existing) {
         totalSkipped++;
         continue; // Already nudged recently

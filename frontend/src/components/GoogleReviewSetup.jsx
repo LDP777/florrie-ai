@@ -21,7 +21,7 @@ export default function GoogleReviewSetup({ beautician, onSaved }) {
     try {
       await updateRow('beauticians', beautician.id, { google_review_link: link });
       setSaved(link); setValue(link); setEditing(false);
-      setNotice('Review link saved. Future requests will use this link.');
+      setNotice('Link saved. Check when to ask for reviews below.');
       onSaved?.();
     } catch { setError('Could not confirm the save. Your link is still here; refresh to check before trying again.'); }
     finally { setBusy(false); }
