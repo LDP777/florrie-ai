@@ -138,10 +138,10 @@ export const APP_UPDATES = [
       },
       {
         id: 'easier-rebook-controls',
-        title: 'Bigger buttons in Rebook and Integrations',
-        description: 'It’s easier to choose who to follow up with and how to contact them. The filters in Integrations also fit across smaller screens.',
+        title: 'Easier taps in Rebook, Integrations and Courses',
+        description: 'Choose who to follow up with in Rebook, use the filters in Integrations or copy your training page link. These buttons are now easier to tap on a phone.',
         to: '/rebook', linkLabel: 'Open Rebook',
-        commits: ['c2771cd'],
+        commits: ['c2771cd', '6b2d4b6'],
       },
       {
         id: 'comeback-permission',
