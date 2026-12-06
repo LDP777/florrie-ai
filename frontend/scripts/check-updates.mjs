@@ -66,6 +66,9 @@ try {
         const fit=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'phone width');
         await page.goto(origin+'/voice');
         await page.locator('.fl-release-dot').waitFor();
+        assert.equal(await page.locator('#more-release-hint').isVisible(),false);
+        assert.match(await page.getByRole('button',{name:'More features'}).ariaSnapshot(),/More features/);
+        assert.equal(await page.getByRole('button',{name:'More features',description:'Open More to see new updates'}).count(),1);
         await page.getByRole('button',{name:'More features'}).click();
         await badge.waitFor();
         await more.click();
