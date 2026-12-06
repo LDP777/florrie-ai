@@ -35,6 +35,17 @@ export default function BookingLaunch({ owner, slug, finish, edit, busy }) {
     };
   }, [owner, slug, retry]);
   const next = result?.missing[0];
+  const label = (item) =>
+    item.key === 'stripe'
+      ? 'Set up card payments for deposits'
+      : item.key === 'care'
+        ? 'Check your consultation forms'
+        : item.label;
+  function fix(item) {
+    const step = { hours: 3, treatments: 2, name: 1, link: 4 }[item.key];
+    if (step) edit(step);
+    else finish(item.path);
+  }
   async function share(copy) {
     setNote('');
     try {
@@ -79,29 +90,20 @@ export default function BookingLaunch({ owner, slug, finish, edit, busy }) {
           </p>
           {next ? (
             <div className="oj-next">
-              <strong>
-                {next.key === 'stripe'
-                  ? 'Set up card payments for deposits'
-                  : next.key === 'care'
-                    ? 'Check your consultation forms'
-                    : next.label}
-              </strong>
+              <strong>{label(next)}</strong>
               <p>
                 {next.key === 'stripe'
                   ? 'You’ve chosen a deposit. Connect Stripe to take it when clients book.'
                   : next.detail}
               </p>
-              <Button
-                fullWidth
-                disabled={busy}
-                onClick={() =>
-                  ['hours', 'treatments', 'name', 'link'].includes(next.key)
-                    ? edit({ hours: 3, treatments: 2, name: 1, link: 4 }[next.key])
-                    : finish(next.path)
-                }
-              >
+              <Button fullWidth disabled={busy} onClick={() => fix(next)}>
                 Continue setup
               </Button>
+              {result.missing.slice(1).map((item) => (
+                <button key={item.key} className="oj-text oj-also" disabled={busy} onClick={() => fix(item)}>
+                  {label(item)} <Icon name="chevron-right" size={16} />
+                </button>
+              ))}
             </div>
           ) : (
             <>

@@ -31,6 +31,12 @@ function database(data, incomplete) {
 }
 
 describe('phone reminder report', () => {
+  it('includes the attempt time only when the visit review asks for it', async () => {
+    const [row] = await reminderReport(database(tables()), 'a', now, 'Europe/London', { includeAttemptTime: true });
+    expect(row.attempted_at).toBe(base.created_at);
+    expect(row).not.toHaveProperty('phone');
+    expect(row).not.toHaveProperty('body');
+  });
   it('only exposes this salon’s recent status and matching booking, without phone or provider data', async () => {
     expect(await reminderReport(database(tables()),'a',now)).toEqual([
       { kind:'patch_test', starts_at, appointment_id:'booking', ended:false, status:'accepted' },

@@ -115,7 +115,7 @@ try {
  await ctx.route('**/api/setup/status',route=>route.fulfill({json:{
    business:{slug:'fictional-launch-salon'},services:{deposits:true},
    readiness:{items:['name','treatments','hours','policy','link','care','stripe'].map(key=>({key,
-     label:key,path:'/settings',state:key==='stripe'&&stage==='blocked'?'todo':'ready'}))}
+     label:key,path:'/settings',state:['care','stripe'].includes(key)&&stage==='blocked'?'todo':'ready'}))}
  }}));
  await ctx.route('**/api/booking/fictional-launch-salon/page',route=>route.fulfill({json:{
    salon:{id:stage==='mismatch'?'another':salonId},treatments:[{price_cents:3525,duration_minutes:30}]
@@ -126,6 +126,7 @@ try {
  assert.equal(await page.getByRole('button',{name:'Copy link'}).count(),0);
  stage='blocked';
  await page.getByRole('button',{name:'Try again',exact:true}).first().click();
+ await page.getByText('Check your consultation forms').waitFor();
  await page.getByText('Set up card payments for deposits').waitFor();
  assert.equal(await page.getByRole('button',{name:'Copy link'}).count(),0);
  stage='ready';
@@ -134,7 +135,7 @@ try {
  await preview.waitFor();
  assert.equal(await preview.getAttribute('href'),'https://florrie.ai/book/fictional-launch-salon');
  await page.getByRole('button',{name:'Copy link'}).waitFor();
- console.log('PASS: a mismatched public page and unconfigured deposits cannot pass the share check');
+ console.log('PASS: a mismatched page cannot pass the share check and artists see both missing forms and deposit setup');
  assert.equal(await page.evaluate(()=>window.fixture.profile.booking_slug),'fictional-launch-salon');
  await page.getByRole('button',{name:'Import clients',exact:true}).click();
  await page.getByRole('heading',{name:'Bring your clients over',exact:true}).waitFor();

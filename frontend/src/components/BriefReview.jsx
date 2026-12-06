@@ -118,7 +118,9 @@ export default function BriefReview({ items, onClose, onChange }) {
     return () => controller.abort();
   }, [items]);
   const edit = (id, fields) => setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...fields } : r)));
-  const selected = rows.filter((r) => r.selected && r.approval && !r.outcome);
+  // Only a group has recipient checkboxes. A newly available single draft
+  // must still be sendable with its explicit Send button after saving a test.
+  const selected = rows.filter((r) => (!many || r.selected) && r.approval && !r.outcome);
   async function record(row, fields) {
     if (lock.current) return;
     lock.current = true;
@@ -144,7 +146,9 @@ export default function BriefReview({ items, onClose, onChange }) {
       const data = await post('gap-offers/brief/preview', { items: [target(row)] }, signal);
       if (!data.rows?.[0]) throw Error();
       setRows((prev) => prev.map((r) => (r.id === row.id ? { ...data.rows[0], selected: false } : r)));
-      setNote('Record saved. Check the updated details before sending anything.');
+      setNote(
+        data.rows[0].approval ? 'Record saved. Review the new message before sending.' : 'Record saved.',
+      );
     } catch (e) {
       if (saved) edit(row.id, { reason: 'Record saved. Reopen the check for the latest details.' });
       setError(saved ? 'Couldn’t refresh the check.' : e.message || 'Check the record before trying again.');
@@ -254,7 +258,14 @@ export default function BriefReview({ items, onClose, onChange }) {
               <p key={t.id}>
                 <strong>{t.name}</strong> ·{' '}
                 {t.date
-                  ? 'Record dated ' + t.date + (t.result ? ' · ' + t.result : '')
+                  ? 'Record dated ' +
+                    new Date(t.date.slice(0, 10) + 'T12:00Z').toLocaleDateString('en-GB', {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric',
+                      timeZone: 'UTC',
+                    }) +
+                    (t.result ? ' · ' + t.result : '')
                   : 'Check previous records'}
               </p>
             ))}

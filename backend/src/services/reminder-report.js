@@ -24,7 +24,7 @@ async function lookup(ids, query, key) {
   return result;
 }
 
-export async function reminderReport(db, owner, now = new Date(), timezone = 'Europe/London') {
+export async function reminderReport(db, owner, now = new Date(), timezone = 'Europe/London', {includeAttemptTime=false}={}) {
   const since = new Date(now.getTime()-7*86400000).toISOString();
   const rows = await readAllMoney(() => db.from('appointment_reminder_deliveries')
     .select('id,state,message_type,appointment_id,appointment_starts_at,whatsapp_message_id,sms_message_id,created_at', { count:'exact' })
@@ -48,6 +48,7 @@ export async function reminderReport(db, owner, now = new Date(), timezone = 'Eu
       || Date.parse(salonWallInstant(current.starts_at, timezone)) <= now.getTime();
     return {
       kind:row.message_type, starts_at:row.appointment_starts_at,
+      ...(includeAttemptTime?{attempted_at:row.created_at}:{}),
       status:reminderResult(row,wa.get(row.whatsapp_message_id)?.status,sms.get(smsId(row))?.state),
       appointment_id:same ? current.id : null, ended,
     };

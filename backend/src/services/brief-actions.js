@@ -116,12 +116,27 @@ async function care(db, owner, input, now, receipts) {
   if (!c || c.archived_at || c.deleted_at || c.blocked_at)
     return hold('Check the client record before sending.');
   const last = receipts?.find((r) => r.appointment_id === a.id && !r.ended);
+  const label =
+    { patch_test: 'Patch test', consultation_form: 'Form', appointment_reminder: 'Appointment' }[
+      last?.kind
+    ] || 'Reminder';
+  const attempted = last?.attempted_at
+    ? new Date(last.attempted_at).toLocaleString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: owner.timezone || 'Europe/London',
+      })
+    : null;
   const record = {
     name: [c.first_name, c.last_name].filter(Boolean).join(' ') || 'Client',
     when: a.starts_at.slice(0, 16),
     service: treatments.map((t) => t.name).join(' + '),
     phone: last
-      ? receiptText[last.status]
+      ? [label, attempted ? 'attempted ' + attempted : null, receiptText[last.status]]
+          .filter(Boolean)
+          .join(' · ')
       : receipts
         ? 'No tracked phone reminder in the last seven days'
         : 'Phone receipts unavailable',
@@ -331,7 +346,9 @@ export function createBriefActions({
       .strict()
       .parse(body);
     const receipts = items.some((i) => i.kind === 'care')
-      ? await readReceipts(db, owner.id, clock(), owner.timezone).catch(() => null)
+      ? await readReceipts(db, owner.id, clock(), owner.timezone, { includeAttemptTime: true }).catch(
+          () => null,
+        )
       : null;
     const rows = [];
     for (let i = 0; i < items.length; i += 3)
@@ -356,21 +373,19 @@ export function createBriefActions({
     const text = deDash(input.text) + (row.url ? '\n\n' + row.url : '');
     // The primary key is shared across devices and workers. Do not retain a
     // second copy of a private management token or a client message here.
-    const { error } = await db
-      .from('outbound_sends')
-      .insert({
-        id: row.key,
-        beautician_id: owner.id,
-        client_id: input.client,
-        message_type:
-          row.purpose === 'form' ? 'consultation_form' : row.purpose === 'patch' ? 'patch_test' : 'ai_reply',
-        tier: 'transactional',
-        channel: row.channel,
-        status: 'approved',
-        reason: 'artist_reviewed_brief',
-        body: 'Reviewed in Today',
-        decided_at: clock().toISOString(),
-      });
+    const { error } = await db.from('outbound_sends').insert({
+      id: row.key,
+      beautician_id: owner.id,
+      client_id: input.client,
+      message_type:
+        row.purpose === 'form' ? 'consultation_form' : row.purpose === 'patch' ? 'patch_test' : 'ai_reply',
+      tier: 'transactional',
+      channel: row.channel,
+      status: 'approved',
+      reason: 'artist_reviewed_brief',
+      body: 'Reviewed in Today',
+      decided_at: clock().toISOString(),
+    });
     if (error?.code === '23505') return { status: 'skipped', detail: 'Already attempted. Check Inbox.' };
     if (error) throw error;
     const uncertain = { status: 'unknown', detail: 'Delivery is unconfirmed. Check before sending again.' };

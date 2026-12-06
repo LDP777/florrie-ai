@@ -70,8 +70,7 @@ function SalonSetup({ owner }) {
     <Link className="su-row" to="/setup">Booking setup and connections <Icon name="arrow-right" size={16}/></Link>
   </main>;
   return <main className="salon-setup"><style>{css}</style>
-    <Link className="su-back" to="/more">All tools</Link>
-    <PageHeader eyebrow="YOUR SALON, READY" title="Make Florrie yours." subtitle="Pick up where you left off. Your saved settings stay with your salon."/>
+    <PageHeader title="Make Florrie yours."/>
     {error && <p role="alert" className="su-error">{error} <Button variant="quiet" onClick={() => setReload(n => n + 1)}>Try again</Button></p>}
     {!status && !error && <p role="status">Checking your saved setup…</p>}
     {status && <>
@@ -81,13 +80,13 @@ function SalonSetup({ owner }) {
         <span className="su-eyebrow">{next ? 'NEXT FOR YOUR SALON' : 'YOUR BOOKING PAGE'}</span>
         <h2>{next?.label || (guest===false?'Check your public page':guest?'Try your booking link':'Checking your public page…')}</h2>
         <p>{next?.detail || (guest===false?'We couldn’t verify a priced treatment on your page. Preview it and refresh the checks.':guest?'Choose a treatment and time as a client before sharing your link.':'')}</p>
-        <Button as={Link} to={next?.path || (bookingUrl ? `/book/${encodeURIComponent(status.business.slug)}` : '/business?tab=booking')}>{next?.state === 'unknown' ? 'Review this check' : next ? 'Continue setup' : 'Preview booking page'} <Icon name="arrow-right" size={16}/></Button>
-        {bookingUrl && !next && guest && <Button variant="secondary" onClick={copyLink}>{copied?'Link copied':'Copy link'}</Button>}
+        <div className="su-actions"><Button as={Link} to={next?.path || (bookingUrl ? `/book/${encodeURIComponent(status.business.slug)}` : '/business?tab=booking')}>{next?.state === 'unknown' ? 'Review this check' : next ? 'Continue setup' : 'Preview booking page'} <Icon name="arrow-right" size={16}/></Button>
+        {bookingUrl && !next && guest && <Button variant="secondary" onClick={copyLink}>{copied?'Link copied':'Copy link'}</Button>}</div>
       </section>
       {bookingUrl&&<a className="su-address" href={bookingUrl} target="_blank" rel="noopener noreferrer">{bookingUrl.replace('https://','')}</a>}
       <Link className="su-row" to="/connections"><span className="su-row-body"><span className="su-label">Connect Instagram or WhatsApp</span><span className="su-detail">Check access and try a test enquiry.</span></span><Icon name="chevron-right" size={18}/></Link>
       <section className="su-replies" aria-label="Current reply settings"><Icon name="message-circle" size={22}/><div><h2>Your reply settings</h2><p>{replies.summary}</p><p>Existing booking help: {replies.bookingHelp}.</p><p>Instagram: {replies.instagram}.</p><Link to="/settings?section=ai">Review reply settings →</Link></div></section>
-      <style>{`.su-list>summary,.su-address{display:block;min-height:44px;padding:13px 0;font-size:15px;color:var(--accent);cursor:pointer;overflow-wrap:anywhere}.su-list>summary{display:list-item;font-weight:600;list-style:revert}.su-next a+button{margin:8px 0 0 8px}`}</style>
+      <style>{`.su-list>summary,.su-address{display:block;min-height:44px;padding:13px 0;font-size:15px;color:var(--accent);cursor:pointer;overflow-wrap:anywhere}.su-list>summary{display:list-item;font-weight:600;list-style:revert}.su-actions{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap}.su-actions>*{flex:1 1 auto;margin:0!important}.su-actions a{color:var(--on-accent,#fff)}`}</style>
       <details className="su-list" open={showChecks} onToggle={e=>setShowChecks(e.currentTarget.open)}><summary>All setup checks</summary>
       {groups.map(group => <section key={group} className="su-group"><h2>{group}</h2>{items.filter(i => i.group === group).map(item => <Link className="su-row" to={item.path} key={item.key}>
         <span className={`su-dot su-dot-${item.state}`} aria-hidden="true">{item.state === 'ready' ? <Icon name="check" size={16}/> : item.state === 'unknown' ? '?' : '·'}</span>

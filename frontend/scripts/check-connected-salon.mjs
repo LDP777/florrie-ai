@@ -228,6 +228,12 @@ try {
     const evidence=await page.evaluate(()=>JSON.parse(calls.find(c=>c[0].endsWith('/patch-test-records'))[1]));
     assert.equal(evidence.result,'');
     assert.equal(evidence.brief_visit.id,'visit');
+    assert.equal(await page.evaluate(()=>calls.some(c=>c[0].endsWith('/brief/send'))),false);
+    await dialog.locator('textarea').fill('Checked the record. Here is your form.');
+    await dialog.getByRole('button',{name:'Send email'}).click();
+    await dialog.getByText(/1 of 1 accepted/).waitFor();
+    const single=await page.evaluate(()=>calls.filter(c=>c[0].endsWith('/brief/send')).map(c=>JSON.parse(c[1])));
+    assert.deepEqual(single,[{id:'visit',client:'customer',kind:'care',text:'Checked the record. Here is your form.',approval:'fixture'}]);
     await dialog.getByLabel('Close',{exact:true}).click();
     await brief.getByRole('button',{name:/Review visits together/}).click();
     assert.equal(await dialog.getByRole('button',{name:'Send separately (0)'}).isEnabled(),false);
@@ -238,7 +244,7 @@ try {
     await dialog.getByRole('button',{name:'Send separately (1)'}).click();
     await dialog.getByText(/1 of 1 accepted/).waitFor();
     const sends=await page.evaluate(()=>calls.filter(c=>c[0].endsWith('/brief/send')).map(c=>JSON.parse(c[1])));
-    assert.deepEqual(sends,[{id:'other',client:'second',kind:'care',text:'Only this edited reminder',approval:'fixture'}]);
+    assert.deepEqual(sends,[...single,{id:'other',client:'second',kind:'care',text:'Only this edited reminder',approval:'fixture'}]);
     await dialog.getByLabel('Close',{exact:true}).click();
     await brief.getByRole('button',{name:/Instagram 1/}).click();
     await button('Review reply').click();
