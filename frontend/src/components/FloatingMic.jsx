@@ -395,11 +395,14 @@ export default function FloatingMic() {
       <button
         type="button"
         aria-label={recording ? 'Stop recording' : SpeechRecognition ? 'Tap to speak, hold to dictate' : 'Type or dictate a request'}
-        onClick={keyboardPress}
-        onPointerDown={beginPress}
-        onPointerUp={endPress}
-        onPointerLeave={cancelPress}
-        onPointerCancel={cancelPress}
+        {...(SpeechRecognition ? {
+          onClick: keyboardPress, onPointerDown: beginPress, onPointerUp: endPress,
+          onPointerLeave: cancelPress, onPointerCancel: cancelPress,
+        } : {
+          // Opening an empty text box needs no microphone or provider access.
+          // Commander checks the salon's permission when the artist taps Send.
+          onClick: () => navigate('/voice', { state: { keyboardFallback: 'unavailable' } }),
+        })}
         disabled={processing}
         style={{ ...S.mic,
           background: recording

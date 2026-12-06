@@ -40,7 +40,7 @@ async function exercise(browser, mode) {
       abort() { ++t.aborts; }
     };
     for (const name of ['SpeechRecognition', 'webkitSpeechRecognition']) {
-      Object.defineProperty(window, name, { value: mode === 'missing' ? undefined : Recognition, configurable: true });
+      Object.defineProperty(window, name, { value: ['missing', 'declined'].includes(mode) ? undefined : Recognition, configurable: true });
     }
     t.finish = (...words) => {
       const rec = t.active;
@@ -50,6 +50,9 @@ async function exercise(browser, mode) {
     };
     const fetch = window.fetch;
     window.fetch = (input, options = {}) => {
+      if (mode === 'declined' && String(input).includes('/api/auth/ai-permission')) {
+        return Promise.resolve(Response.json({ permission: { granted: false, decided: true, provider: 'Anthropic', version: 'anthropic-2026-11-29' } }));
+      }
       if (String(input).includes('/api/voice/command') && options.method === 'POST') {
         t.commands.push(JSON.parse(options.body));
         return Promise.resolve(new Response(JSON.stringify({ reply: 'Fictional reply' }), { headers: { 'Content-Type': 'application/json' } }));
@@ -64,7 +67,7 @@ async function exercise(browser, mode) {
   try {
     await page.goto(origin + '/more');
     const button = name => page.getByRole('button', { name, exact: true });
-    const mic = button(mode === 'missing' ? 'Type or dictate a request' : 'Tap to speak, hold to dictate');
+    const mic = button(['missing', 'declined'].includes(mode) ? 'Type or dictate a request' : 'Tap to speak, hold to dictate');
     const commands = () => page.evaluate(() => probe.commands);
     await mic.waitFor();
     if (mode === 'working') {
@@ -97,8 +100,14 @@ async function exercise(browser, mode) {
       assert.deepEqual(await commands(), [], 'Fallback waits for explicit send');
       await input.fill('Edited request');
       await button('Send message').click();
-      await page.waitForFunction(() => probe.commands.length > 0);
-      assert.deepEqual(await commands(), [{ text: 'Edited request' }]);
+      if (mode === 'declined') {
+        await page.locator('#ai-permission-heading').waitFor();
+        assert.deepEqual(await commands(), [], 'Typing does not grant permission');
+        assert.equal(await input.inputValue(), 'Edited request');
+      } else {
+        await page.waitForFunction(() => probe.commands.length > 0);
+        assert.deepEqual(await commands(), [{ text: 'Edited request' }]);
+      }
     }
     assert.equal(await page.evaluate(() => probe.captures), 0);
     assert.deepEqual(errors, []);
@@ -112,7 +121,7 @@ try {
   for (const start of [launch, () => webkit.launch()]) {
     const browser = await start();
     try {
-      for (const mode of ['missing', 'constructor', 'start', 'denied', 'working']) await exercise(browser, mode);
+      for (const mode of ['missing', 'declined', 'constructor', 'start', 'denied', 'working']) await exercise(browser, mode);
     } finally { await browser.close(); }
   }
 } finally { server.close(); }
