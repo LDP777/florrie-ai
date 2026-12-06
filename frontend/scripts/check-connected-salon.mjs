@@ -85,6 +85,18 @@ try {
             window.calls.push([path, opts.body]);
             if (path.endsWith('/post-open')) return result({});
             if (path.endsWith('/link-profile')) return result({ requested: !!opts.headers.Authorization });
+            if(path.endsWith('/opportunities'))return result({
+              enquiries:[{kind:'enquiry',id:'question',client:'social',name:'@example',excerpt:'Thursday at 4 please'}],
+              trend:{kind:'trend',current:11,previous:8,month:'December',previousMonth:'November',days:6,changes:[{name:'Brow tint',current:5,previous:2}]}
+            });
+            if(path.endsWith('/brief/preview'))return result({rows:JSON.parse(opts.body).items.map(t=>({
+              ...t,name:t.client==='social'?'@example':t.id==='visit'?'Grace':'Alex',when:t.kind==='care'?next.when:null,
+              destination:t.kind==='care'?'example@example.invalid':'@example',approval:'fixture',text:'A private draft',
+              ...(t.id==='visit'&&!window.recorded?{patch:'needed',zone:'Europe/London',tests:[{id:'b',name:'Brows'}]}:{}),
+              purpose:t.kind==='care'?'form':'reply'
+            }))});
+            if(path.endsWith('/patch-test-records')){window.recorded=true;return result({});}
+            if(path.endsWith('/brief/send'))return result({status:'accepted',detail:'Accepted by provider'});
             if (path.endsWith('/gap-offers/brief'))
               return result({
                 blocked72: 1,
@@ -99,6 +111,7 @@ try {
                     canArrange: true,
                     forms: 1,
                   },
+                  {kind:'forms',name:'Alex',client:'second',id:'other',when:next.when,forms:1,patch:'ready'},
                   { kind: 'link', thread: 'social' },
                   { kind: 'receipts', count: 1 },
                 ],
@@ -205,6 +218,36 @@ try {
     await brief.getByText('Check the patch test for Grace').waitFor();
     await fits();
     await shot('brief');
+    const dialog=page.getByRole('dialog');
+    await button('Check visit').click();
+    await dialog.getByText('Record a previous test').click();
+    await dialog.locator('[name="test_date"]').fill('2026-01-10');
+    await dialog.getByRole('checkbox').check();
+    await dialog.getByText('Save and check again').click();
+    await dialog.getByText(/Record saved/).waitFor();
+    const evidence=await page.evaluate(()=>JSON.parse(calls.find(c=>c[0].endsWith('/patch-test-records'))[1]));
+    assert.equal(evidence.result,'');
+    assert.equal(evidence.brief_visit.id,'visit');
+    await dialog.getByLabel('Close',{exact:true}).click();
+    await brief.getByRole('button',{name:/Review visits together/}).click();
+    assert.equal(await dialog.getByRole('button',{name:'Send separately (0)'}).isEnabled(),false);
+    await dialog.getByRole('checkbox',{name:'Send to Alex'}).check();
+    await dialog.locator('textarea').last().fill('Only this edited reminder');
+    await shot('review',dialog);
+    assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+    await dialog.getByRole('button',{name:'Send separately (1)'}).click();
+    await dialog.getByText(/1 of 1 accepted/).waitFor();
+    const sends=await page.evaluate(()=>calls.filter(c=>c[0].endsWith('/brief/send')).map(c=>JSON.parse(c[1])));
+    assert.deepEqual(sends,[{id:'other',client:'second',kind:'care',text:'Only this edited reminder',approval:'fixture'}]);
+    await dialog.getByLabel('Close',{exact:true}).click();
+    await brief.getByRole('button',{name:/Instagram 1/}).click();
+    await button('Review reply').click();
+    await dialog.getByText('Send Instagram reply').waitFor();
+    await shot('reply',dialog);
+    await dialog.getByLabel('Close',{exact:true}).click();
+    await button('Handled elsewhere').click();
+    await button('Show handled enquiries').click();
+    await button('Review reply').waitFor();
     await page.locator('.client-privacy-toggle:visible').first().click();
     await brief.waitFor({ state: 'detached' });
     await page.locator('.client-privacy-toggle:visible').first().click();
@@ -219,14 +262,14 @@ try {
       end_time: '12:15',
     });
     await go('/today');
-    await brief.getByText('Next steps').click();
+    await brief.getByText('More options').click();
     await button('Arrange a test').click();
     await page.waitForFunction(() =>
       Array.from(document.querySelectorAll('textarea,input')).some((e) => e.value.includes('?book=patch')),
     );
     assert.ok(!(await page.evaluate(() => calls.some((c) => c[0].endsWith('/send')))));
     await go('/today');
-    await brief.getByRole('button', { name: /See 1 more/ }).click();
+    await brief.getByRole('button', { name: /See 2 more/ }).click();
     await button('Compare profiles').click();
     await button('Approve match').click();
     await page.getByRole('link', { name: /Deposit recorded/ }).waitFor();
@@ -265,7 +308,11 @@ try {
       name: 'Grace Verified',
     });
     await go('/today');
-    await brief.getByRole('button', { name: /Salon 1/ }).click();
+    await brief.getByRole('button', { name: /Salon 2/ }).click();
+    await brief.getByText('What changed?').click();
+    await brief.getByText('2 → 5').waitFor();
+    await shot('trend');
+    await brief.getByRole('button',{name:/See 1 more/}).click();
     await button('Check receipts').click();
     await page.getByText('Stripe reference ending example1',{exact:true}).waitFor();
     await page.getByText('Payments for deleted bookings (1)').click();

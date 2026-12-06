@@ -8,6 +8,7 @@ import { scheduleContentHandoff } from '../lib/content-navigation.js';
 import Icon from './ui/Icon.jsx';
 import './daily-brief.css';
 
+const BriefReview = lazy(() => import('./BriefReview.jsx'));
 const GapOffer = lazy(() => import('./GapOffer.jsx'));
 const labels = {
   review: 'Check a recorded reaction',
@@ -27,7 +28,7 @@ const stamp = (value) =>
   }) +
   ' · ' +
   value.slice(11, 16);
-function Item({ item, onOffer }) {
+function Item({ item, onOffer, onReview, onDismiss, onOpenings }) {
   const go = useNavigate();
   const { kind, name, when, client, gap, matches, count } = item;
   const diary = when
@@ -44,9 +45,77 @@ function Item({ item, onOffer }) {
     detail = when ? [name, stamp(when)].filter(Boolean).join(' · ') : '',
     actions;
   switch (kind) {
+    case 'trend': {
+      const diff = item.current - item.previous;
+      const days = item.days === 1 ? 'Day 1' : 'Days 1–' + item.days;
+      return (
+        <article className="db-trend">
+          <strong>
+            {item.month} ·{' '}
+            {diff === 0
+              ? 'Level with ' + item.previousMonth
+              : Math.abs(diff) +
+                (Math.abs(diff) === 1 ? ' visit' : ' visits') +
+                (diff > 0 ? ' ahead of ' : ' behind ') +
+                item.previousMonth}
+          </strong>
+          <p>
+            {days} · {item.current} visits against {item.previous}
+          </p>
+          <details>
+            <summary>What changed?</summary>
+            {item.changes.length ? (
+              item.changes.map((c, i) => (
+                <div key={i}>
+                  <span>{c.name}</span>
+                  <b>
+                    {c.previous} → {c.current}
+                  </b>
+                </div>
+              ))
+            ) : (
+              <p>The treatment counts are the same.</p>
+            )}
+            <small>
+              Confirmed, in progress and completed visits by diary date. Each counts once under its main
+              treatment. Up to three changes shown.
+            </small>
+          </details>
+          {onOpenings && (
+            <div className="db-actions">
+              <button type="button" onClick={onOpenings}>
+                Find a gap to fill
+              </button>
+            </div>
+          )}
+        </article>
+      );
+    }
+    case 'enquiry':
+      title = name + ' · No reply in this chat';
+      detail = item.excerpt;
+      actions = (
+        <>
+          <button type="button" onClick={() => onReview([item])}>
+            Review reply
+          </button>
+          {button('Open chat', thread)}
+          <button type="button" onClick={() => onDismiss(item.id)}>
+            Handled elsewhere
+          </button>
+        </>
+      );
+      break;
     case 'gap': {
       const top = matches[0];
-      title = gap.dayLabel + ' · ' + gap.start + '–' + gap.end + ' is free';
+      title =
+        (item.cancellation ? 'After a cancellation · ' : '') +
+        gap.dayLabel +
+        ' · ' +
+        gap.start +
+        '–' +
+        gap.end +
+        ' is free';
       detail = top
         ? top.name +
           ' · ' +
@@ -105,15 +174,41 @@ function Item({ item, onOffer }) {
     default:
       if (kind === 'check_record' && name) {
         title = 'Check the patch test for ' + name;
-        detail = stamp(when) + (item.forms ? ' · Waiting for the form' : '');
+        detail = stamp(when) + (item.forms ? ' · Check the test before chasing the form' : '');
+        if (item.canArrange === false) detail += ' · Check timing today';
       }
+      if (kind === 'forms') {
+        title =
+          { booked: 'Patch test booked', waiting: 'Waiting period in progress' }[item.patch] ||
+          'Check the consultation for ' + (name || 'this visit');
+        detail = [
+          ['booked', 'waiting'].includes(item.patch) ? name : null,
+          stamp(when),
+          item.forms === 1 ? '1 form pending' : item.forms + ' forms pending',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+      }
+      if (item.followUp)
+        detail +=
+          item.followUp === 'accepted'
+            ? ' · Email accepted, awaiting client'
+            : ' · Check the last email attempt';
+      if (item.confirmation) detail += ' · Check confirmation';
       actions = client ? (
         <>
-          {button('Client record', record)}
+          <button type="button" onClick={() => onReview([item])}>
+            {!item.followUp && kind === 'forms' && ['ready', 'not_required'].includes(item.patch)
+              ? 'Review reminder'
+              : 'Check visit'}
+          </button>
+          {item.confirmation && button('Check diary', diary)}
+          {kind !== 'check_record' && button('Client record', record)}
           {kind === 'check_record' && (
             <details className="db-care">
-              <summary>Next steps</summary>
+              <summary>More options</summary>
               <div>
+                {button('Client record', record)}
                 {button(
                   'Record a previous test',
                   '/patch-tests?clientId=' + encodeURIComponent(client) + '&log=1',
@@ -166,7 +261,27 @@ function Brief({ owner, onSummary }) {
     [refresh, setRefresh] = useState(0),
     [group, setGroup] = useState(null),
     [limit, setLimit] = useState(1),
-    [offer, setOffer] = useState(null);
+    [offer, setOffer] = useState(null),
+    [review, setReview] = useState(null),
+    [batch, setBatch] = useState(0),
+    [dismissed, setDismissed] = useState(() => {
+      try {
+        return JSON.parse(sessionStorage.getItem('brief-done-' + owner)) || [];
+      } catch {
+        return [];
+      }
+    });
+  const dismiss = (ids) => {
+    setDismissed(ids);
+    try {
+      sessionStorage.setItem('brief-done-' + owner, JSON.stringify(ids.slice(-80)));
+    } catch {}
+  };
+  const pick = (label) => {
+    setGroup(label);
+    setLimit(1);
+    setBatch(0);
+  };
   const reload = () => setRefresh((n) => n + 1);
   const go = useNavigate();
   useEffect(() => {
@@ -182,9 +297,8 @@ function Brief({ owner, onSummary }) {
   }, []);
   useEffect(() => {
     let current = true;
-    setData({});
-    for (const path of ['brief', 'openings']) {
-      const field = path === 'brief' ? 'actions' : 'openings';
+    for (const path of ['brief', 'openings', 'opportunities']) {
+      const field = path === 'brief' ? 'actions' : path === 'opportunities' ? 'enquiries' : 'openings';
       const save = (value) => {
         if (current) setData((prev) => ({ ...prev, [path]: value }));
       };
@@ -198,23 +312,39 @@ function Brief({ owner, onSummary }) {
   }, [refresh]);
   useEffect(() => {
     if (!onSummary || !data.brief) return;
-    onSummary({ owner, urgent: data.brief.blocked72, count: data.brief.actions.length });
+    const unanswered = (data.opportunities?.enquiries || []).filter(x=>!dismissed.includes(x.id));
+    onSummary({ owner, urgent: data.brief.blocked72, count: data.brief.actions.length + unanswered.length });
     return () => onSummary(null);
-  }, [owner, onSummary, data.brief]);
+  }, [owner, onSummary, data.brief, data.opportunities, dismissed]);
   const missing = [
     ...(data.brief?.missing || []),
+    ...(data.opportunities?.missing || []),
+    ...(data.opportunities === null ? ['Instagram and monthly visits'] : []),
     ...(data.brief === null ? ['client checks and requests'] : []),
     ...(data.openings === null ? ['diary openings'] : []),
   ];
-  const busy = data.brief === undefined || data.openings === undefined;
+  const busy = data.brief === undefined || data.openings === undefined || data.opportunities === undefined;
   const decisions = data.brief?.actions || [];
   const salon = new Set(['receipts', 'costs', 'setupReviews', 'reviews']);
+  const enquiries = (data.opportunities?.enquiries || []).filter((x) => !dismissed.includes(x.id));
+  const trend = data.opportunities?.trend;
+  const care = decisions.filter(
+    (x) =>
+      x.client &&
+      !x.followUp &&
+      ['forms', 'check_record'].includes(x.kind) &&
+      !['waiting', 'booked', 'review', 'timing_review'].includes(x.patch),
+  );
   const groups = [
     ['Clients', decisions.filter((x) => !salon.has(x.kind))],
+    ['Instagram', enquiries],
     ['Openings', data.openings?.openings || []],
-    ['Salon', decisions.filter((x) => salon.has(x.kind))],
+    ['Salon', [...(trend ? [trend] : []), ...decisions.filter((x) => salon.has(x.kind))]],
   ].filter(([, items]) => items.length);
   const [selected, actions] = groups.find(([label]) => label === group) || groups[0] || ['', []];
+  const candidates = selected === 'Clients' ? care : selected === 'Instagram' ? enquiries : [];
+  const start = batch >= candidates.length ? 0 : batch;
+  const reviewable = candidates.slice(start, start + 8);
   return (
     <section id="florrie-daily-brief" className="today-card daily-brief" aria-label="Today’s brief">
       <header>
@@ -234,8 +364,7 @@ function Brief({ owner, onSummary }) {
               key={label}
               aria-pressed={label === selected}
               onClick={() => {
-                setGroup(label);
-                setLimit(1);
+                pick(label);
               }}
             >
               {label} <span>{items.length}</span>
@@ -248,6 +377,32 @@ function Brief({ owner, onSummary }) {
           {data.brief.blocked72} {data.brief.blocked72 === 1 ? 'check' : 'checks'} due within 72 hours
         </p>
       )}
+      {dismissed.length > 0 && data.opportunities?.enquiries?.some((x) => dismissed.includes(x.id)) && (
+        <button
+          type="button"
+          onClick={() => {
+            dismiss([]);
+            pick('Instagram');
+          }}
+        >
+          Show handled enquiries
+        </button>
+      )}
+      {candidates.length > 1 && (
+        <div className="db-batch">
+          <button type="button" onClick={() => setReview(reviewable)}>
+            <Icon name="sparkles" size={16} />
+            {selected === 'Clients' ? 'Review visits together' : 'Review replies together'} ·{' '}
+            {candidates.length > 8 ? start + 1 + '–' + (start + reviewable.length) + ' of ' : ''}
+            {candidates.length}
+          </button>
+          {candidates.length > 8 && (
+            <button type="button" onClick={() => setBatch(start + 8 >= candidates.length ? 0 : start + 8)}>
+              {start + 8 >= candidates.length ? 'First group' : 'Next group'}
+            </button>
+          )}
+        </div>
+      )}
       {!actions.length && (
         <p role="status">
           {busy
@@ -258,7 +413,14 @@ function Brief({ owner, onSummary }) {
         </p>
       )}
       {actions.slice(0, limit).map((item, i) => (
-        <Item key={item.id || item.thread || selected + i} item={item} onOffer={setOffer} />
+        <Item
+          key={item.id || item.thread || selected + i}
+          item={item}
+          onOffer={setOffer}
+          onReview={setReview}
+          onDismiss={(id) => dismiss([...dismissed, id])}
+          onOpenings={data.openings?.openings?.length ? () => pick('Openings') : null}
+        />
       ))}
       {!!missing.length && (
         <p role="status">
@@ -283,6 +445,18 @@ function Brief({ owner, onSummary }) {
           Salon check <Icon name="arrow-right" size={14} />
         </button>
       </footer>
+      {review && (
+        <Suspense fallback={<p role="status">Opening review…</p>}>
+          <BriefReview
+            items={review}
+            onChange={reload}
+            onClose={() => {
+              setReview(null);
+              reload();
+            }}
+          />
+        </Suspense>
+      )}
       {offer && (
         <Suspense fallback={<p role="status">Opening the diary…</p>}>
           <GapOffer

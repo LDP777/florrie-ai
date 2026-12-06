@@ -63,7 +63,6 @@ try {
       console.log('PASS: WhatsApp read failure does not claim disconnection or offer registration; retry restores existing connection');
     } else {
       await page.goto(`${origin}/today`);
-      await page.getByRole('button',{name:'Skip for now',exact:true}).click();
       await page.getByRole('button',{name:'Connect Instagram',exact:true}).waitFor();
       let left = false;
       await page.route('https://www.instagram.com/**', route=>{left=true;return route.abort();});
@@ -106,9 +105,8 @@ try {
       };
     },initial);
     const page=await ctx.newPage();await page.goto(`${origin}/today`);
-    await page.getByRole('button',{name:'Skip for now',exact:true}).click();
     await page.getByRole('button',{name:'Continue to Florrie',exact:true}).waitFor();
-    await page.getByRole('heading',{name:'Meet your Florrie.',exact:true}).waitFor();
+    await page.getByRole('heading',{name:/Your booking page|Before you share/,level:1}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Add a card now',exact:true}).isVisible(),false,'billing stays optional and collapsed');
     assert.equal(await page.getByRole('button',{name:'Turn on notifications',exact:true}).isVisible(),false,'notification permission stays contextual');
     if(initial==='unavailable'){

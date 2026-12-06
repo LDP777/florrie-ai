@@ -8,6 +8,8 @@ export function readSetupDraft(storage, id, now = Date.now()) {
       || !Number.isInteger(d.step) || d.step < 1 || d.step > 6) return null;
     if (!Array.isArray(d.treatments) || d.treatments.length > 100 || !d.treatments.every(t =>
       /^[a-f0-9-]{36}$/i.test(t.id) && typeof t.name === 'string' && t.name.length <= 200)) return null;
+    if (d.synced!==undefined && (!Array.isArray(d.synced)||!d.synced.every(x=>typeof x==='string')))return null;
+    if (d.zone!==undefined) new Intl.DateTimeFormat('en-GB',{timeZone:d.zone});
     if (!d.hours || typeof d.hours !== 'object') return null;
     for (const field of ['businessName', 'firstName', 'slug']) if (typeof d[field] !== 'string' || d[field].length > 500) return null;
     return d;

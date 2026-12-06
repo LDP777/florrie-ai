@@ -217,6 +217,14 @@ it('rehearses an admitted artist, explicit AI consent, deposit, cancellation rec
   await pay(first);
   const managementPath = `/api/booking/rehearsal-studio/manage/${first.management_token}`;
   expect((await call(`/api/booking/wrong-salon/manage/${first.management_token}`, { token: 'student' })).status).toBe(404);
+  const moved = await call(`${managementPath}/reschedule`, {
+    method: 'POST', token: 'student', body: { new_starts_at: '2027-01-06T11:00:00' },
+  });
+  expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+  expect(first.starts_at).toBe('2027-01-06T11:00:00.000Z');
+  expect(first.deposit_paid).toBe(true);
+  expect(state.sessions).toHaveLength(1);
+  expect(state.rows.transactions.filter(t => t.appointment_id === first.id)).toHaveLength(1);
   const cancelled = await call(`${managementPath}/cancel`, { method: 'POST', body: {}, token: 'student' });
   expect(cancelled).toMatchObject({ status: 200, body: { success: true, isLateCancel: false, feeCents: 0 } });
   await settle();
@@ -249,3 +257,46 @@ it('rehearses an admitted artist, explicit AI consent, deposit, cancellation rec
   expect(state.aiCalls).toHaveLength(1); // AI remains withdrawn; ordinary booking/care work continues.
   expect(state.pushes.every(p => p.owner === owner.id)).toBe(true);
 }, 15000);
+
+it('rechecks the real visit after recording evidence and stops a stale reminder once the client replies', async () => {
+  const { createBriefActions } = await import('../../src/services/brief-actions.js');
+  expect((await call('/api/auth/ensure-profile', { method: 'POST' })).status).toBe(201);
+  const owner = state.rows.beauticians[0];
+  Object.assign(owner, { booking_slug: 'rehearsal-studio', timezone: 'Europe/London' });
+  const client = randomUUID(), treatment = randomUUID(), form = randomUUID(), id = randomUUID();
+  const own = { beautician_id: owner.id };
+  state.rows.clients = [{ ...own, id: client, first_name: 'Alex', email: 'fictional@example.org', total_visits: 3 }];
+  state.rows.treatments = [{ ...own, id: treatment, name: 'Brows', requires_patch_test: true, consultation_form_id: form }];
+  state.rows.consultation_forms = [{ ...own, id: form, name: 'Visit form', is_active: true }];
+  const when = '2026-11-30T12:00';
+  state.rows.appointments = [{ ...own, id, client_id: client, treatment_id: treatment, status: 'confirmed',
+    starts_at: when+':00Z', ends_at: '2026-11-30T13:00:00Z', management_token: randomUUID() }];
+  const deliver = vi.fn(async () => true);
+  vi.stubEnv('RESEND_API_KEY', 'fictional');
+  try {
+    const actions = createBriefActions({ db:{from}, guard:async()=>({decision:'send'}), deliver,
+      secret:'fixture', readReceipts:async()=>[] });
+    const item = { id, client, kind:'care' };
+    const read = async () => (await actions.preview(owner, {items:[item]})).rows[0];
+    const before = await read();
+    expect(before.patch).toBe('check_record');
+    expect(before.approval).toBeUndefined();
+    const record = body => call('/api/appointments/patch-test-records', {method:'POST',body:{
+      client_id:client, treatment_id:treatment, test_date:'2026-11-12', result:'pass',
+      evidence_checked:true, brief_visit:{id,when}, ...body,
+    }});
+    expect((await record({ evidence_checked:false })).status).toBe(409);
+    expect((await record({ brief_visit:{id,when:'2026-11-30T11:00'} })).status).toBe(409);
+    expect(state.rows.patch_tests).toHaveLength(0);
+    expect((await record({})).status).toBe(201);
+    expect((await record({})).status).toBe(409);
+    expect(state.rows.patch_tests).toHaveLength(1);
+    const after = await read();
+    expect(after).toMatchObject({patch:'ready',purpose:'form'});
+    expect(JSON.stringify(after)).not.toContain(state.rows.appointments[0].management_token);
+    expect(after.approval).toHaveLength(64);
+    state.rows.consultation_responses = [{...own,id:randomUUID(),client_id:client,appointment_id:id,form_id:form,status:'completed',answers:[]}];
+    expect((await actions.send(owner,{...item,text:after.text,approval:after.approval})).status).toBe('skipped');
+    expect(deliver).not.toHaveBeenCalled();
+  } finally { vi.unstubAllEnvs(); }
+});

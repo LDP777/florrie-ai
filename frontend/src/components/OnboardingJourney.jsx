@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import './booking-journey.css';
 import Icon from './ui/Icon.jsx';
 import { PrivateAmount } from '../contexts/ClientPrivacyContext.jsx';
 
-const steps = ['Your salon', 'Treatments', 'Working hours', 'Booking link', 'Your clients', 'Connections'];
+const steps = ['Your salon', 'Treatments', 'Working hours', 'Booking link'];
 
 export default function OnboardingJourney({ step, businessName, firstName, treatments, hours, slug, hasSavedTreatments, children }) {
   const named = treatments.filter(t => t.name.trim());
@@ -26,15 +27,15 @@ export default function OnboardingJourney({ step, businessName, firstName, treat
     lastStep.current = step;
   }, [step]);
   return <main ref={journey} className="onboarding-journey"><style>{css}</style>
-    <header className="oj-header"><span className="oj-brand"><Icon name="flower" size={26}/>florrie<span>.ai</span></span><span>Your salon starts here</span></header>
+    <header className="oj-header"><span className="oj-brand"><Icon name="flower" size={26}/>florrie<span>.ai</span></span><span>{step>4?'Your salon':'Booking setup'}</span></header>
     <nav className="oj-progress" aria-label="Setup progress">
-      <div><span>{steps[step - 1]}</span><span>Step {step} of {steps.length}{step > 4 ? ' · Optional' : ''}</span></div>
+      <div><span>{steps[step - 1] || (step===5?'Import clients':'Check your page')}</span><span>{step>4?(step===5?'Optional':'Link saved'):'Step '+step+' of '+steps.length}</span></div>
       <ol>{steps.map((label, index) => <li key={label} aria-label={`${label}${index + 1 < step ? ', visited' : index + 1 === step ? ', current step' : ''}`} aria-current={index + 1 === step ? 'step' : undefined} className={index + 1 <= step ? 'oj-progress-visited' : ''}/>)}</ol>
     </nav>
     <div className="oj-layout">
-      <section className="oj-form" aria-label={steps[step - 1]}>{children}</section>
-      <aside className="oj-preview" aria-label="Your salon preview">
-        <div className="oj-preview-intro"><span className="oj-eyebrow">A LITTLE LOOK AHEAD</span><h2>{firstName.trim() ? `${firstName.trim()}, make it yours.` : 'A home for your salon.'}</h2><p>One place for your diary, clients and conversations.</p></div>
+      <section className="oj-form" aria-label={steps[step - 1]||'Finish setup'}>{children}</section>
+      <aside className={"oj-preview"+(step>4?" oj-finished":"")} aria-label="Your salon preview">
+        <div className="oj-preview-intro"><span className="oj-eyebrow">BOOKING PREVIEW</span><h2>{firstName.trim() ? `${firstName.trim()}, make it yours.` : 'A home for your salon.'}</h2><p>Check the treatments, prices and hours as you go.</p></div>
         <details className="oj-preview-details" open={wide || previewOpen} onToggle={e=>{if(!wide)setPreviewOpen(e.currentTarget.open);}}>
           <summary>See your booking page take shape <Icon name="chevron-down" size={16}/></summary>
           <div className="oj-preview-content">
@@ -52,7 +53,7 @@ export default function OnboardingJourney({ step, businessName, firstName, treat
         <div className="oj-reassurance"><Icon name="check" size={17}/><p>Your salon stays yours. Change your details in Settings whenever you need to.</p></div>
       </aside>
     </div>
-    <footer className="oj-footer">Completed steps save to your salon. Unfinished entries stay on this device.</footer>
+    <footer className="oj-footer">You can come back on this device. Completed steps save to your salon.</footer>
   </main>;
 }
 

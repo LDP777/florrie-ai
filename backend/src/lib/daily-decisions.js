@@ -1,3 +1,4 @@
+import {keyFor} from './brief-send-key.js';
 import { salonCheck } from './salon-check.js';
 import { matchGapClients } from './gap-offer-matches.js';
 
@@ -9,12 +10,12 @@ export function decisionsForVisits(visits) {
     .flatMap(({ id, client, name, when, patch, forms, confirmation, canArrange, within72 }) => {
       const kind = care.has(patch) ? patch : forms ? 'forms' : confirmation ? 'confirmation' : null;
       if (!kind) return [];
-      return [{ kind, id, when, client, name, forms, confirmation, canArrange, within72 }];
+      return [{ kind, id, when, client, name, forms, confirmation, canArrange, within72, patch }];
     })
-    .sort((a, b) => Number(!care.has(a.kind)) - Number(!care.has(b.kind)) || a.when.localeCompare(b.when));
+    .sort((a, b) => Number(!!b.within72) - Number(!!a.within72) || Number(!care.has(a.kind)) - Number(!care.has(b.kind)) || a.when.localeCompare(b.when));
 }
 
-export function chooseOpenings(gaps, menu, now, people, requests, appointments) {
+export function chooseOpenings(gaps, menu, now, people, requests, appointments, cancelled=[]) {
   const ranked = gaps
     .map((original) => {
       // Lead time can rule out the start of an otherwise free window. Use the
@@ -33,8 +34,12 @@ export function chooseOpenings(gaps, menu, now, people, requests, appointments) 
             ? 1
             : 0;
       const { date, end, dayLabel, duration_minutes, manual } = gap;
+      // Rank the bookable part of the gap before we trim to three dates.
+      const overlaps=cancelled.some(a=>Date.parse(a.starts_at)<Date.parse(date+'T'+end+'Z') &&
+        Date.parse(a.ends_at)>Date.parse(date+'T'+start+'Z'));
       return {
-        score,
+        ...(overlaps?{cancellation:true}:{}),
+        score:score && overlaps ? score+3 : score,
         kind: 'gap',
         gap: { date, start, end, dayLabel, duration_minutes, manual },
         treatment: gap.fits.find((t) => t.first === first)?.name,
@@ -110,6 +115,15 @@ export async function dailyDecisions(db, owner, now = new Date()) {
   if (check.costs === null) missing.push('regular costs');
   if (!receipts) missing.push('card receipts');
   const actions = decisionsForVisits(check.visits);
+  // Keep the visit visible until the client responds. Reflect accepted or
+  // uncertain sends on other devices, even after reopening the app.
+  const visitsToCheck=actions.filter(v=>v.client && ['forms','check_record'].includes(v.kind));
+  for(let i=0;i<visitsToCheck.length;i+=50){
+    const ids=new Map(visitsToCheck.slice(i,i+50).map(v=>[keyFor(owner,v.id,v.client,v.kind==='check_record'?'patch':'form'),v]));
+    const sends=await result(db.from('outbound_sends').select('id,status').eq('beautician_id',owner).in('id',[...ids.keys()]));
+    if(!sends){missing.push('recent emails');break;}
+    for(const r of sends)if(ids.has(r.id))ids.get(r.id).followUp=r.status==='sent'?'accepted':'check';
+  }
   for (const link of links || []) actions.push({ kind: 'link', thread: link.thread_id });
   if (reviews > 0) actions.push({ kind: 'reviews', count: reviews });
   else if (visits?.length && ['link', 'start'].includes(check.reviews))

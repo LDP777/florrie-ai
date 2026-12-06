@@ -13,7 +13,7 @@ import { supabase } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 import logger from '../lib/logger.js';
 import { salonDepositIsConfigured } from '../lib/booking-rules.js';
-import { validWorkingHours, setupChecklist, replySettings, validateConnectionProof } from '../lib/setup-readiness.js';
+import { validWorkingHours, missingSetupForms, setupChecklist, replySettings, validateConnectionProof } from '../lib/setup-readiness.js';
 
 import { salonCheck } from '../lib/salon-check.js';
 
@@ -42,14 +42,21 @@ router.get('/status', requireAuth, async (req, res) => {
     const bId = b.id;
     // Start all evidence reads together. A slow table cannot add sequential
     // six-second waits to a page used during setup on a phone.
+    const templatesRead=(async()=>{
+      try{
+        const {data,count,error}=await supabase.from('consultation_forms').select('id,is_default',{count:'exact'})
+          .eq('beautician_id',bId).eq('is_active',true).abortSignal(AbortSignal.timeout(6000));
+        return !error && data?.length===count ? data : null;
+      }catch{return null;}
+    })();
     const menuRead = (async () => {
       let menu = null, menuError = null;
       try {
         const result = await supabase.from('treatments')
-          .select('id,price_cents,duration_minutes,requires_consultation,consultation_form_id')
+          .select('id,price_cents,duration_minutes,requires_patch_test,requires_consultation,consultation_form_id',{count:'exact'})
           .eq('beautician_id', bId).eq('is_active', true).eq('booking_enabled', true)
           .limit(1001).abortSignal(AbortSignal.timeout(6000));
-        menu = result.data; menuError = result.error;
+        menu = result.count===result.data?.length ? result.data : null; menuError = result.error;
       } catch (error) { menuError = error; }
       return { menu, menuError };
     })();
@@ -123,7 +130,7 @@ router.get('/status', requireAuth, async (req, res) => {
       ),
     ]);
 
-    const [{ menu, menuError }, receipt] = await Promise.all([menuRead, receiptRead]);
+    const [{ menu, menuError }, receipt, templates] = await Promise.all([menuRead, receiptRead, templatesRead]);
     const menuKnown = !menuError && Array.isArray(menu) && menu.length <= 1000;
     const bookable = menuKnown ? menu.filter(t => Number.isSafeInteger(t.price_cents) && t.price_cents > 0
       && Number.isInteger(t.duration_minutes) && t.duration_minutes > 0) : null;
@@ -141,7 +148,7 @@ router.get('/status', requireAuth, async (req, res) => {
         has_prices: pricedCount == null ? null : pricedCount > 0,
         bookable_count: bookable?.length ?? null,
         incomplete_count: menuKnown ? menu.length - bookable.length : null,
-        missing_forms: menuKnown ? menu.filter(t => t.requires_consultation && !t.consultation_form_id).length : null,
+        missing_forms: menuKnown ? missingSetupForms(menu,templates) : null,
         // Any treatment with its own deposit amount/percent set, or the
         // salon-level switch on WITH a readable amount behind it.
         //

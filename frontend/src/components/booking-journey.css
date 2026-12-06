@@ -1,0 +1,231 @@
+.oj-form .oj-back,
+.oj-form .oj-text,
+.oj-form .oj-import {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 6px 0;
+}
+.oj-form .oj-back {
+  margin: -12px 0 8px;
+}
+.oj-form .oj-text:disabled {
+  opacity: 0.55;
+}
+.oj-form .oj-zone,
+.oj-form .oj-copy label,
+.oj-care {
+  display: block;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.oj-form .oj-zone select,
+.oj-form .oj-copy select,
+.oj-care input[type='number'] {
+  display: block;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  font: inherit;
+  font-size: 16px;
+  min-height: 46px;
+  border-radius: 13px;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 8px 10px;
+  margin: 7px 0 12px;
+  width: 100%;
+}
+.oj-care > label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--text-primary);
+}
+.oj-care > label input {
+  margin: 0;
+}
+.oj-care small,
+.oj-note {
+  display: block;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.oj-care details {
+  border-top: 1px solid var(--border-light);
+  margin-top: 10px;
+}
+.oj-care summary,
+.oj-terms summary {
+  cursor: pointer;
+  min-height: 44px;
+  line-height: 1.5;
+  padding: 12px 0;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+}
+.oj-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px 18px;
+  flex-wrap: wrap;
+  margin: 14px 0 12px;
+}
+.oj-copy label {
+  flex: 1 1 130px;
+}
+.oj-launch {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 23px 20px 14px;
+  border-radius: 22px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-card);
+  overflow-wrap: anywhere;
+}
+.oj-launch:before,
+.oj-launch:after {
+  content: '';
+  position: absolute;
+  top: -82px;
+  right: -83px;
+  width: 160px;
+  height: 160px;
+  border: 1px solid rgba(154, 74, 96, 0.15);
+  border-radius: 47% 53% 65% 35%;
+  transform: rotate(27deg);
+  box-shadow:
+    0 0 0 7px #fff4,
+    0 0 0 8px #99375716,
+    0 0 0 17px #fff4,
+    0 0 0 18px #99375712;
+  pointer-events: none;
+  z-index: -1;
+}
+.oj-launch:after {
+  transform: rotate(71deg);
+  background: radial-gradient(ellipse at center, #c9919640, transparent 73%);
+}
+.oj-launch h1 {
+  font: inherit;
+  font-family: var(--font-display);
+  font-size: clamp(30px, 7vw, 39px);
+  line-height: 1.11;
+  letter-spacing: -0.026em;
+  font-weight: 500;
+  margin: 13px 0 8px;
+}
+.oj-launch p {
+  font-size: 14px;
+  line-height: 1.55;
+  margin: 12px 0 18px;
+  color: var(--text-secondary);
+}
+.oj-form .oj-kicker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 650;
+  margin: 0;
+}
+.oj-form .oj-optional {
+  margin: 28px 0 12px;
+  color: var(--text-secondary);
+}
+.oj-form .oj-import {
+  width: 100%;
+  justify-content: space-between;
+  margin: 0 0 12px;
+  padding: 12px 17px;
+  border: 1px solid var(--border-light);
+  border-radius: 16px;
+  background: var(--bg-card);
+}
+.oj-url {
+  display: inline-block;
+  max-width: 100%;
+  padding: 11px 0;
+  min-height: 44px;
+  color: var(--accent);
+  font-size: 15px;
+  text-underline-offset: 4px;
+  overflow-wrap: anywhere;
+}
+.oj-share {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.oj-share > * {
+  flex: 1;
+}
+.oj-next {
+  padding: 16px;
+  border-radius: 17px;
+  background: var(--tone-1);
+}
+.oj-terms {
+  margin: 8px 0 12px;
+  border-bottom: 1px solid var(--border-light);
+}
+.oj-terms button + button {
+  margin-left: 12px;
+}
+@media (max-width: 799px) {
+  .onboarding-journey .oj-finished {
+    display: none;
+  }
+  .onboarding-journey .oj-form input[type='time'] {
+    font-size: 16px !important;
+    min-height: 44px;
+  }
+  .oj-form input:not([type='checkbox']),
+  .oj-form select {
+    font-size: 16px !important;
+  }
+}
+@media (max-width: 370px) {
+  .oj-launch {
+    padding: 20px 15px 12px;
+  }
+}
+
+.onboarding-journey .oj-form select {
+  min-height: 46px !important;
+  height: auto !important;
+  border-radius: 12px !important;
+  padding: 10px 32px 10px 12px !important;
+}
+.oj-form input[type='time'] {
+  min-width: 0;
+  max-width: 100%;
+}
+.oj-form .oj-copy {
+  align-items: center;
+}
+.oj-launch .oj-next p {
+  margin-bottom: 12px;
+}
+@media (max-width: 360px) {
+  .oj-form .oj-copy {
+    display: grid;
+    gap: 0;
+  }
+  .oj-form .oj-copy button {
+    justify-content: flex-start;
+  }
+}

@@ -8,6 +8,17 @@ export function validWorkingHours(hours) {
     return value && time(value.start) && time(value.end) && value.start < value.end;
   });
 }
+// Match the template precedence on the public management page. An explicitly
+// assigned but inactive form cannot silently fall back to a different form.
+export function missingSetupForms(menu, forms) {
+  if (!Array.isArray(menu)) return null;
+  const required = menu.filter(t=>t.consultation_form_id || t.requires_patch_test || t.requires_consultation);
+  if (!required.length) return 0;
+  if (!Array.isArray(forms)) return null;
+  const ids=new Set(forms.map(f=>f.id)), hasDefault=forms.some(f=>f.is_default);
+  return required.filter(t=>t.consultation_form_id ? !ids.has(t.consultation_form_id) : !hasDefault).length;
+}
+
 export function setupChecklist(status, owner) {
   const items = [];
   const add = (key, group, label, complete, detail, path, optional = false) => items.push({ key, group, label,
@@ -22,7 +33,7 @@ export function setupChecklist(status, owner) {
   add('link', 'Your booking page', 'Booking link', b.booking_slug, b.slug ? `florrie.ai/book/${b.slug}` : 'Choose a short link for clients to book.', '/business?tab=booking');
   add('branding', 'Make it yours', 'Your logo', !!owner.logo_url, 'Add your logo to the client booking page.', '/business?tab=branding', true);
   add('care', 'Before appointments', 'Consultation forms', s.missing_forms == null ? null : s.missing_forms === 0,
-    s.missing_forms == null ? 'Could not check required forms.' : s.missing_forms ? `${s.missing_forms} treatments require a form but do not have one attached.` : 'Required consultation forms are attached. Review patch-test requirements in Treatments.', '/treatments');
+    s.missing_forms == null ? 'Could not check required forms.' : s.missing_forms ? `${s.missing_forms} ${s.missing_forms===1?'treatment needs':'treatments need'} an active form.` : 'No missing forms found. Check patch tests in Treatments.', '/treatments');
   add('stripe', 'Payments', 'Card payments', status.money.stripe,
     status.money.stripe ? 'Stripe onboarding is complete. Check the live payment status in Payments.' : 'Finish Stripe setup to collect card payments.', '/settings?section=payments', s.deposits === false);
   add('connections', 'Messages', 'Connect & check an enquiry', status.channels.test_receipt == null ? null : !!status.channels.test_receipt, status.channels.test_receipt ? `A ${status.channels.test_receipt.channel === 'instagram' ? 'Instagram' : 'WhatsApp'} test enquiry arrived on ${new Date(status.channels.test_receipt.received_at).toLocaleDateString('en-GB', { timeZone: 'UTC' })}. Check connection health in Connections.` : 'Check account access, then prove that a test message reaches your Inbox.', '/connections', true);

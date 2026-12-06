@@ -8,7 +8,7 @@ const store = `
 const initial = {id:'salon-fixture',first_name:'',business_name:'',timezone:'Europe/London'};
 window.fixture={profile:JSON.parse(sessionStorage.getItem('setup-profile')||JSON.stringify(initial)),rows:JSON.parse(sessionStorage.getItem('setup-rows')||'[]'),writes:[],failProfile:false,loseTreatmentResponse:false,authCalls:[],hiddenTools:JSON.parse(sessionStorage.getItem('setup-hidden-tools')||'[]')};
 const persist=()=>{sessionStorage.setItem('setup-profile',JSON.stringify(window.fixture.profile));sessionStorage.setItem('setup-rows',JSON.stringify(window.fixture.rows));sessionStorage.setItem('setup-hidden-tools',JSON.stringify(window.fixture.hiddenTools));};
-export const supabase={auth:{getSession:async()=>({data:{session:{access_token:'fixture',user:{id:'salon-fixture'}}}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),signUp:async p=>{window.fixture.authCalls.push(['signup',p]);return {data:{user:{id:'new-user'},session:null}};},resetPasswordForEmail:async(...p)=>{window.fixture.authCalls.push(['reset',...p]);return {};},updateUser:async p=>{window.fixture.authCalls.push(['update',p]);return {data:{user:{id:'salon-fixture'}},error:null};},signOut:async()=>{window.fixture.authCalls.push(['signout']);return {error:null};}},from:table=>{if(table==='more_tool_preferences'){let changes;const q={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:{hidden_tools:window.fixture.hiddenTools},error:null}),upsert:row=>{changes=row;return q;},single:async()=>{window.fixture.writes.push({table,changes});window.fixture.hiddenTools=[...changes.hidden_tools];persist();return {data:{hidden_tools:window.fixture.hiddenTools},error:null};}};return q;}const b={select:()=>b,eq:()=>b,abortSignal:()=>b,then:r=>Promise.resolve({count:window.fixture.rows.length,error:null}).then(r),upsert:async rows=>{window.fixture.writes.push({table,rows});for(const row of rows){const old=window.fixture.rows.find(r=>r.id===row.id);if(old)Object.assign(old,row);else window.fixture.rows.push(row);}persist();if(window.fixture.loseTreatmentResponse){window.fixture.loseTreatmentResponse=false;throw Error('Synthetic lost response');}return {error:null};}};return b;}};
+export const supabase={auth:{getSession:async()=>({data:{session:{access_token:'fixture',user:{id:'salon-fixture'}}}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),signUp:async p=>{window.fixture.authCalls.push(['signup',p]);return {data:{user:{id:'new-user'},session:null}};},resetPasswordForEmail:async(...p)=>{window.fixture.authCalls.push(['reset',...p]);return {};},updateUser:async p=>{window.fixture.authCalls.push(['update',p]);return {data:{user:{id:'salon-fixture'}},error:null};},signOut:async()=>{window.fixture.authCalls.push(['signout']);return {error:null};}},from:table=>{if(table==='more_tool_preferences'){let changes;const q={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:{hidden_tools:window.fixture.hiddenTools},error:null}),upsert:row=>{changes=row;return q;},single:async()=>{window.fixture.writes.push({table,changes});window.fixture.hiddenTools=[...changes.hidden_tools];persist();return {data:{hidden_tools:window.fixture.hiddenTools},error:null};}};return q;}const b={select:()=>b,eq:()=>b,abortSignal:()=>b,then:r=>Promise.resolve({data:window.fixture.rows,count:window.fixture.rows.length,error:null}).then(r),upsert:async rows=>{window.fixture.writes.push({table,rows});for(const row of rows){const old=window.fixture.rows.find(r=>r.id===row.id);if(old)Object.assign(old,row);else window.fixture.rows.push(row);}persist();if(window.fixture.loseTreatmentResponse){window.fixture.loseTreatmentResponse=false;throw Error('Synthetic lost response');}return {error:null};}};return b;}};
 export const useBeautician=()=>({beautician:window.fixture.profile,loading:false,refresh:async()=>{}});
 export const updateRow=async(table,id,changes)=>{if(window.fixture.failProfile)throw Error('Synthetic failed save');window.fixture.writes.push({table,changes});Object.assign(window.fixture.profile,changes);persist();return window.fixture.profile;};
 `;
@@ -19,7 +19,7 @@ import More from './src/pages/More.jsx';import Settings from './src/pages/Settin
 function Harness(){const l=useLocation();return l.pathname==='/more'?<More/>:l.pathname==='/settings'?<Settings/>:l.pathname==='/pricing'?<Pricing/>:l.pathname==='/signup'?<Login supabase={supabase} initialMode="signup"/>:l.pathname==='/login'?<Login supabase={supabase}/>:l.pathname==='/update-password'?<UpdatePassword supabase={supabase}/>:<Onboarding onComplete={()=>{}}/>;}
 createRoot(document.getElementById('root')).render(<BrowserRouter><Harness/></BrowserRouter>);
 `;
-const bundle = await build({stdin:{contents:entry,resolveDir:root,loader:'jsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',define:{'import.meta.env':JSON.stringify({VITE_API_URL:'http://fixture.invalid',VITE_SUPABASE_URL:'http://fixture.invalid',VITE_SUPABASE_ANON_KEY:'fixture'})},plugins:[{name:'fixture-stores',setup(b){
+const bundle = await build({stdin:{contents:entry,resolveDir:root,loader:'jsx'},bundle:true,outfile:'bundle.js',write:false,format:'iife',platform:'browser',jsx:'automatic',define:{'import.meta.env':JSON.stringify({VITE_API_URL:'http://fixture.invalid',VITE_SUPABASE_URL:'http://fixture.invalid',VITE_SUPABASE_ANON_KEY:'fixture'})},plugins:[{name:'fixture-stores',setup(b){
  b.onResolve({filter:/\/lib\/supabase\.js$/},()=>({path:'store',namespace:'fixture'}));
  b.onResolve({filter:/\/lib\/platform\.js$/},()=>({path:'platform',namespace:'fixture'}));
  b.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:args.path==='store'?store:'export const isIOSNative=()=>new URLSearchParams(location.search).get("native")==="ios";export const isNativeApp=isIOSNative;',loader:'js'}));
@@ -110,11 +110,36 @@ try {
  assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Your booking link');
  assert.deepEqual(await page.evaluate(()=>window.fixture.profile.working_hours.mon),{start:'09:00',end:'17:00'});
  console.log('PASS: invalid opening hours stay editable; corrected hours save before booking-link setup');
- await page.getByRole('button',{name:'Next',exact:true}).click();
- await page.getByRole('heading',{name:'Bring your clients over',exact:true}).waitFor();
+ const salonId=await page.evaluate(()=>window.fixture.profile.id);
+ let stage='mismatch';
+ await ctx.route('**/api/setup/status',route=>route.fulfill({json:{
+   business:{slug:'fictional-launch-salon'},services:{deposits:true},
+   readiness:{items:['name','treatments','hours','policy','link','care','stripe'].map(key=>({key,
+     label:key,path:'/settings',state:key==='stripe'&&stage==='blocked'?'todo':'ready'}))}
+ }}));
+ await ctx.route('**/api/booking/fictional-launch-salon/page',route=>route.fulfill({json:{
+   salon:{id:stage==='mismatch'?'another':salonId},treatments:[{price_cents:3525,duration_minutes:30}]
+ }}));
+ await page.getByRole('button',{name:'Save and check my page',exact:true}).click();
+ await page.getByRole('heading',{name:'Your booking page',level:1}).waitFor();
+ await page.getByText(/couldn’t check the page/i).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Copy link'}).count(),0);
+ stage='blocked';
+ await page.getByRole('button',{name:'Try again',exact:true}).first().click();
+ await page.getByText('Set up card payments for deposits').waitFor();
+ assert.equal(await page.getByRole('button',{name:'Copy link'}).count(),0);
+ stage='ready';
+ await page.reload();
+ const preview=page.getByRole('link',{name:'View as a client'});
+ await preview.waitFor();
+ assert.equal(await preview.getAttribute('href'),'https://florrie.ai/book/fictional-launch-salon');
+ await page.getByRole('button',{name:'Copy link'}).waitFor();
+ console.log('PASS: a mismatched public page and unconfigured deposits cannot pass the share check');
  assert.equal(await page.evaluate(()=>window.fixture.profile.booking_slug),'fictional-launch-salon');
+ await page.getByRole('button',{name:'Import clients',exact:true}).click();
+ await page.getByRole('heading',{name:'Bring your clients over',exact:true}).waitFor();
  await page.getByRole('button',{name:'Skip for now',exact:true}).click();
- await page.getByRole('heading',{name:'Meet your Florrie.',exact:true}).waitFor();
+ await page.getByRole('heading',{name:'Your booking page',level:1}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Add a card now',exact:true}).isVisible(),false);
  assert.equal(await page.getByRole('button',{name:'Turn on notifications',exact:true}).isVisible(),false);
  assert.equal(await page.evaluate(()=>!!window.fixture.profile.onboarding_completed_at),false);

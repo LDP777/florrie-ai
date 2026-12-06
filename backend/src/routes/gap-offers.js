@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { opportunities } from '../lib/brief-opportunities.js';
+import { createBriefActions } from '../services/brief-actions.js';
 import { dailyDecisions, chooseOpenings } from '../lib/daily-decisions.js';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
@@ -66,7 +68,7 @@ function route(handler) {
       if (err.publicError || ['invalid_gap', 'gap_unavailable'].includes(err.code))
         return res.status(409).json({ error: err.message });
       if (err instanceof z.ZodError)
-        return res.status(400).json({ error: 'Check the time, names and message.' });
+        return res.status(400).json({ error: req.path.startsWith('/brief/') ? 'Check the selection and message.' : 'Check the time, names and message.' });
       logger.warn({ code: err.code, owner: req.beautician.id }, 'Gap offer request failed');
       res.status(503).json({ error: 'Could not check this offer. Please try again.' });
     }
@@ -321,6 +323,25 @@ router.get('/receipts',route(async owner=>({
   receipts:await checked(supabase.rpc('salon_receipt_checks',{p_owner:owner.id})),
 })));
 router.get('/brief', route(owner => dailyDecisions(supabase, owner.id)));
+// Keep lookups independent so a failed trend never hides client care.
+router.get('/opportunities',route(owner=>opportunities(supabase,owner)));
+const briefActions=createBriefActions({
+  db:supabase,guard:evaluateOutbound,
+  async deliver(owner,clientId,row,body){
+    if(row.channel==='instagram' && !owner.instagram_page_token)return false;
+    const result=row.channel==='instagram'
+      ?await sendInstagramDM({recipientId:row.address,text:body,pageToken:owner.instagram_page_token,singleAttempt:true})
+      :await sendEmail({salon:owner,to:row.address,subject:'Your appointment with '+(owner.business_name||owner.first_name||'the salon'),
+        text:body,html:'<div style="white-space:pre-wrap">'+escape(body.slice(0,-row.url.length))+'<a href="'+escape(row.url)+'">Open my booking</a></div>',
+        idempotencyKey:'brief/'+row.key,timeoutMs:8000});
+    const id=result?.message_id||result?.id;
+    if(!id)return false;
+    await logOutboundToThread({beauticianId:owner.id,clientId,channel:row.channel,body,providerMessageId:id});
+    return true;
+  },
+});
+router.post('/brief/preview',route(briefActions.preview));
+router.post('/brief/send',route(briefActions.send));
 
 // Load opportunities independently. A slow audience lookup must never delay
 // the care checks or imply that no client needs attention.
@@ -329,7 +350,15 @@ export async function briefOpenings(owner) {
   if (!available.length) return {openings:[]};
   const people = await audience(owner);
   const {requests,appointments} = await matchHistory(owner,people,now);
-  return {openings:chooseOpenings(available,menu,now,people,requests,appointments)};
+  let cancelled=[];
+  try{
+    const days=available.map(i=>i.date).sort();
+    cancelled=await checked(supabase.from('appointments').select('starts_at,ends_at')
+      .eq('beautician_id',owner.id).in('status',['cancelled','cancelled_by_client','cancelled_by_beautician'])
+      .gte('starts_at',days[0]+'T00:00:00Z').lte('starts_at',days.at(-1)+'T23:59:59Z')
+      .gte('cancelled_at',new Date(Date.now()-7*86400000).toISOString()).limit(200));
+  }catch{/* A missing cancellation label must not hide a verified opening. */}
+  return {openings:chooseOpenings(available,menu,now,people,requests,appointments,cancelled)};
 }
 router.get('/openings', route(briefOpenings));
 

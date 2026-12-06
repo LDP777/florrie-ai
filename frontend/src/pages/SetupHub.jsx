@@ -1,3 +1,4 @@
+import {bookingCheck,guestPage} from '../lib/booking-launch.js';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { supabase, useBeautician } from '../lib/supabase.js';
@@ -19,6 +20,19 @@ function SalonSetup({ owner }) {
   const [check, setCheck] = useState(undefined);
   const [status, setStatus] = useState(null), [error, setError] = useState(''), [reload, setReload] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [showChecks,setShowChecks]=useState(false);
+  const [guest,setGuest]=useState(null);
+  useEffect(()=>{
+    let active=true;
+    setGuest(null);setCopied(false);
+    const slug=status?.business?.slug;
+    if(slug && !status.readiness.items.some(i=>!i.optional&&i.state!=='ready')){
+      guestPage(API_BASE,slug).then(page=>bookingCheck(status,page,owner.id,slug))
+        .then(check=>{if(active)setGuest(check.count>0&&!check.missing.length);})
+        .catch(()=>{if(active)setGuest(false);});
+    }
+    return ()=>{active=false;};
+  },[status,owner.id]);
   useEffect(() => {
     let active = true;
     setError(''); setStatus(null); setCheck(undefined);
@@ -64,18 +78,22 @@ function SalonSetup({ owner }) {
       <section className="su-next" aria-label="Your next setup step">
         <div className="su-progress"><span>{status.readiness.done} of {status.readiness.total} booking checks ready</span><Button variant="quiet" onClick={() => setReload(n => n + 1)}>Refresh checks</Button></div>
         <progress aria-label="Booking setup" max={status.readiness.total} value={status.readiness.done}/>
-        <span className="su-eyebrow">{next ? 'NEXT FOR YOUR SALON' : 'YOUR BOOKING SETUP IS IN PLACE'}</span>
-        <h2>{next?.label || 'Take a look through your client’s eyes.'}</h2>
-        <p>{next?.detail || 'Preview your booking page, check your terms, then connect the channels your clients use.'}</p>
+        <span className="su-eyebrow">{next ? 'NEXT FOR YOUR SALON' : 'YOUR BOOKING PAGE'}</span>
+        <h2>{next?.label || (guest===false?'Check your public page':guest?'Try your booking link':'Checking your public page…')}</h2>
+        <p>{next?.detail || (guest===false?'We couldn’t verify a priced treatment on your page. Preview it and refresh the checks.':guest?'Choose a treatment and time as a client before sharing your link.':'')}</p>
         <Button as={Link} to={next?.path || (bookingUrl ? `/book/${encodeURIComponent(status.business.slug)}` : '/business?tab=booking')}>{next?.state === 'unknown' ? 'Review this check' : next ? 'Continue setup' : 'Preview booking page'} <Icon name="arrow-right" size={16}/></Button>
+        {bookingUrl && !next && guest && <Button variant="secondary" onClick={copyLink}>{copied?'Link copied':'Copy link'}</Button>}
       </section>
+      {bookingUrl&&<a className="su-address" href={bookingUrl} target="_blank" rel="noopener noreferrer">{bookingUrl.replace('https://','')}</a>}
+      <Link className="su-row" to="/connections"><span className="su-row-body"><span className="su-label">Connect Instagram or WhatsApp</span><span className="su-detail">Check access and try a test enquiry.</span></span><Icon name="chevron-right" size={18}/></Link>
       <section className="su-replies" aria-label="Current reply settings"><Icon name="message-circle" size={22}/><div><h2>Your reply settings</h2><p>{replies.summary}</p><p>Existing booking help: {replies.bookingHelp}.</p><p>Instagram: {replies.instagram}.</p><Link to="/settings?section=ai">Review reply settings →</Link></div></section>
+      <style>{`.su-list>summary,.su-address{display:block;min-height:44px;padding:13px 0;font-size:15px;color:var(--accent);cursor:pointer;overflow-wrap:anywhere}.su-list>summary{display:list-item;font-weight:600;list-style:revert}.su-next a+button{margin:8px 0 0 8px}`}</style>
+      <details className="su-list" open={showChecks} onToggle={e=>setShowChecks(e.currentTarget.open)}><summary>All setup checks</summary>
       {groups.map(group => <section key={group} className="su-group"><h2>{group}</h2>{items.filter(i => i.group === group).map(item => <Link className="su-row" to={item.path} key={item.key}>
         <span className={`su-dot su-dot-${item.state}`} aria-hidden="true">{item.state === 'ready' ? <Icon name="check" size={16}/> : item.state === 'unknown' ? '?' : '·'}</span>
         <span className="su-row-body"><span className="su-label">{item.label}</span><span className="su-detail">{item.key === 'replies' ? replies.summary : item.detail}</span><span className="su-state">{item.key === 'connections' ? (status.channels.test_receipt ? 'Test received' : 'Test in connections') : item.key === 'policy' ? 'Current terms' : item.state === 'unknown' ? 'Not checked' : item.state === 'ready' ? 'Saved' : item.optional ? 'Optional' : 'Needs attention'}</span></span><Icon name="chevron-right" size={18}/>
       </Link>)}</section>)}
-      {bookingUrl && <section className="su-link"><h2>Your booking link</h2><p>{bookingUrl}</p><div><Button variant="secondary" onClick={copyLink}>{copied ? 'Link copied' : 'Copy link'}</Button><Button as="a" href={bookingUrl} target="_blank" rel="noopener noreferrer" variant="quiet">Preview</Button></div></section>}
-      <p className="su-footnote">These checks describe your saved setup. Message delivery needs a test in Connections. Setup never switches on replies or changes your appointments.</p>
+      </details>
     </>}
   </main>;
 }

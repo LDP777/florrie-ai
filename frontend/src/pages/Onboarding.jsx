@@ -16,6 +16,7 @@ import { parseCsv, clientsFromCsv } from '../lib/csv.js';
 import { startInstagramConnection } from '../lib/instagram-connect.js';
 import { readAuthenticatedJson } from '../lib/authenticated-json.js';
 import connectionStyles from './message-connections-style.js';
+import BookingLaunch from '../components/BookingLaunch.jsx';
 import OnboardingJourney from '../components/OnboardingJourney.jsx';
 
 /** The zone the browser is running in, or null if it cannot say. */
@@ -70,7 +71,7 @@ const DEFAULT_HOURS = {
   thu: { enabled: true, start: '09:00', end: '17:00' },
   fri: { enabled: true, start: '09:00', end: '17:00' },
   sat: { enabled: false, start: '10:00', end: '16:00' },
-  sun: { enabled: false, start: '', end: '' }
+  sun: { enabled: false, start: '10:00', end: '16:00' }
 };
 /**
  * How far through the wizard this account already is, read from its own data.
@@ -84,7 +85,7 @@ async function resolveResumeStep(beautician) {
   // provider, so this used to skip step 1: no business name, no timezone
   // check, no Terms notice. The business name is the tell.
   if (!beautician.first_name || !beautician.business_name) return 1;
-  if (beautician.booking_slug) return 5;   // step 4 is the only thing that sets it
+  if (beautician.booking_slug) return 6;   // step 4 is the only thing that sets it
   const { count, error } = await supabase
     .from('treatments')
     .select('id', { count: 'exact', head: true })
@@ -111,7 +112,7 @@ function OnboardingDraft({ onComplete, profile }) {
   const [firstName, setFirstName] = useState('');
   // Step 2: Treatments
   const [treatments, setTreatments] = useState([
-    { id: crypto.randomUUID(), name: '', duration_minutes: 60, price_cents: 0, category: 'brows' }
+    { id: crypto.randomUUID(), name: '', duration_minutes: 60, price_cents: '', category: 'brows' }
   ]);
   // Tracks whether the user has been warned that 0-price treatments will not
   // appear on their public booking page. The second Next press then proceeds.
@@ -123,7 +124,13 @@ function OnboardingDraft({ onComplete, profile }) {
   // How many treatments are really saved, so the last step can tell the
   // truth about whether the booking page has anything on it.
   const [savedTreatments, setSavedTreatments] = useState(null);
-  const [linkCopied, setLinkCopied] = useState(false);
+  const [synced,setSynced]=useState([]);
+  const [menuChecked,setMenuChecked]=useState(false);
+  const [hoursNote,setHoursNote]=useState('');
+  const [zone,setZone]=useState(beautician?.timezone||'Europe/London');
+  const [finishing,setFinishing]=useState(false);
+  const finishLock=useRef(false);
+  const backTo=n=>{setError(null);setHoursNote('');setStep(n);};
   // Step 5: Client import
   const [importFile, setImportFile] = useState(null);
   const [importStatus, setImportStatus] = useState(null);
@@ -166,17 +173,17 @@ function OnboardingDraft({ onComplete, profile }) {
   // second copy of every treatment. Her own row already records how far she
   // got, so read it from there: a booking slug can only have been set on step
   // 4, a treatment can only have been added on step 2, a first name on step 1.
-  const [resumed, setResumed] = useState(false);
+
   const [draftReady, setDraftReady] = useState(false);
   useEffect(() => {
-    if (resumed || bLoading || !beautician) return;
-    setResumed(true);
+    if (draftReady || bLoading || !beautician) return;
     let active = true;
     const draft = readSetupDraft(setupStorage(), beautician.id);
 
+    setZone(draft?.zone||(!beautician.business_name&&beautician.timezone==='Europe/London'?detectBrowserTimezone():null)||beautician.timezone||'Europe/London');
     setFirstName(prev => prev || beautician.first_name || '');
     setBusinessName(prev => prev || beautician.business_name || '');
-    setSlug(prev => prev || beautician.booking_slug || '');
+    setSlug(prev => prev || beautician.booking_slug || (beautician.business_name ? suggestSlug({businessName:beautician.business_name,firstName:beautician.first_name}) : ''));
     const saved = beautician.working_hours;
     if (saved && typeof saved === 'object') {
       setHours(prev => {
@@ -196,14 +203,31 @@ function OnboardingDraft({ onComplete, profile }) {
         const resumeStep = draft ? draft.step : await resolveResumeStep(beautician);
         if (!active) return;
         if (draft) {
-          setStep(draft.step); setFirstName(draft.firstName); setBusinessName(draft.businessName);
-          setTreatments(draft.treatments); setHours(draft.hours); setSlug(draft.slug);
+          setStep(!beautician.business_name||!beautician.first_name?1:draft.step>=5&&!beautician.booking_slug?4:draft.step); setFirstName(draft.firstName); setBusinessName(draft.businessName);
+          setTreatments(draft.treatments); setHours(draft.hours); setSlug(draft.step>=5&&beautician.booking_slug?beautician.booking_slug:draft.slug);
         } else if (resumeStep > 1) setStep(resumeStep);
-        const { count } = await supabase
-          .from('treatments')
-          .select('id', { count: 'exact', head: true })
-          .eq('beautician_id', beautician.id).abortSignal(AbortSignal.timeout(8000));
-        if (active) setSavedTreatments(count ?? null);
+        const {count,data,error:readError}=await supabase.from('treatments')
+          .select('id,name,duration_minutes,price_cents,category,requires_patch_test,requires_consultation,deposit_cents,deposit_percent,sort_order,is_active,booking_enabled',{count:'exact'})
+          .eq('beautician_id',beautician.id).abortSignal(AbortSignal.timeout(8000));
+        if(!active)return;
+        setSavedTreatments(count??null);
+        if(!readError&&Array.isArray(data)&&data.length===count){
+          setMenuChecked(true);
+          setSynced(data.map(t=>t.id));
+          const menu=data.filter(t=>t.is_active&&t.booking_enabled).sort((a,b)=>a.sort_order-b.sort_order).map(t=>({
+            id:t.id,name:t.name,duration_minutes:t.duration_minutes,category:t.category,sort_order:t.sort_order,
+            price_cents:(t.price_cents/100).toFixed(2),requires_patch_test:!!t.requires_patch_test,
+            requires_consultation:!!t.requires_consultation,deposit:t.deposit_cents?(t.deposit_cents/100).toFixed(2):'',depositPercent:t.deposit_percent||0
+          }));
+          // Saved rows win after leaving this step. A stale draft must never
+          // republish a hidden service, or recreate one removed on another device.
+          const pending=draft?.treatments||[];
+          const byId=new Map(pending.map(t=>[t.id,t]));
+          const rows=menu.map(t=>draft?.step===2 ? {...t,...byId.get(t.id),depositPercent:t.depositPercent} : t);
+          const unsaved=pending.filter(t=>!data.some(r=>r.id===t.id)&&!draft?.synced?.includes(t.id));
+          if(rows.length||unsaved.length)setTreatments([...rows,...unsaved]);
+          else if(pending.length)setTreatments([{id:crypto.randomUUID(),name:'',duration_minutes:60,price_cents:'',category:'brows'}]);
+        }
       } catch (err) {
         logger.warn('Could not work out the resume step, starting at 1:', err);
       } finally { if (active) setDraftReady(true); }
@@ -211,12 +235,12 @@ function OnboardingDraft({ onComplete, profile }) {
     // This instance is keyed to the salon. A profile refresh must not restart
     // hydration or discard the current draft.
     return () => { active = false; };
-  }, [beautician?.id, bLoading]);
+  }, [beautician?.id, bLoading, draftReady]);
   useEffect(() => {
     if (draftReady && beautician?.id && !beautician.onboarding_completed_at) {
-      writeSetupDraft(setupStorage(), beautician.id, { step, businessName, firstName, treatments, hours, slug });
+      writeSetupDraft(setupStorage(), beautician.id, { step, businessName, firstName, treatments, hours, slug, zone, synced });
     }
-  }, [draftReady, beautician?.id, beautician?.onboarding_completed_at, step, businessName, firstName, treatments, hours, slug]);
+  }, [draftReady, beautician?.id, beautician?.onboarding_completed_at, step, businessName, firstName, treatments, hours, slug, zone, synced]);
 
   if (bLoading || !draftReady) {
     return <p style={styles.loadingText}>Setting up your account...</p>;
@@ -226,22 +250,15 @@ function OnboardingDraft({ onComplete, profile }) {
     setSaving(true);
     setError(null);
     try {
-      if (!firstName.trim()) {
-        setError('First name is required');
+      if (!firstName.trim() || !businessName.trim()) {
+        setError('Add your first name and business name.');
         setSaving(false);
         return;
       }
-      // The timezone was never collected, so every salon sat on the column
-      // default of Europe/London and a Dublin or Sydney owner got reminders
-      // on London time. The browser knows where she is; take that as the
-      // default unless she has already chosen something other than the
-      // default herself (Settings lets her change it later).
-      const browserZone = detectBrowserTimezone();
-      const untouched = !beautician.timezone || beautician.timezone === 'Europe/London';
       await updateRow('beauticians', beautician.id, {
         first_name: firstName.trim(),
         business_name: businessName.trim(),
-        ...(browserZone && untouched ? { timezone: browserZone } : {}),
+        timezone:zone,
       });
       await refresh();
       setStep(2);
@@ -273,12 +290,14 @@ function OnboardingDraft({ onComplete, profile }) {
         setSaving(false);
         return;
       }
+      if(!menuChecked){setError('Couldn’t check your saved treatments. Reopen setup before saving.');return;}
       const inserted = await saveSetupTreatments(supabase, beautician.id, valid);
-      setSavedTreatments(prev => (prev || 0) + inserted);
+      setSavedTreatments(prev => Math.max(prev||0,inserted));
+      setSynced(prev=>[...new Set([...prev,...valid.map(t=>t.id)])]);
       setStep(3);
     } catch (err) {
       logger.error('Treatment save error:', err);
-      setError('Failed to save treatments. Please try again.');
+      setError(err?.message?.startsWith('Check each treatment')?err.message:'Failed to save treatments. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -289,6 +308,7 @@ function OnboardingDraft({ onComplete, profile }) {
     setError(null);
     try {
       const workingHours = setupWorkingHours(hours);
+      if(!Object.values(workingHours).some(Boolean)){setError('Choose at least one working day.');return;}
       await updateRow('beauticians', beautician.id, { working_hours: workingHours });
       await refresh();
       setStep(4);
@@ -331,23 +351,17 @@ function OnboardingDraft({ onComplete, profile }) {
         }
         setSlug(candidate);
         await refresh();
-        setStep(5);
+        setStep(6);
         return;
       }
-      // onboarding_completed_at is NOT written here.
-      //
-      // It used to be, at step 4 of 6, which meant every exit from steps 5 and
-      // 6 was final: App.jsx only shows this wizard while the column is null,
-      // so a beautician who closed the tab on the import step never saw the
-      // card step, the Instagram connect or the push opt-in again, and had no
-      // way back to any of them. The flag now moves at the actual end of the
-      // wizard (markOnboardingComplete), and the step she left off at is
-      // worked out from her own row when she comes back.
+      // Keep the account resumable until she leaves the final check.
+      // Step 5 is now the optional client import, still reachable from 6.
       await updateRow('beauticians', beautician.id, {
         booking_slug: candidate,
       });
+      setSlug(candidate);
       await refresh();
-      setStep(5);
+      setStep(6);
     } catch (err) {
       logger.error('Slug save error:', err);
       // 23505 = Postgres unique violation. booking_slug is UNIQUE, so this means
@@ -440,8 +454,10 @@ function OnboardingDraft({ onComplete, profile }) {
   }
 
   async function finishOnboarding(destination) {
-    const done = await markOnboardingComplete();
-    if (done && onComplete) onComplete(destination);
+    if(finishLock.current)return;
+    finishLock.current=true;setFinishing(true);
+    try{const done=await markOnboardingComplete();if(done&&onComplete)onComplete(destination);}
+    finally{finishLock.current=false;setFinishing(false);}
   }
   async function startCardCapture() {
     setBillingError(null);
@@ -532,7 +548,7 @@ function OnboardingDraft({ onComplete, profile }) {
   }
   // Treatment helpers
   function addTreatment() {
-    setTreatments(prev => [...prev, { id: crypto.randomUUID(), name: '', duration_minutes: 60, price_cents: 0, category: 'brows' }]);
+    setTreatments(prev => [...prev, { id: crypto.randomUUID(), name: '', duration_minutes: 60, price_cents: '', category: 'brows' }]);
   }
   function updateTreatment(idx, field, value) {
     setTreatments(prev => prev.map((t, i) => i === idx ? { ...t, [field]: value } : t));
@@ -549,6 +565,7 @@ function OnboardingDraft({ onComplete, profile }) {
     }));
   }
   function updateHour(day, field, value) {
+    setHoursNote('');
     setHours(prev => ({
       ...prev,
       [day]: { ...prev[day], [field]: value }
@@ -556,12 +573,13 @@ function OnboardingDraft({ onComplete, profile }) {
   }
   return (
     <OnboardingJourney step={step} businessName={businessName} firstName={firstName} treatments={treatments} hours={hours} slug={slug} hasSavedTreatments={savedTreatments > 0}>
+      {step>1&&<button type="button" className="oj-back" disabled={saving||finishing||billingLoading||igConnecting} onClick={()=>backTo(step===6?4:step===5?6:step-1)}><Icon name="chevron-left" size={16}/>{step===5?'Your booking page':'Back'}</button>}
       {/* === STEP 1: Welcome === */}
       {step === 1 && (
         <div style={styles.stepContent}>
-          <h1 style={styles.stepTitle}>Welcome to florrie.ai</h1>
+          <h1 style={styles.stepTitle}>Let’s set up your salon</h1>
           <p style={styles.stepDesc}>
-            Let’s make a booking page that feels like your salon.
+            Start with the name your clients know. You can connect messages later.
           </p>
           {error && (
             <div role="alert" style={styles.errorBanner}>
@@ -592,6 +610,11 @@ function OnboardingDraft({ onComplete, profile }) {
               style={styles.formInput}
             />
           </div>
+          <label className="oj-zone">Salon time zone
+            <select value={zone} onChange={e=>setZone(e.target.value)}>
+              {[...new Set(['Europe/London',zone,...(Intl.supportedValuesOf?.('timeZone')||['Europe/Dublin','UTC'])])].map(z=><option key={z} value={z}>{z.replaceAll('_',' ')}</option>)}
+            </select>
+          </label>
           <Button
             variant="primary"
             size="lg"
@@ -628,10 +651,10 @@ function OnboardingDraft({ onComplete, profile }) {
             </div>
           )}
           {treatments.map((t, idx) => (
-            <div key={idx} style={styles.treatmentCard}>
+            <div key={t.id} style={styles.treatmentCard}>
               <div style={styles.treatmentHeader}>
                 <span style={styles.treatmentNum}>Treatment {idx + 1}</span>
-                {treatments.length > 1 && (
+                {treatments.length > 1 && !synced.includes(t.id) && (
                   <button onClick={() => removeTreatment(idx)} style={styles.removeBtn}>Remove</button>
                 )}
               </div>
@@ -651,7 +674,7 @@ function OnboardingDraft({ onComplete, profile }) {
                   <label htmlFor={`setup-duration-${t.id}`} style={styles.formLabel}>Duration (mins)</label>
                   <input
                     id={`setup-duration-${t.id}`}
-                    type="number"
+                    type="number" min="1" inputMode="numeric"
                     value={t.duration_minutes}
                     onChange={e => updateTreatment(idx, 'duration_minutes', e.target.value)}
                     style={styles.formInput}
@@ -689,6 +712,19 @@ function OnboardingDraft({ onComplete, profile }) {
                   <option value="other">Other</option>
                 </select>
               </div>
+              <div className="oj-care">
+                <label><input type="checkbox" checked={!!t.requires_patch_test} onChange={e=>updateTreatment(idx,'requires_patch_test',e.target.checked)}/>Needs a patch test</label>
+                <label><input type="checkbox" checked={!!t.requires_consultation} onChange={e=>updateTreatment(idx,'requires_consultation',e.target.checked)}/>Needs a consultation form</label>
+                {(t.requires_consultation||t.requires_patch_test)&&<small>Check your forms and test requirements in Treatments before sharing.</small>}
+                <details><summary>Deposit for this treatment</summary>
+                {t.depositPercent?<p>There’s a {t.depositPercent}% deposit. You can change it later in Treatments.</p>:<>
+                  <label htmlFor={'deposit-'+t.id}>Fixed deposit (£)</label>
+                  <PrivateAmount><input id={'deposit-'+t.id} type="number" min="0" step="0.01" inputMode="decimal" placeholder="Use salon settings" value={t.deposit||''} onChange={e=>updateTreatment(idx,'deposit',e.target.value)}/></PrivateAmount>
+                  <small>Leave blank to use your salon settings. Connect Stripe to collect card deposits.</small>
+                </>}
+                </details>
+                {synced.includes(t.id)&&<small>Saved. You can remove this later in Treatments.</small>}
+              </div>
             </div>
           ))}
           <button onClick={addTreatment} style={styles.secondaryBtn}>
@@ -699,12 +735,12 @@ function OnboardingDraft({ onComplete, profile }) {
             size="lg"
             fullWidth
             onClick={saveTreatments}
-            disabled={!treatments.some(t => t.name.trim()) || saving}
+            disabled={!treatments.some(t => t.name.trim()) || treatments.some(t=>synced.includes(t.id)&&!t.name.trim()) || saving}
             style={{ marginTop: 8, opacity: !treatments.some(t => t.name.trim()) ? 0.5 : 1 }}
           >
             {saving ? 'Saving...' : 'Next'}
           </Button>
-          <button onClick={skipStep} style={styles.skipBtn}>
+          <button disabled={saving} onClick={skipStep} style={styles.skipBtn}>
             Skip for now
           </button>
         </div>
@@ -714,7 +750,7 @@ function OnboardingDraft({ onComplete, profile }) {
         <div style={styles.stepContent}>
           <h1 style={styles.stepTitle}>Working hours</h1>
           <p style={styles.stepDesc}>
-            When are you available for bookings?
+            Choose a normal week. You can change individual dates later.
           </p>
           {error && (
             <div role="alert" style={styles.errorBanner}>
@@ -754,6 +790,11 @@ function OnboardingDraft({ onComplete, profile }) {
               )}
             </div>
           ))}
+          <CopyHours hours={hours} apply={(day)=>{
+            setHours(prev=>Object.fromEntries(DAY_KEYS.map(k=>[k,prev[k].enabled?{...prev[day]}:prev[k]])));
+            setHoursNote('Copied to working days. Closed days stayed closed.');
+          }}/>
+          {hoursNote&&<p role="status" className="oj-note">{hoursNote}</p>}
           <Button
             variant="primary"
             size="lg"
@@ -764,9 +805,7 @@ function OnboardingDraft({ onComplete, profile }) {
           >
             {saving ? 'Saving...' : 'Next'}
           </Button>
-          <button onClick={skipStep} style={styles.skipBtn}>
-            Skip for now
-          </button>
+
         </div>
       )}
       {/* === STEP 4: Booking Link === */}
@@ -774,7 +813,7 @@ function OnboardingDraft({ onComplete, profile }) {
         <div style={styles.stepContent}>
           <h1 style={styles.stepTitle}>Your booking link</h1>
           <p style={styles.stepDesc}>
-            Clients will use this link to book with you.
+            Choose the end of your link. We’ll check your page before you share it.
           </p>
           {error && (
             <div role="alert" style={styles.errorBanner}>
@@ -800,7 +839,7 @@ function OnboardingDraft({ onComplete, profile }) {
             disabled={!slug.trim() || saving}
             style={{ marginTop: 12, opacity: !slug.trim() ? 0.5 : 1 }}
           >
-            {saving ? 'Saving...' : 'Next'}
+            {saving ? 'Checking…' : 'Save and check my page'}
           </Button>
           <Button variant="quiet" size="sm" fullWidth disabled={saving} onClick={() => saveSlug({ auto: true })} style={{ marginTop: 8 }}>
             Pick one for me
@@ -858,14 +897,10 @@ function OnboardingDraft({ onComplete, profile }) {
       {/* === STEP 6: Your launch === */}
       {step === 6 && (
         <div style={styles.stepContent}>
-          <div className="oj-complete"><Icon name="check" size={18}/>Your salon details are saved</div>
-          <h1 style={styles.stepTitle}>Meet your Florrie.</h1>
-          <p style={styles.stepDesc}>Your booking page is taking shape. Connect your messages, then check the details before sharing it.</p>
           {error && <div role="alert" style={styles.errorBanner}>{error}</div>}
-          {savedTreatments === 0 && <div style={styles.errorBanner}>
-            <p style={{fontSize:13,margin:'0 0 8px'}}>Add a treatment before clients can book.</p>
-            <Button variant="secondary" onClick={()=>finishOnboarding('/treatments')}>Add a treatment now</Button>
-          </div>}
+          <BookingLaunch owner={beautician.id} slug={cleanSlug(slug)} finish={finishOnboarding} edit={backTo} busy={finishing||billingLoading||igConnecting}/>
+          <p className="oj-kicker oj-optional">Optional · available later</p>
+          <button type="button" className="oj-import" onClick={()=>backTo(5)}>Import clients <Icon name="chevron-right" size={17}/></button>
           <section className="mc-onboarding" aria-label="Connect your messages">
             <style>{connectionStyles}</style>
             <div className="mc-social-heading"><span className="mc-eyebrow">CONNECT YOUR MESSAGES</span><span className="mc-detail">Optional</span></div>
@@ -886,13 +921,6 @@ function OnboardingDraft({ onComplete, profile }) {
             </div>
             <p className="mc-detail">Connect on your own device. You can come back to this later.</p>
           </section>
-          <Button size="lg" fullWidth onClick={()=>finishOnboarding('/setup')}>Review my setup</Button>
-          <p className="oj-next-note">Review your booking page, policies and payments in one place.</p>
-          <details className="oj-disclosure"><summary>Your booking link</summary>
-            <p style={{overflowWrap:'anywhere'}}>florrie.ai/book/{cleanSlug(slug)}</p>
-            <Button variant="secondary" fullWidth onClick={async()=>{try{await navigator.clipboard.writeText(`https://florrie.ai/book/${cleanSlug(slug)}`);setLinkCopied(true);}catch{setError('Could not copy. Open your setup checklist to preview your booking page.');}}}>{linkCopied?'Copied':'Copy link'}</Button>
-            <Button variant="quiet" fullWidth onClick={async()=>{const url=`https://florrie.ai/book/${cleanSlug(slug)}`;if(navigator.share){try{await navigator.share({title:'Book with me',url});return;}catch{}}try{await navigator.clipboard.writeText(url);setLinkCopied(true);}catch{setError('Could not share. Open your setup checklist to preview your booking page.');}}}>Share</Button>
-          </details>
           <details className="oj-disclosure"><summary>{pushGranted?'Booking notifications are on':'Booking notifications'}</summary>
             <p>Hear when someone books, moves or cancels an appointment.</p>
             {pushGranted?<p>Notifications on</p>:<Button variant="secondary" fullWidth onClick={enableNotifications} disabled={pushLoading}>{pushLoading?'Enabling…':'Turn on notifications'}</Button>}
@@ -904,11 +932,19 @@ function OnboardingDraft({ onComplete, profile }) {
             <Button variant="secondary" fullWidth onClick={startCardCapture} disabled={billingLoading}>{billingLoading?'Opening secure checkout…':'Add a card now'}</Button>
           </details>}
           <details className="oj-disclosure"><summary>Text reminders</summary><p>Florrie provides SMS. Check availability and send a test when it’s ready.</p><Button variant="secondary" fullWidth onClick={()=>finishOnboarding('/sms')}>SMS reminders</Button></details>
-          <Button variant="quiet" fullWidth onClick={()=>finishOnboarding('/')}>Continue to Florrie</Button>
+
         </div>
       )}
     </OnboardingJourney>
   );
+}
+function CopyHours({hours,apply}){
+  const days=DAY_KEYS.filter(d=>hours[d].enabled);
+  const [chosen,setChosen]=useState('');
+  if(days.length<2)return null;
+  const day=days.includes(chosen)?chosen:days[0];
+  return <div className="oj-copy"><label>Copy hours from<select value={day} onChange={e=>setChosen(e.target.value)}>{days.map(d=><option key={d} value={d}>{DAYS[DAY_KEYS.indexOf(d)]}</option>)}</select></label>
+    <button type="button" className="oj-text" disabled={!hours[day].start||hours[day].start>=hours[day].end} onClick={()=>apply(day)}>Apply to all working days</button></div>;
 }
 const styles = {
   page: {

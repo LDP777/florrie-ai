@@ -33,6 +33,7 @@ try {
   const page=await context.newPage();page.setDefaultTimeout(8000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(origin+'/setup');await page.getByRole('heading',{name:'Make Florrie yours.'}).waitFor();
   await page.getByRole('link',{name:'Continue setup'}).waitFor();assert.equal(await page.getByRole('link',{name:'Continue setup'}).getAttribute('href'),'/settings?section=hours');
+  await page.getByText('All setup checks',{exact:true}).click();
   await page.getByText(/48 hours’ notice. Late-cancellation fee: 100%/).waitFor();
   const replies=page.getByRole('region',{name:'Current reply settings'});
   await replies.getByText('AI replies are off. Allow AI in Settings when you’re ready.',{exact:true}).waitFor();

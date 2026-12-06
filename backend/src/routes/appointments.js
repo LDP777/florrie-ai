@@ -1,6 +1,7 @@
 import { effectiveHours } from '../lib/effective-hours.js';
 import { hoursForDate, loadDateHours } from '../lib/date-working-hours.js';
 import { loadBlocks, hitsBlock } from '../lib/free-slots.js';
+import { createHash as hashBriefRecord } from 'node:crypto';
 import { salonWallInstant } from '../lib/booking-preparation.js';
 import { FEE_FIELDS, cancellationPaymentStatus, readCancellationPaymentStatus } from '../services/cancellation-payment-status.js';
 import { announceBookingConfirmed } from '../services/booking-confirmed-alert.js';
@@ -1795,6 +1796,24 @@ router.post('/patch-test-records', requireAuth, async (req, res) => {
     confirmed_at: new Date().toISOString(),
     product_used: product_used ? String(product_used).slice(0, 500) : null,
   };
+  // Today can remain open while a client moves or cancels. Recheck the
+  // appointment and treatment before attaching any evidence to this record.
+  if (req.body.brief_visit) {
+    const changed = () => res.status(409).json({error:'The appointment or test record changed. Reopen the check.'});
+    const {id,when}=req.body.brief_visit;
+    if(!id || !when || !treatment_id || req.body.evidence_checked !== true ||
+       !Number.isFinite(Date.parse(test_date)) || new Date(test_date).toISOString().slice(0,10)!==test_date) return changed();
+    try {
+      const {checkedVisit}=await import('../services/brief-actions.js');
+      const visit=await checkedVisit(supabase,req.beautician,{id,client:client_id},new Date());
+      if(!visit || visit.a.starts_at.slice(0,16)!==when || !['needed','check_record'].includes(visit.prep.patch.state)
+        || ![visit.a.treatment_id,...(visit.a.extra_treatment_ids||[])].includes(treatment_id))return changed();
+      const t=await supabase.from('treatments').select('requires_patch_test').eq('beautician_id',req.beautician.id).eq('id',treatment_id).maybeSingle();
+      if(t.error || !t.data?.requires_patch_test)return changed();
+      const h=hashBriefRecord('sha256').update(JSON.stringify(['brief-test',req.beautician.id,client_id,treatment_id,test_date,test_time||''])).digest('hex');
+      row.id=[h.slice(0,8),h.slice(8,12),'5'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-');
+    } catch {return res.status(503).json({error:'Could not check this appointment. Try again.'});}
+  }
   // Only if a human actually stated one. Absent means absent, not pass.
   if (result && STATEABLE_RESULTS.has(String(result))) row.result = String(result);
   // reaction_notes, not `notes`: patch_tests has never had a column called

@@ -55,6 +55,13 @@ describe('Decisions for this week', () => {
     expect(matches(history([200, 228]))).toEqual([]);
     expect(matches([...history([65, 93]), { ...history([30])[0], treatment_id: 'l' }])).toEqual([]);
   });
+  it('includes a matching cancellation even if three earlier days also fit', () => {
+    const gaps=[8,9,10,11].map(d=>({...gap,date:'2026-12-'+String(d).padStart(2,'0')}));
+    const cancelled=[{starts_at:'2026-12-11T10:10Z',ends_at:'2026-12-11T10:40Z'}];
+    const picks=chooseOpenings(gaps,[brow],now,people,[],history([25,53,81]),cancelled);
+    expect(picks[0]).toMatchObject({cancellation:true,gap:{date:'2026-12-11'}});
+    expect(picks).toHaveLength(3);
+  });
   it('offers the first bookable start after notice, keeping the original end', () => {
     const [item] = chooseOpenings([{ ...gap, fits: [{ ...brow, first: 615 }] }], [brow], now, [], [], []);
     expect(item.gap).toMatchObject({ start: '10:15', end: '11:00', duration_minutes: 45 });
