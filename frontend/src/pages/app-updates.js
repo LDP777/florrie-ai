@@ -5,6 +5,27 @@ export const APP_UPDATES = [
     date: '2026-12-06',
     changes: [
       {
+        id: 'whatsapp-cancel-link',
+        commits: ['358ce5b'],
+        title: 'Clients can finish cancelling from WhatsApp',
+        description: 'With WhatsApp replies on, Florrie sends the booking link or helps the client find it in their email. They see any fee before confirming. A message alone leaves the booking in place. Short-notice requests also reach your inbox.',
+        to: '/settings?section=ai', linkLabel: 'Check reply settings',
+      },
+      {
+        id: 'check-late-fee',
+        commits: ['aa8959a'],
+        title: 'Check a fee before charging a card',
+        description: 'Open Cancellation fees in Money to see whether a fee was collected earlier, is pending or needs checking. A client may have paid when they moved the appointment.',
+        to: '/money?tab=income', linkLabel: 'Check payments',
+      },
+      {
+        id: 'monthly-booking-value',
+        commits: ['aa8959a'],
+        title: 'See which bookings make up your monthly total',
+        description: 'Today includes online bookings, visits booked by Florrie and bookings after slot offers or reminders. Each visit counts once. Deposits are already included and collected fees appear separately.',
+        to: '/today', linkLabel: 'Open Today',
+      },
+      {
         id: 'brief-visit-record',
         commits: ['a465471bc', '1ac4db853'],
         title: 'Check a visit from Today',
