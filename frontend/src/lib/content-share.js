@@ -39,9 +39,15 @@ export async function contentImageBlob(source, { fetcher = fetch, download } = {
 
 export async function shareContentImage(source, { canShare = () => true } = {}) {
   const blob = await contentImageBlob(source);
+  return shareImageBlob(blob, { canShare });
+}
+
+// The preview and the exported file use the same bytes. Native shares get
+// a temporary cache file, removed even when the share sheet is dismissed.
+export async function shareImageBlob(blob, { canShare = () => true, title = 'Your post image', prefix = 'post', webShare = false } = {}) {
   if (!canShare()) return { cancelled: true };
   const extension = blob.type === 'image/jpeg' ? 'jpg' : blob.type.split('/')[1];
-  const filename = `florrie-post-${crypto.randomUUID()}.${extension}`;
+  const filename = `florrie-${prefix}-${crypto.randomUUID()}.${extension}`;
   if (Capacitor.isNativePlatform()) {
     const [{ Filesystem, Directory }, { Share }] = await Promise.all([import('@capacitor/filesystem'), import('@capacitor/share')]);
     const data = await new Promise((resolve, reject) => {
@@ -53,7 +59,7 @@ export async function shareContentImage(source, { canShare = () => true } = {}) 
     const saved = await Filesystem.writeFile({ path: filename, directory: Directory.Cache, data });
     try {
       if (!canShare()) return { cancelled: true };
-      await Share.share({ files: [saved.uri], title: 'Your post image', dialogTitle: 'Save or share your post image' });
+      await Share.share({ files: [saved.uri], title, dialogTitle: 'Save or share your image' });
       return { shared: true };
     } catch (error) {
       if (/cancel|dismiss/i.test(error.message || '')) return { cancelled: true };
@@ -63,6 +69,14 @@ export async function shareContentImage(source, { canShare = () => true } = {}) 
       await Filesystem.deleteFile({ path: filename, directory: Directory.Cache }).catch(() => {});
     }
   }
+  if (webShare && navigator.share && navigator.canShare && typeof File !== 'undefined') {
+    const files = [new File([blob], filename, { type: blob.type })];
+    if (navigator.canShare({ files })) {
+      try { await navigator.share({ files, title }); return { shared: true }; }
+      catch (error) { if (error.name === 'AbortError') return { cancelled: true }; }
+    }
+  }
+  if (!canShare()) return { cancelled: true };
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url; link.download = filename; link.rel = 'noopener';

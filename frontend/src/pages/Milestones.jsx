@@ -1,152 +1,229 @@
-import { PrivateAmount, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
-/**
- * Milestones - the moments worth a screenshot.
- *
- * Landed from a milestone push (first £1k week, client 100, fully booked
- * day). Florrie-branded cards with a bloom on arrival; each is built to be
- * screenshotted into a group chat.
- */
-import { useState, useEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { createPortal } from 'react-dom';
+import { useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import { useBeautician, supabase } from '../lib/supabase.js';
 import { API_BASE } from '../lib/config.js';
-import logger from '../lib/logger.js';
+import { readAuthenticatedJson } from '../lib/authenticated-json.js';
+import { count, describe, goals, isArchive, isIncome, nextLabel, pounds, prettyDate, sharedWords, spotlight } from '../lib/milestones.js';
+import { milestoneArt } from '../lib/milestone-art.js';
+import { shareImageBlob } from '../lib/content-share.js';
 import PageLoader from '../components/PageLoader.jsx';
-import { bloom } from '../lib/bloom.js';
-import Icon from '../components/ui/Icon';
+import MoreLoadError from '../components/MoreLoadError.jsx';
+import Icon from '../components/ui/Icon.jsx';
+import Button from '../components/ui/Button.jsx';
 import PageHeader from '../components/ui/PageHeader.jsx';
+import '../styles/milestones.css';
 
-function describe(m) {
-  const key = m.key || '';
-  if (key === 'first_1k_week') {
-    const pounds = m.payload?.pence ? `£${Math.floor(m.payload.pence / 100).toLocaleString('en-GB')}` : '£1,000+';
-    return { big: pounds, label: 'your first £1,000 week' };
+function CardPreview({ item, business, onClose }) {
+  const [showAmount, setShowAmount] = useState(false);
+  const [named, setNamed] = useState(Boolean(business));
+  const [image, setImage] = useState(null);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const dialog = useRef(null);
+  const alive = useRef(true);
+  const words = sharedWords(item, showAmount, named ? business : '');
+  const key = words.caption;
+  const ready = image?.key === key ? image : null;
+  useLayoutEffect(() => {
+    const node = dialog.current, opener = document.activeElement;
+    alive.current = true;
+    node.showModal();
+    return () => {
+      alive.current = false;
+      node.close();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
+  useEffect(() => {
+    let active = true, url;
+    setMessage('');
+    setImage(null);
+    milestoneArt(words).then(blob => {
+      if (!active) return;
+      url = URL.createObjectURL(blob);
+      setImage({ key, blob, url });
+    }).catch(() => { if (active) setMessage('The image couldn’t load. You can still copy the words.'); });
+    return () => { active = false; if (url) URL.revokeObjectURL(url); };
+  }, [key]);
+  async function share() {
+    if (!ready || busy) return;
+    setBusy(true); setMessage('');
+    try {
+      const result = await shareImageBlob(ready.blob, { title: 'My milestone', prefix: 'milestone',
+        webShare: true, canShare: () => alive.current });
+      if (result.downloaded) setMessage('Image download started.');
+    } catch { setMessage('Couldn’t open sharing. Try again or copy the words.'); }
+    finally { setBusy(false); }
   }
-  const clientMatch = key.match(/^clients_(\d+)$/);
-  if (clientMatch) return { big: clientMatch[1], label: 'clients on your books' };
-  if (key.startsWith('fully_booked:')) {
-    const day = key.slice('fully_booked:'.length);
-    const label = day ? new Date(`${day}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : 'a full day';
-    return { big: '100%', label: `fully booked, ${label}` };
+  async function copy() {
+    try { await navigator.clipboard.writeText(words.caption); setMessage('Caption copied.'); }
+    catch { setMessage('Select and copy the caption below.'); }
   }
-  return { big: '🌸', label: key.replace(/[_:]/g, ' ') };
+  return createPortal(<dialog ref={dialog} className="ms-preview" aria-labelledby="ms-card-title"
+    onCancel={e => { e.preventDefault(); onClose(); }}
+    onClick={e => {
+      const r = dialog.current.getBoundingClientRect();
+      if (e.target === dialog.current && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) onClose();
+    }}>
+    <header><h2 id="ms-card-title">Your card</h2>
+      <Button variant="quiet" icon size="icon" aria-label="Close preview" onClick={onClose}><Icon name="x" /></Button>
+    </header>
+    <div className="ms-preview-body">
+      {ready ? <img alt={words.caption} src={ready.url} /> : <div className="ms-placeholder">{message ? 'Image unavailable' : 'Preparing your card…'}</div>}
+      {business && <label><input type="checkbox" checked={named} disabled={busy} onChange={e => setNamed(e.target.checked)} />Show salon name</label>}
+      {isIncome(item) && <label><input type="checkbox" checked={showAmount} disabled={busy} onChange={e => setShowAmount(e.target.checked)} />Show the amount</label>}
+      <p role="status">{message}</p>
+      {message.startsWith('Select') && <textarea readOnly aria-label="Caption" value={words.caption} onFocus={e => e.target.select()} />}
+    </div>
+    <footer>
+      <Button variant="secondary" disabled={busy} onClick={copy}>Copy caption</Button>
+      <Button disabled={!ready || busy} onClick={share}><Icon name="share" size={17} />Save or share</Button>
+    </footer>
+  </dialog>, document.body);
+}
+
+function Highlight({ data, item, open }) {
+  if (!item) return <section className="ms-start">
+    <img src="/florrie-petal.svg" width="40" height="40" alt="" />
+    <h2>{data.unavailable.includes('visits') ? 'Your diary highlights' : 'Your first visit starts here'}</h2>
+    <p>{data.unavailable.includes('visits') ? 'Try loading your appointments again.' : 'When you mark an appointment complete, it counts towards your milestones.'}</p>
+    <Link to="/calendar/week">Open diary <Icon name="arrow-right" size={16} /></Link>
+  </section>;
+  const d = describe(item);
+  const clients = data.goals.find(g => g.kind === 'clients')?.value;
+  return <section className="ms-hero">
+    <div className="ms-petals" aria-hidden="true">{[0,1,2,3,4].map(n => <i key={n} style={{ transform: 'rotate(' + n*72 + 'deg)' }} />)}</div>
+    <div className="ms-kicker"><Icon name={d.icon} size={17} />{item.current ? 'So far' : d.when}</div>
+    <h2><span>{d.big}</span>{d.label}</h2>
+    {item.kind === 'returning' && <p>That’s {Math.round(100 * item.value / clients)}% of the {count(clients)} {clients === 1 ? 'client' : 'clients'} you’ve seen.</p>}
+    {open && <Button className="ms-card-button" variant="secondary" onClick={() => open(item)}><Icon name="share" size={16} />Make a card</Button>}
+  </section>;
+}
+
+function Progress({ rows }) {
+  const [next] = rows;
+  const forecast = rows.filter(g => g.possibleDate).sort((a,b) => a.possibleDate.localeCompare(b.possibleDate))[0];
+  if (!next) return null;
+  const left = next.target - next.value;
+  return <section aria-labelledby="ms-next">
+    <h2 id="ms-next">Up next</h2>
+    <div className="ms-panel ms-goals">
+      {!forecast && next.value > 0 && <p><strong>{count(left)} {next.kind === 'clients' ? '' : 'more '}{goals[next.kind].unit}{left === 1 ? '' : 's'}</strong> to reach {count(next.target)}.</p>}
+      {forecast && <Link className="ms-forecast" to={'/calendar/week?view=day&date=' + forecast.possibleDate}>
+        <span>Your <strong>{nextLabel(forecast)}</strong> could be on <u>{prettyDate(forecast.possibleDate)}</u>.</span><Icon name="arrow-right" size={18} />
+      </Link>}
+      {rows.map(g => <div className="ms-goal" key={g.kind}>
+        <div><span>{goals[g.kind].label}</span><span><b>{count(g.value)}</b> / {count(g.target)}</span></div>
+        <progress aria-label={goals[g.kind].label} value={g.value} max={g.target} />
+      </div>)}
+    </div>
+  </section>;
+}
+
+function MomentRow({ item, record, open }) {
+  const d = describe(item);
+  const clickable = open && !isArchive(item);
+  const content = <>
+    <span className={'ms-icon ms-' + item.kind}><Icon name={d.icon} size={19} /></span>
+    <span className="ms-line"><strong>{d.title}</strong><small>{d.when}</small></span>
+    {record && <b>{d.big}</b>}
+    {clickable && <Icon name="chevron-right" size={16} />}
+  </>;
+  return clickable ? <Button variant="quiet" className="ms-row" onClick={() => open(item)} aria-label={'Make a card for ' + d.title + ', ' + d.when}>{content}</Button>
+    : <div className="ms-row">{content}</div>;
+}
+
+function History({ items, open }) {
+  const [filter,setFilter] = useState('all');
+  const [limit,setLimit] = useState(5);
+  const groups = { all: 'All', clients: 'Clients', diary: 'Diary', money: 'Income' };
+  const group = m => isIncome(m) ? 'money' : ['returning','clients','profiles'].includes(m.kind) ? 'clients' : 'diary';
+  const options = Object.keys(groups).filter(k => k === 'all' || items.some(m => group(m) === k));
+  const active = options.includes(filter) ? filter : 'all';
+  const matches = items.filter(m => active === 'all' || group(m) === active);
+  const earned = matches.filter(m => !isArchive(m)), archive = matches.filter(isArchive);
+  if (!items.length) return null;
+  return <section aria-labelledby="ms-history">
+    <h2 id="ms-history">Your firsts &amp; highlights</h2>
+    {options.length > 2 && <div className="ms-filters" role="group" aria-label="Filter highlights">
+      {options.map(k => <Button key={k} variant="quiet" aria-pressed={active === k} onClick={() => { setFilter(k); setLimit(5); }}>{groups[k]}</Button>)}
+    </div>}
+    {earned.length > 0 && <div className="ms-panel">
+      {earned.slice(0,limit).map(m => <MomentRow key={m.id} item={m} open={open} />)}
+      {earned.length > limit && <Button className="ms-expand" variant="quiet" fullWidth onClick={() => setLimit(n => n+10)}>Show more ({earned.length-limit})</Button>}
+    </div>}
+    {archive.length > 0 && <details className="ms-archive"><summary>Earlier diary and profile notes ({archive.length})</summary>
+      <p>These are older snapshots. A busy day could still have gaps. Saved profiles include people who haven’t visited.</p>
+      <div className="ms-panel">{archive.map(m => <MomentRow key={m.id} item={m} />)}</div>
+    </details>}
+  </section>;
+}
+
+function Gallery({ artist, data, retry }) {
+  const { hidden } = useClientPrivacy();
+  const [selected,setSelected] = useState(null);
+  useLayoutEffect(() => { if (hidden) setSelected(null); }, [hidden]);
+  const open = hidden ? null : setSelected;
+  const records = [data.busiest, !hidden && data.best].filter(Boolean);
+  const visible = data.history.filter(m => !hidden || !isIncome(m));
+  return <div className="ms-page">
+    <PageHeader title="Milestones" action={<Button as={Link} to="/settings?section=notifications" variant="quiet" icon size="icon" aria-label="Milestone notification settings"><Icon name="bell" /></Button>} />
+    {data.unavailable.length > 0 && <div className="ms-issue" role="status">Couldn’t check {data.unavailable.join(' and ')}.
+      <Button variant="quiet" onClick={retry}>Try again</Button></div>}
+    <Highlight data={data} item={spotlight(data)} open={open} />
+    {visible.some(m => m.date === data.today && !isArchive(m)) && <section aria-labelledby="ms-earned">
+      <h2 id="ms-earned">Reached today</h2>
+      <div className="ms-panel">{visible.filter(m => m.date === data.today && !isArchive(m)).map(m => <MomentRow key={m.id} item={m} open={open} />)}</div>
+    </section>}
+    {hidden && <p className="ms-private"><Icon name="eye-off" size={16} />Privacy is on. Income and sharing are hidden.</p>}
+    <Progress rows={data.goals} />
+    {records.length > 0 && <section aria-labelledby="ms-best">
+      <h2 id="ms-best">Personal bests</h2>
+      <div className="ms-panel">{records.map(m => <MomentRow key={m.id} item={m} record open={open} />)}
+        {!hidden && data.week && data.best && <div className="ms-week"><Link to="/money">This week in Money <Icon name="arrow-right" size={15} /></Link><b>{pounds(data.week.value)}</b></div>}
+      </div>
+    </section>}
+    <History items={visible.filter(m => m.date !== data.today || isArchive(m))} open={open} />
+    <details className="ms-method"><summary>How Florrie counts</summary>
+      <p>Each completed appointment counts once. A client counts on their first completed visit and becomes a returning client when they come back on a different day. Imported profiles alone don’t count.</p>
+      {!hidden && <p>Weeks start on Monday. Income matches Money, including refunds and any payments you record. Corrections can change past milestones.</p>}
+      <p>A full day means at least four bookings covered every open minute when Florrie checked that evening. Florrie includes extra hours and takes out breaks.</p>
+      <p>Florrie uses your saved history. Dates under Up next assume everyone booked in the next 30 days comes in. Earlier milestones appear without sending you an alert.</p>
+    </details>
+    {selected && !hidden && <CardPreview key={selected.id} item={selected} business={artist.business_name?.trim() || ''} onClose={() => setSelected(null)} />}
+  </div>;
 }
 
 export default function Milestones() {
-  const { hidden } = useClientPrivacy();
-  const { beautician, loading: bLoading } = useBeautician();
-  const [milestones, setMilestones] = useState(null);
-  const [error, setError] = useState(false);
-  const [shared, setShared] = useState(null);
-
+  const { beautician, loading } = useBeautician();
+  const owner = beautician?.id;
+  const [state,setState] = useState(null);
+  const [attempt,setAttempt] = useState(0);
   useEffect(() => {
-    if (bLoading || !beautician) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        const res = await fetch(`${API_BASE}/api/activity/milestones`, {
-          headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {},
-        });
-        if (!res.ok) throw new Error(`milestones ${res.status}`);
-        const d = await res.json();
-        if (cancelled) return;
-        setMilestones(d.milestones || []);
-        if ((d.milestones || []).length > 0) {
-          // The bloom: this page only opens on good news.
-          try { bloom(); } catch { /* decorative only */ }
-        }
-      } catch (err) {
-        logger.error('milestones load failed:', err);
-        if (!cancelled) setError(true);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [beautician, bLoading]);
-
-  async function share(m, i) {
-    const d = describe(m);
-    const text = `${d.big} ${d.label} 🌸 kept by florrie.ai`;
-    try {
-      if (navigator.share) await navigator.share({ text });
-      else await navigator.clipboard?.writeText(text);
-      setShared(i);
-    } catch { /* sheet closed */ }
-  }
-
-  if (bLoading || (milestones === null && !error)) return <PageLoader />;
-
-  return (
-    <div style={S.page}>
-      <PageHeader
-        title="Milestones"
-        subtitle="The moments worth telling the group chat about."
-      />
-
-      {error && <div style={S.errorCard}>Could not load milestones just now.</div>}
-
-      {milestones?.length === 0 && !error && (
-        <div style={S.emptyCard}>
-          <p style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary, #574A42)', lineHeight: 1.5 }}>
-            Nothing yet, and that is exactly right: milestones only count from the
-            moment Florrie started watching. The first £1,000 week, the first fully
-            booked day, client number 100. They land here, with a push, as they happen.
-          </p>
-        </div>
-      )}
-
-      {(milestones || []).map((m, i) => {
-        const d = describe(m);
-        return (
-          <div key={`${m.key}-${i}`} style={S.card}>
-            <div style={S.bloomRow}>
-              <span style={{ fontSize: 18 }}><Icon name="flower" size={15} /></span>
-              <span style={S.cardBrand}>Florrie</span>
-              <span style={S.cardDate}>
-                {new Date(m.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-              </span>
-            </div>
-            <div style={S.big}>{m.key === 'first_1k_week' ? <PrivateAmount>{d.big}</PrivateAmount> : d.big}</div>
-            <div style={S.label}>{hidden && m.key === 'first_1k_week' ? 'Weekly income milestone' : d.label}</div>
-            <div style={S.cardFooter}>
-              <span style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.6)', letterSpacing: '0.04em' }}>florrie.ai</span>
-              <button disabled={hidden} onClick={() => share(m, i)} style={S.shareBtn}>
-                {shared === i ? 'Shared 🌸' : 'Share'}
-              </button>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
+    if (!owner) return;
+    let current = true;
+    let sequence = 0;
+    function load() {
+      const request = ++sequence;
+      readAuthenticatedJson({ auth: supabase.auth, url: API_BASE + '/api/activity/milestones' }).then(data => {
+        if (!Array.isArray(data?.history) || !Array.isArray(data?.goals) || !Array.isArray(data?.unavailable)) throw new Error('Incomplete milestones');
+        if (current && request === sequence) setState({ owner, data });
+      }).catch(() => { if (current && request === sequence) setState({ owner, error: true }); });
+    }
+    const resume = () => { if (!document.hidden) load(); };
+    load();
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', load);
+    return () => {
+      current = false;
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', load);
+    };
+  }, [owner,attempt]);
+  const retry = () => { setState(null); setAttempt(n => n+1); };
+  if (loading || (owner && state?.owner !== owner)) return <PageLoader />;
+  if (!owner || state.error) return <MoreLoadError title="Milestones" message="Couldn’t load your milestones. Check your connection and try again." onRetry={retry} />;
+  return <Gallery key={owner} artist={beautician} data={state.data} retry={retry} />;
 }
-
-const S = {
-  page: {
-    padding: '20px 16px var(--scroll-pad-bottom)', maxWidth: 480, margin: '0 auto',
-    fontFamily: "var(--font-body, 'Plus Jakarta Sans', sans-serif)",
-  },
-  errorCard: { background: 'var(--danger-bg, #F7E4E4)', color: 'var(--danger-text, #9E2B32)', borderRadius: 10, padding: 14, fontSize: 13.5 },
-  emptyCard: { background: 'var(--tone-1, #fbf1ea)', borderRadius: 22, padding: 18 },
-  card: {
-    background: 'linear-gradient(150deg, #9b4d6e 0%, #7c3350 55%, #5f2038 100%)',
-    borderRadius: 22, padding: '18px 20px 14px', color: '#fff', marginBottom: 14,
-    boxShadow: 'var(--elev-3)',
-  },
-  bloomRow: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 },
-  cardBrand: { fontFamily: "var(--font-display, 'Playfair Display', Georgia, serif)", fontSize: 15, fontWeight: 600 },
-  cardDate: { marginLeft: 'auto', fontSize: 11, color: 'rgba(255,255,255,0.6)' },
-  big: {
-    fontFamily: "var(--font-display, 'Playfair Display', Georgia, serif)",
-    fontSize: 44, fontWeight: 700, lineHeight: 1.05, letterSpacing: '-0.01em',
-  },
-  label: { fontSize: 14.5, color: 'rgba(255,255,255,0.85)', margin: '4px 0 14px' },
-  cardFooter: {
-    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-    paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.14)',
-  },
-  shareBtn: {
-    padding: '7px 18px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.4)',
-    background: 'rgba(255,255,255,0.12)', color: '#fff', fontSize: 12.5, fontWeight: 700,
-    cursor: 'pointer', fontFamily: 'inherit',
-  },
-};

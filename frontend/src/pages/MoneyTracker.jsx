@@ -1018,6 +1018,7 @@ export default function MoneyTracker() {
               <MoneyRecentPayments payments={recentTx} timezone={timezone} onAll={() => openAllIncome()}
                 onReview={() => openAllIncome('review')} needsReview={reconciliation.assumed_count + reconciliation.review_count > 0 || transactions.some(t => t.reporting_status === 'unpaid')}/>
 
+              <Button variant="quiet" fullWidth onClick={() => navigate('/milestones')}><Icon name="star" size={17} /> View milestones <Icon name="chevron-right" size={15} /></Button>
               <div className="money-quick-actions"><Button variant="quiet" size="sm" onClick={() => setShowLogTip(value => !value)}>+ log tip</Button><Button variant="quiet" size="sm" onClick={() => setShowLogSale(value => !value)}>+ log sale</Button></div>
               {/* ─── Quick Log Tip ─── */}
               {showLogTip && (

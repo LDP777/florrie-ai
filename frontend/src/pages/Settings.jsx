@@ -947,7 +947,7 @@ export default function Settings({ onLogout }) {
             />
             <NotificationToggle
               label="Milestones"
-              desc="First £1k week, fully booked days, client number 100"
+              desc="An evening alert when you reach a new milestone"
               prefs={beautician.notification_prefs?.milestones || { email: false, push: true }}
               onChange={v => {
                 const np = { ...(beautician.notification_prefs || {}), milestones: v };
