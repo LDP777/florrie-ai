@@ -388,7 +388,41 @@ describe('WhatsApp for new enquiries only', () => {
     fixture.participation ||= { decision: 'service', evidence: text };
     return processInboundMessage('answer', salon, recipient, text, 'whatsapp');
   }
-  it.each(['Please cancel my appointment', 'I’m not happy with how my brows turned out', 'Friday please, but I had a reaction', 'Alex', 'Can I get a refund?', 'Can I join the waiting list?'])('alerts with the original message and stays silent for %s', async text => {
+  const visit = { id:'visit', beautician_id:owner.id, client_id:client.id, status:'confirmed',
+    starts_at:'2026-10-02T12:00:00Z', management_token:'private-link', policy_snapshot:{cancellation_notice_hours:48} };
+  it('directs a returning WhatsApp client to confirm a late cancellation and alerts the owner', async () => {
+    fixture.intent = 'cancellation';
+    fixture.db.appointments = [visit];
+    await wa('Please cancel my appointment tomorrow', {total_visits:5});
+    expect(fixture.delivered).toHaveLength(1);
+    const reply = fixture.delivered[0].body;
+    expect(reply).toContain('/manage/private-link');
+    expect(reply).toContain('Cancel appointment');
+    expect(reply).toContain('confirmation email');
+    expect(reply).toContain('stays in place');
+    expect(reply).toContain('fee');
+    expect(storedInbound().escalated).toBe(true);
+    expect(fixture.pushes.some(p=>p.kind==='escalation')).toBe(true);
+    expect(bookingWrites()).toEqual([]);
+  });
+  it('sends the link outside the window without escalating', async () => {
+    fixture.intent = 'cancellation';
+    fixture.db.appointments = [{...visit,starts_at:'2026-10-10T12:00:00Z'}];
+    await wa('Can I cancel please?');
+    expect(fixture.delivered[0]?.body).toContain('/manage/private-link');
+    expect(storedInbound().escalated).toBe(false);
+    expect(bookingWrites()).toEqual([]);
+  });
+  it('uses email and alerts the owner when two appointments match', async () => {
+    fixture.intent = 'cancellation';
+    fixture.db.appointments = [visit,{...visit,id:'other',management_token:'other-link'}];
+    await wa('Please cancel my appointment');
+    expect(fixture.delivered[0]?.body).toContain('confirmation email');
+    expect(fixture.delivered[0]?.body).not.toContain('/manage/');
+    expect(storedInbound().escalated).toBe(true);
+    expect(bookingWrites()).toEqual([]);
+  });
+  it.each(['Please cancel my appointment and waive the fee', 'I’m not happy with how my brows turned out', 'Friday please, but I had a reaction', 'Alex', 'Can I get a refund?', 'Can I join the waiting list?'])('alerts with the original message and stays silent for %s', async text => {
     await wa(text);
     expect(storedInbound().escalated).toBe(true);
     expect(fixture.pushes[0].args[2]).toBe(text);

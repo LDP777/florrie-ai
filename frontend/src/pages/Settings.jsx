@@ -1534,7 +1534,7 @@ export default function Settings({ onLogout }) {
           <div style={styles.card}>
             {['new','off'].includes(beautician.autonomy?.whatsapp_enquiries) ? <>
               <h3 style={styles.cardTitle}>WhatsApp enquiries</h3>
-              <p style={styles.cardDesc}>Florrie can answer new enquiries and help returning clients book. Choose Me in a client’s chat to keep all their replies with you. Cancellations and uncertain requests come to you without a message to the client. SMS replies are off.</p>
+              <p style={styles.cardDesc}>Florrie can answer new enquiries and help returning clients book. Choose Me in a client’s chat to keep all their replies with you. For routine cancellations, Florrie directs clients to their booking link or confirmation email. They must confirm there for your policy to apply automatically. Short-notice requests also appear in your inbox. You handle disputes and exceptions. SMS replies are off.</p>
               <div style={styles.toggleRow}>
                 <span style={styles.toggleLabel}>Reply on WhatsApp</span>
                 <AutonomyToggle label="Reply on WhatsApp" on={beautician.autonomy.whatsapp_enquiries === 'new'}

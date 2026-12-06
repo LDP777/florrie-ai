@@ -26,19 +26,12 @@ export function identityQuestion(message, name) {
 
 // These checks precede booking continuation. A time choice in the same
 // message as a complaint must never reserve a slot or open checkout.
-export function privateRequest(message, name) {
+export function privateRequest(message, name, { allowBookingLink = false } = {}) {
   const s = String(message).replace(/[’]/g, "'").replace(/\s+/g, ' ');
   if (identityQuestion(s, name)) return null;
   if (asksForHuman(s, name)) return 'person_requested';
   if (isTrainingEnquiry(s).yes) return 'training';
   if (needsAPerson(s).yes) return 'personal_advice';
-  if (/\b(?:can'?t make it|cannot make it)\b/i.test(s) && !/\b(?:move|reschedule|rearrange|change)\b/i.test(s))
-    return 'cancellation';
-  if (
-    /\b(?:cancel(?:led|ling|lation|lations)?|call (?:it|this) off)\b/i.test(s) &&
-    !/\b(?:cancellation policy|cancellation terms)\b/i.test(s)
-  )
-    return 'cancellation';
   if (
     /\b(?:refund\w*|money back|overcharged|charged twice|discount\w*|cheaper|for less|(?:knock|take) (?:\w+ |£\d+ )?off|mates'? rates?|(?:better|lower|special|cash|best|reduced) price|price match|(?:any|do (?:me )?a) deal|reduce (?:the |your )?price|waive|exception|wait ?list|waiting list)\b/i.test(
       s,
@@ -57,6 +50,15 @@ export function privateRequest(message, name) {
     )
   )
     return 'suitability_or_reaction';
+  if (!allowBookingLink) {
+    if (/\b(?:can'?t make it|cannot make it)\b/i.test(s) && !/\b(?:move|reschedule|rearrange|change)\b/i.test(s))
+      return 'cancellation';
+    if (
+      /\b(?:cancel(?:led|ling|lation|lations)?|call (?:it|this) off)\b/i.test(s) &&
+      !/\b(?:cancellation policy|cancellation terms)\b/i.test(s)
+    )
+      return 'cancellation';
+  }
   return null;
 }
 

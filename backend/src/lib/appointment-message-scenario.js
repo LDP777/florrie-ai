@@ -1,5 +1,5 @@
 // Keep channel selection independent of the broad legacy reply switch.
-import { isWithinCancellationWindow } from './booking-policy.js';
+import { cancellationNoticeHours, isWithinCancellationWindow } from './booking-policy.js';
 
 /** Direct appointment requests are service work, irrespective of visit count. */
 const CHANGE = /\b(?:reschedul(?:e|ing)|rearrang(?:e|ing)|mov(?:e|ing)|chang(?:e|ing)|cancel(?:ling)?)\b/i;
@@ -75,4 +75,34 @@ export function planAppointmentChange({ message, classification, context, beauti
   const link = `https://florrie.ai/book/${encodeURIComponent(beautician.booking_slug)}/manage/${encodeURIComponent(appt.management_token)}`;
   return { ...plan, needsOwner: false, reason: 'booking_manage_link',
     reply: `You can ${intent === 'cancellation' ? 'cancel your booking' : 'choose a new time'} using your booking link: ${link}\nYour current booking stays in place until you confirm the change there. The booking page shows any fees before you confirm.` };
+}
+
+
+// A message never starts the cancellation or the payment. The management
+// page checks the current booking and quotes the policy when they confirm.
+export function whatsAppChangePlan({ intent, context, beautician, now = Date.now() }) {
+  const rows = context.clientUpcoming || [];
+  const current = wallNow(now, beautician.timezone);
+  const future = rows.filter(a => Date.parse(a.starts_at) > current);
+  const a = context.clientUpcomingReadable !== false && future.length === 1 ? future[0] : null;
+  const cancel = intent === 'cancellation';
+  const action = cancel ? 'cancel' : 'move or cancel';
+  const email = 'You can also find the link under “Manage booking & preparation” in your confirmation email.';
+  const terms = 'Your booking stays in place until you confirm there. The cancellation policy still applies and you’ll see any fee before you confirm.';
+  if (!a?.management_token || !beautician.booking_slug || a.status !== 'confirmed') {
+    return { intent, appointmentId: null, needsOwner: true, reason: 'manage_link_unavailable',
+      reply: 'To ' + action + ', open the confirmation email for that appointment and tap the link to manage your booking. ' + terms + ' If you can’t find the email, reply with your appointment date and time.' };
+  }
+  const policy = a.policy_snapshot || beautician.booking_policy || {};
+  const late = isWithinCancellationWindow((Date.parse(a.starts_at) - current) / 3600000, policy);
+  const date = new Date(a.starts_at).toLocaleString('en-GB', {
+    timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+  });
+  const link = 'https://florrie.ai/book/' + encodeURIComponent(beautician.booking_slug) + '/manage/' + encodeURIComponent(a.management_token);
+  const instruction = cancel ? 'Tap “Cancel appointment”. ' : '';
+  const notice = late && Number(policy.late_cancel_charge_percent) > 0
+    ? 'You’re inside the ' + cancellationNoticeHours(policy) + '-hour notice period. Please check any fee before confirming. Your booking stays in place until you confirm there.'
+    : terms;
+  return { intent, appointmentId: a.id, needsOwner: late, reason: late ? 'short_notice' : 'booking_manage_link',
+    reply: 'To ' + action + ' your appointment on ' + date + ', use this link\n' + link + '\n\n' + instruction + notice + '\n\n' + email };
 }
