@@ -5,10 +5,22 @@ export const APP_UPDATES = [
     date: '2026-12-06',
     changes: [
       {
+        id: 'updates-since-last-visit',
+        commits: ['2f43b4046'],
+        title: 'See what’s changed since your last visit',
+        description: 'A dot on More means there’s news. Open What’s new to see the number of updates each day. The ones added since your last visit on this device say “New”.',
+      },
+      {
+        id: 'private-file-recovery',
+        commits: ['f212579'],
+        title: 'Encrypted backup and recovery for private files',
+        description: 'We built and tested a way to restore private files from an encrypted backup. We used test files. Automatic backups for salon files still need setting up. There’s nothing you need to do.',
+      },
+      {
         id: 'ask-florrie-keyboard',
-        commits: ['70ff0c16b'],
-        title: 'Keep asking when the mic won’t start',
-        description: 'If the mic can’t start, the latest app opens Ask Florrie. Type or use your keyboard mic, check the words and tap send.',
+        commits: ['70ff0c16b', '03cc15576'],
+        title: 'Use Voice Commander when the microphone won’t start',
+        description: 'If the floating mic can’t start, Ask Florrie opens with a message box. Type or use the microphone on your keyboard. Check the words, then tap Send.',
         to: '/voice', linkLabel: 'Open Ask Florrie',
       },
       {
@@ -21,7 +33,7 @@ export const APP_UPDATES = [
       {
         id: 'phone-reminder-receipts',
         commits: ['d66e3728e'],
-        title: 'Check whether a reminder arrived',
+        title: 'Track reminder delivery',
         description: 'Open SMS to see the last seven days of WhatsApp and text reminders. Florrie shows which arrived, which failed and which still have no delivery receipt. Tap a booking to check before sending again.',
         to: '/sms', linkLabel: 'Check reminder delivery',
       },
