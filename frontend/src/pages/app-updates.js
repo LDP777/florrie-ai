@@ -5,6 +5,20 @@ export const APP_UPDATES = [
     date: '2026-12-06',
     changes: [
       {
+        id: 'ask-florrie-keyboard',
+        commits: ['70ff0c16b'],
+        title: 'Keep asking when the mic won’t start',
+        description: 'If the mic can’t start, the latest app opens Ask Florrie. Type or use your keyboard mic, check the words and tap send.',
+        to: '/voice', linkLabel: 'Open Ask Florrie',
+      },
+      {
+        id: 'whatsapp-voice-notes',
+        commits: ['70ff0c16b'],
+        title: 'Spot WhatsApp voice notes in Inbox',
+        description: 'New voice notes show up in the chat. Listen in WhatsApp or ask the client to type their message. Florrie leaves the reply to you.',
+        to: '/inbox', linkLabel: 'Open Inbox',
+      },
+      {
         id: 'phone-reminder-receipts',
         commits: ['d66e3728e'],
         title: 'Check whether a reminder arrived',
