@@ -164,7 +164,7 @@ router.get('/status', requireAuth, async (req, res) => {
         whatsapp: !!(b.whatsapp_phone_id || b.twilio_wa_sender),
         instagram: !!(b.instagram_page_id && b.instagram_page_token),
         sms: !!b.sms_enabled,
-        auto_reply: !!b.auto_reply_enabled,
+        auto_reply: replySettings(b).automatic,
         test_receipt: receipt ? { channel: receipt.channel, received_at: receipt.created_at } : receipt,
       },
       clients: {

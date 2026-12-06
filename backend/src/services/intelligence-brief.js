@@ -1,3 +1,4 @@
+import { replySettings } from '../lib/setup-readiness.js';
 import { supabase } from '../config.js';
 import { agentEvidence, EVIDENCE_JOBS, jobEvidence } from '../lib/agent-evidence.js';
 import { businessInsights } from '../lib/business-insights.js';
@@ -22,7 +23,7 @@ export async function buildIntelligenceBrief(owner, db = supabase, now = Date.no
     actions: bounded(db.from('ai_actions').select('id,action_type,outcome,summary,created_at,details')
       .eq('beautician_id', bid).gte('created_at', new Date(now - 7 * 86400000).toISOString()).order('created_at', { ascending: false }).limit(300)),
     jobs: bounded(db.from('job_runs').select('job_name,last_success_at,consecutive_failures').in('job_name', EVIDENCE_JOBS)),
-    owner: bounded(db.from('beauticians').select('voice_profile,voice_profile_updated_at,tone_model,auto_reply_enabled')
+    owner: bounded(db.from('beauticians').select('voice_profile,voice_profile_updated_at,tone_model,auto_reply_enabled,autonomy,client_reminder_prefs')
       .eq('id', bid).single()),
     clients: bounded(db.from('client_intelligence').select('updated_at', { count: 'exact' })
       .eq('beautician_id', bid).order('updated_at', { ascending: false }).limit(1)),
@@ -52,7 +53,7 @@ export async function buildIntelligenceBrief(owner, db = supabase, now = Date.no
     priorities: r.priorities?.data?.cards || [],
     priorities_available: !!r.priorities && !r.priorities.data?.partial,
     unavailable: entries.filter(([, result]) => !result).map(([name]) => name),
-    permissions: { auto_reply_enabled: writing ? writing.auto_reply_enabled === true : null },
+    permissions: { auto_reply_enabled: writing ? replySettings(writing).automatic : null, summary: writing ? replySettings(writing).summary : null },
     learning: {
       available: !!r.owner,
       human_samples: writing ? (profile?.provenance === 'human' ? profile.sample_count || 0 : 0) : null,

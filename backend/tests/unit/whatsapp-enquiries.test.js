@@ -1,3 +1,5 @@
+import { byId, buildUpdate, readSetting } from '../../src/lib/app-settings.js';
+import { replySettings } from '../../src/lib/setup-readiness.js';
 import { describe, it, expect } from 'vitest';
 import {
   privateRequest,
@@ -9,6 +11,15 @@ import { shouldProcessInbound } from '../../src/lib/appointment-message-scenario
 import { correctionVoiceHints, adaptBookingStyle } from '../../src/lib/voice-corrections.js';
 
 describe('WhatsApp enquiry boundaries', () => {
+  it('reports and pauses just WhatsApp without enabling SMS or discarding other choices', () => {
+    const owner = { auto_reply_enabled: false, autonomy: { whatsapp_enquiries: 'new', whatsapp_followup: true } };
+    const setting = byId('auto_reply');
+    expect(readSetting(setting, owner)).toBe(true);
+    expect(replySettings(owner).summary).toContain('SMS replies are off');
+    const patch = buildUpdate(setting, false, owner);
+    expect(patch).toEqual({ autonomy: { whatsapp_enquiries: 'off', whatsapp_followup: true } });
+    expect(replySettings({ ...owner, ...patch }).automatic).toBe(false);
+  });
   it('keeps SMS off even for a cancellation and respects the WhatsApp stop switch', () => {
     const b = { auto_reply_enabled: true, autonomy: { whatsapp_enquiries: 'new' } };
     expect(shouldProcessInbound(b, 'Cancel my booking', 'sms')).toBe(false);

@@ -130,6 +130,7 @@ export const byId = (id) => SETTINGS.find(s => s.id === id) || null;
 /** Read the live value, falling back to the documented default. */
 export function readSetting(setting, beautician) {
   if (!setting || !beautician) return undefined;
+  if (setting.id === 'auto_reply' && ['new', 'off'].includes(beautician.autonomy?.whatsapp_enquiries)) return beautician.autonomy.whatsapp_enquiries === 'new';
   const raw = setting.where.column
     ? beautician[setting.where.column]
     : (beautician[setting.where.json] || {})[setting.where.key];
@@ -190,6 +191,9 @@ export function renderCatalogue() {
  * merges for the same reason.
  */
 export function buildUpdate(setting, value, beautician) {
+  if (setting.id === 'auto_reply' && ['new', 'off'].includes(beautician?.autonomy?.whatsapp_enquiries)) {
+    return { autonomy: { ...beautician.autonomy, whatsapp_enquiries: value ? 'new' : 'off' } };
+  }
   if (setting.where.column) return { [setting.where.column]: value };
   const current = beautician[setting.where.json] || {};
   return { [setting.where.json]: { ...current, [setting.where.key]: value } };

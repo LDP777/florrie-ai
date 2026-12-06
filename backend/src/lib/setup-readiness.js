@@ -43,10 +43,13 @@ export function setupChecklist(status, owner) {
 }
 export function replySettings(owner) {
   const paused = owner.client_reminder_prefs?.paused === true;
-  const automatic = owner.auto_reply_enabled === true;
+  const separate = ['new', 'off'].includes(owner.autonomy?.whatsapp_enquiries);
+  const automatic = separate ? owner.autonomy.whatsapp_enquiries === 'new' : owner.auto_reply_enabled === true;
   const instagram = ['ai', 'redirect', 'off'].includes(owner.instagram_dm_mode) ? owner.instagram_dm_mode : 'off';
   return { paused, automatic, instagram, booking_help: owner.autonomy?.grounded_replies !== false,
-    summary: paused ? 'Messaging is paused in your settings.' : automatic
+    summary: paused ? 'Messaging is paused in your settings.' : separate
+      ? (automatic ? 'WhatsApp replies are on for new enquiries and routine bookings. SMS replies are off.' : 'WhatsApp and SMS enquiry replies are off.')
+      : automatic
       ? 'WhatsApp and SMS new-enquiry replies are enabled. Per-client choices and safety checks still apply.'
       : 'WhatsApp and SMS new-enquiry replies are off. Existing booking requests can still receive help when grounded replies are enabled.' };
 }
