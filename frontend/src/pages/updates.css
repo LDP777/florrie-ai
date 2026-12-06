@@ -87,3 +87,15 @@
   .updates-page .updates-topbar { padding-right: 125px; }
   .updates-changes { padding-inline: 14px; }
 }
+
+.updates-day-count { color: var(--text-secondary, #574a42); font-weight: 500; }
+.updates-fresh {
+  float: right;
+  margin: 1px 0 6px 12px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  color: var(--accent, #92405e);
+  background: var(--accent-soft, #f6e8ed);
+  font-size: 12px;
+  font-weight: 700;
+}

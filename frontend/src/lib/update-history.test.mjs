@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { APP_UPDATES as notes } from '../pages/app-updates.js';
-import { publicHistory, readHistory, findUpdates, historyKey } from './update-history.js';
+import { changesSince, publicHistory, readHistory, findUpdates, historyKey } from './update-history.js';
 
 const feed = publicHistory(notes);
 test('shipped notes have unique IDs, source evidence and destinations this app can open', () => {
@@ -53,4 +53,11 @@ test('same-day additions count as new and search looks through the whole history
   assert.ok(ids('Salon check').includes('salon-check'));
   assert.deepEqual(ids('no such tool zz'), []);
   assert.deepEqual(findUpdates(notes,'   '),notes);
+});
+
+test('new labels cover missed releases and additions on the day already read', () => {
+  const days = [{date:'2026-12-08',changes:[{id:'a'}]}, {date:'2026-12-07',changes:[{id:'b'},{id:'c'}]}];
+  assert.deepEqual([...changesSince(days,null)],['a']);
+  assert.deepEqual([...changesSince(days,'2026-12-07/c')],['a','b']);
+  assert.deepEqual([...changesSince(days,historyKey(days))],[]);
 });

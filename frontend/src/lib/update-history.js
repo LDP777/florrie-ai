@@ -68,3 +68,13 @@ export function findUpdates(releases, query) {
 export function historyKey(releases) {
   return releases[0].date + '/' + releases[0].changes.map(c => c.id).join('/');
 }
+
+// An older app already stores the last date and the IDs visible that day.
+// Show only the latest group on a first visit. Keep same-day additions distinct.
+export function changesSince(releases, seen) {
+  const [date, ...ids] = (seen || '').split('/');
+  const known = new Set(ids);
+  const since = date || releases[0]?.date;
+  return new Set(releases.flatMap(day => day.date < since ? [] :
+    day.changes.filter(c => day.date > since || !known.has(c.id)).map(c => c.id)));
+}

@@ -64,11 +64,19 @@ try {
         const search=page.getByRole('searchbox',{name:'Search updates'});
         const refresh=page.getByRole('button',{name:'Check for new updates'});
         const fit=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'phone width');
-        await page.goto(origin+'/more');
+        await page.goto(origin+'/voice');
+        await page.locator('.fl-release-dot').waitFor();
+        await page.getByRole('button',{name:'More features'}).click();
         await badge.waitFor();
         await more.click();
         await page.getByText('See Instagram usernames in your inbox',{exact:true}).waitFor();
         await page.waitForFunction(()=>localStorage.getItem('florrie.updates.v1'));
+        assert.equal(await page.locator('.updates-fresh').count(),feed.releases[0].changes.length);
+        for(const [q,id] of [['reminder delivery','phone-reminder-receipts'],['microphone','ask-florrie-keyboard'],['WhatsApp voice note','whatsapp-voice-notes'],['encrypted backup recovery','private-file-recovery']]){
+          await search.fill(q);
+          await page.locator('#'+id).waitFor();
+        }
+        await search.fill('');
         assert.equal(await page.locator('.updates-changes article').count(),feed.releases.flatMap(d=>d.changes).length);
         await fit();
         if (output) await page.screenshot({path:join(output,engine+'-'+width+'.png')});
@@ -80,6 +88,7 @@ try {
         await page.locator('#full-training-descriptions a').click();
         await page.waitForURL(origin+'/packages');
         await page.getByRole('heading',{name:'Courses',exact:true}).waitFor();
+        assert.equal(await page.locator('.fl-release-dot').count(),0);
         await page.goto(origin+'/more');
         await more.waitFor();
         assert.equal(await badge.count(),0);
@@ -90,6 +99,8 @@ try {
         await page.getByText('A new salon tool').waitFor();
         await page.getByText(native ? /newer than your app/ : /newer than this tab/).waitFor();
         assert.equal(await page.locator('#future-example a').count(),0);
+        assert.equal(await page.locator('.updates-fresh').count(),1);
+        await page.locator('#future-example .updates-fresh').waitFor();
         await page.waitForFunction(()=>JSON.parse(localStorage.getItem('florrie.updates.v1')).feed.releases[0].changes[0].id==='future-example');
         mode='failed';
         await page.reload();

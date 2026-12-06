@@ -37,6 +37,7 @@ const CalendarView = lazy(() => import('./pages/CalendarView.jsx'));
 const CalendarFull = lazy(() => import('./pages/CalendarFull.jsx'));
 const ValueBreakdown = lazy(() => import('./pages/ValueBreakdown.jsx'));
 const Escalations = lazy(() => import('./pages/Escalations.jsx'));
+const UpdatesDot = lazy(() => import('./components/UpdatesDot.jsx'));
 const ContentAutopilot = lazy(() => import('./pages/ContentAutopilot.jsx'));
 const Content = lazy(() => import('./pages/Content.jsx'));
 const MoneyTracker = lazy(() => import('./pages/MoneyTracker.jsx'));
@@ -760,7 +761,7 @@ function OwnerApp() {
         <ClientPrivacyToggle />
         {location.pathname !== '/calendar/full'
           && !(location.pathname === '/inbox' && location.search.includes('client='))
-          && <FloatingMore current={location.pathname} />}
+          && <FloatingMore current={location.pathname} owner={beautician?.id} />}
       </div>}
       {showNav && <FloatingMic />}
       <CoachNudge />
@@ -1057,7 +1058,7 @@ function FloatingBack({ current }) {
  * Small pill, top-right of the safe-area. Opens /more, where every
  * secondary page is indexed and searchable. Hidden when already on /more.
  */
-function FloatingMore({ current }) {
+function FloatingMore({ current, owner }) {
   const navigate = useNavigate();
   const compact = useScrolledDown(current);
   if (current === '/more') return null;
@@ -1066,6 +1067,7 @@ function FloatingMore({ current }) {
     <button
       onClick={() => navigate('/more')}
       aria-label="More features"
+      aria-describedby={owner && current !== '/updates' ? 'more-release-hint' : undefined}
       style={{ position: 'relative',
         display: 'flex',
         alignItems: 'center',
@@ -1089,6 +1091,7 @@ function FloatingMore({ current }) {
     >
       <Icon name={iconName('apps')} size={18} inline style={{ color: '#92405e' }} />
       {!compact && <span style={{ fontSize: 12, fontWeight: 600, color: '#92405e', letterSpacing: '0.01em' }}>More</span>}
+      {owner && current !== '/updates' && <Suspense fallback={null}><UpdatesDot owner={owner} /></Suspense>}
     </button>
   );
 }

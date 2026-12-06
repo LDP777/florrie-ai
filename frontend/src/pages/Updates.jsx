@@ -10,7 +10,7 @@ import './updates.css';
 
 export default function Updates() {
   const { beautician } = useBeautician();
-  const { releases, status, refresh, newer } = useUpdateHistory(beautician?.id, true);
+  const { releases, status, refresh, newer, newIds } = useUpdateHistory(beautician?.id, true);
   const [query, setQuery] = useState('');
   const [checked, setChecked] = useState(false);
   const search = useRef(null);
@@ -49,9 +49,10 @@ export default function Updates() {
       ? count + (count === 1 ? ' update' : ' updates')
       : 'No matching updates. Try another word or clear your search.'}</p>}
     {visible.map(({ date, changes }) => <section key={date} className="updates-release" aria-labelledby={'release-' + date}>
-      <h2 id={'release-' + date}><time dateTime={date}>{formatDate(date)}</time></h2>
+      <h2 id={'release-' + date}><time dateTime={date}>{formatDate(date)}</time> <span className="updates-day-count">· {changes.length} {changes.length === 1 ? 'update' : 'updates'}</span></h2>
       <div className="updates-changes">
         {changes.map(change => <article key={change.id} id={change.id} aria-labelledby={'title-' + change.id}>
+          {newIds.has(change.id) && <span className="updates-fresh">New</span>}
           <h3 id={'title-' + change.id}>{change.title}</h3>
           <p>{change.description}</p>
           {change.to && <Link to={change.to} aria-describedby={'title-' + change.id}>

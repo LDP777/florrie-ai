@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { APP_UPDATES } from '../pages/app-updates.js';
 import { isNativeApp } from './platform.js';
-import { historyKey, readHistory } from './update-history.js';
+import { changesSince, historyKey, readHistory } from './update-history.js';
 
 const cacheKey = 'florrie.updates.v1';
 const installedKey = historyKey(APP_UPDATES);
@@ -29,6 +29,9 @@ export function useUpdateHistory(owner, reading = false) {
   const [attempt, setAttempt] = useState(0);
   const refresh = useCallback(() => setAttempt(n => n + 1), []);
   const latest = historyKey(releases);
+  // Keep the labels visible during this visit, including a later feed response.
+  const previousVisit = useMemo(() => lastSeen(owner), [owner, reading]);
+  const newIds = useMemo(() => changesSince(releases, previousVisit), [releases, previousVisit]);
 
   useEffect(() => {
     const sync = () => setSeen(lastSeen(owner));
@@ -84,7 +87,7 @@ export function useUpdateHistory(owner, reading = false) {
   }, [attempt]);
 
   return {
-    releases, status, refresh, unread: !!owner && seen !== latest,
+    releases, status, refresh, newIds, unread: !!owner && seen !== latest,
     newer: releases.some(day => day.changes.some(c => !bundledIds.has(c.id))),
   };
 }
