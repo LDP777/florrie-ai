@@ -6,14 +6,14 @@ export const APP_UPDATES = [
     changes: [
       {
         id: 'brief-visit-record',
-        commits: ['a465471bc'],
+        commits: ['a465471bc', '1ac4db853'],
         title: 'Check a visit from Today',
-        description: 'Tap Check visit to see the forms and patch test together. If you have the original test record, add it here and Florrie will check what’s still needed.',
+        description: 'Tap Check visit to see the form, patch test and last tracked phone reminder. Add a test you’ve verified and Florrie checks whether you can send the form.',
         to: '/today', linkLabel: 'Open Today',
       },
       {
         id: 'brief-private-reminders',
-        commits: ['a465471bc'],
+        commits: ['a465471bc', '1ac4db853'],
         title: 'Review several reminders together',
         description: 'In Today’s brief, choose the visits, edit each email and tick who to contact. Florrie checks again before sending each person their private booking link.',
         to: '/today', linkLabel: 'Open Today',
@@ -41,9 +41,9 @@ export const APP_UPDATES = [
       },
       {
         id: 'new-artist-setup',
-        commits: ['a465471bc'],
+        commits: ['a465471bc', '1ac4db853'],
         title: 'Check your booking page before sharing',
-        description: 'New artists can copy hours across days and set deposits and form requirements during setup. Business setup checks the public page and shows what still needs attention.',
+        description: 'Copy hours across days and choose which treatments need a deposit or form. Before you share your booking link, Florrie checks the page and shows you what to fix.',
         to: '/setup', linkLabel: 'Review my setup',
       },
       {
