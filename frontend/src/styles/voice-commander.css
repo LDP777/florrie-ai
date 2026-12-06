@@ -133,7 +133,7 @@
 .fl-command-talk:hover .fl-command-petal { background: var(--accent-dark); }
 .fl-command-talk .fl-command-petal { width: 46px; height: 46px; }
 .fl-command-cancel { border: 0; background: transparent; color: var(--text-secondary); min-height: 44px; font: 500 11px/1.4 var(--font-body); cursor: pointer; }
-.fl-command-text-only { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--text-secondary); min-height: 44px; }
+.fl-command-text-only { border: 0; background: transparent; padding: 0; cursor: pointer; display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--text-secondary); min-height: 44px; }
 .fl-command-stage button:disabled { opacity: .5; cursor: default; }
 .fl-command-stage :is(button, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .fl-command-stage .fl-command-input:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }

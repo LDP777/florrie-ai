@@ -2,7 +2,7 @@ import { captureWhatsAppAppEvents, hasWhatsAppAppEvent } from '../services/whats
 import { Router } from 'express';
 import crypto from 'crypto';
 import { supabase } from '../config.js';
-import { resolveWhatsAppCredentials, tenantWhatsAppEnabled } from '../lib/whatsapp-connection.js';
+import { tenantWhatsAppEnabled } from '../lib/whatsapp-connection.js';
 import { processInboundMessage } from '../services/ai-front-desk.js';
 import { shouldProcessInbound } from '../lib/appointment-message-scenario.js';
 import { applyWhatsAppStatuses } from '../services/delivery-receipts.js';
@@ -16,7 +16,6 @@ import * as Sentry from '@sentry/node';
 import { unsignedWebhookPolicy, reportUnsecuredOnce } from '../lib/unsigned-webhook-policy.js';
 import { getAppSecret, getWhatsAppVerifyToken } from '../lib/env.js';
 import { autoUnarchiveClient } from '../lib/client-archive.js';
-import Anthropic from "../lib/ai-client.js";
 import { authorship } from '../lib/authorship.js';
 import { hasColumn } from '../lib/schema-probe.js';
 import { isSharedSmsNumber, sendWhatsAppText, sendSMS, learnPhoneParentWaba, retryReminderSms } from '../services/notifications.js';
@@ -331,14 +330,9 @@ router.post('/whatsapp', async (req, res) => {
       messageContent = message.text.body;
     } else if (message.type === 'audio') {
       mediaType = 'audio';
-      // Download audio from WhatsApp and transcribe
-      const mimeType = message.audio?.mime_type;
-      try {
-        messageContent = await transcribeWhatsAppAudio(message.audio?.id, mimeType, beautician);
-      } catch (transcriptErr) {
-        logger.warn({ err: transcriptErr, mediaId: message.audio?.id }, 'Voice note transcription failed');
-      }
-      if (!messageContent) messageContent = '[Voice note, transcription unavailable]';
+      // The document API cannot transcribe audio. Keep this visible in Inbox
+      // without downloading the recording or treating it as the client's words.
+      messageContent = '[Voice note. Listen in WhatsApp or ask the client to type their message.]';
     } else if (message.type === 'image') {
       mediaType = 'image';
       messageContent = message.image?.caption || '[Photo]';
@@ -1028,83 +1022,6 @@ async function findBeauticianByBirdNumber(phoneNumber) {
   // the routing column yet (M6). Same exactly-one rule: `phone` has no unique
   // constraint, so two salons sharing one is possible and is not routable.
   return beauticianByRoutingColumn('phone', sanitised);
-}
-
-/**
- * Download a WhatsApp voice note and transcribe it using Claude.
- * Supports multiple audio formats from WhatsApp: ogg, opus, mpeg, amr, aac.
- * WhatsApp media flow: get media URL → download binary → send to Claude.
- *
- * @param {string} mediaId - WhatsApp media ID
- * @param {string} mimeType - MIME type from WhatsApp message payload (e.g., 'audio/ogg')
- * @returns {Promise<string|null>} Transcribed text or null if no transcript
- * @throws {Error} Network or API errors
- */
-async function transcribeWhatsAppAudio(mediaId, mimeType, beautician) {
-  const credentials = await resolveWhatsAppCredentials(beautician?.id, beautician?.whatsapp_phone_id);
-  const waToken = credentials?.token;
-  if (!mediaId || !waToken) return null;
-
-  // Determine audio format with fallback
-  let audioFormat = 'audio/ogg'; // default fallback
-
-  // Supported WhatsApp audio formats
-  const supportedFormats = ['audio/ogg', 'audio/opus', 'audio/mpeg', 'audio/amr', 'audio/aac'];
-
-  if (mimeType && supportedFormats.includes(mimeType)) {
-    audioFormat = mimeType;
-  } else if (mimeType) {
-    // Unknown format — log and use fallback
-    logger.warn({ mediaId, receivedMimeType: mimeType }, 'Unsupported audio format, falling back to audio/ogg');
-    audioFormat = 'audio/ogg';
-  }
-
-  logger.debug({ mediaId, audioFormat }, 'Detected audio format');
-
-  // Step 1: Get the download URL from Meta
-  const metaRes = await fetch(`https://graph.facebook.com/v21.0/${mediaId}`, {
-    headers: { 'Authorization': `Bearer ${waToken}` },
-  });
-  if (!metaRes.ok) throw new Error('Failed to get media URL');
-  const { url: mediaUrl } = await metaRes.json();
-
-  // Step 2: Download the audio binary
-  const audioRes = await fetch(mediaUrl, {
-    headers: { 'Authorization': `Bearer ${waToken}` },
-  });
-  if (!audioRes.ok) throw new Error('Failed to download audio');
-  const audioBuffer = Buffer.from(await audioRes.arrayBuffer());
-
-  // Step 3: Transcribe using Claude (supports audio input)
-  const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-  const response = await anthropic.messages.create({
-    model: 'claude-sonnet-4-20250514',
-    max_tokens: 1000,
-    messages: [{
-      role: 'user',
-      content: [
-        {
-          type: 'document',
-          source: {
-            type: 'base64',
-            media_type: audioFormat,
-            data: audioBuffer.toString('base64'),
-          },
-        },
-        {
-          type: 'text',
-          text: 'Transcribe this voice note. Return only the transcription text, nothing else. If the audio is unclear, do your best to transcribe what you can hear.',
-        },
-      ],
-    }],
-  }, { beauticianId: beautician.id });
-
-  const transcript = response.content[0]?.text?.trim();
-  if (transcript) {
-    logger.info({ mediaId, audioFormat, length: transcript.length }, 'Voice note transcribed');
-    return transcript;
-  }
-  return null;
 }
 
 export default router;

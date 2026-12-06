@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
 const fake = { rpc: vi.fn() };
-  async function loadRouter() {
+  async function loadRouter({ from, push = async () => true } = {}) {
     vi.resetModules();
     const processed = [];
     vi.doMock('../../src/lib/logger.js', () => ({ default: { info() {}, warn() {}, error() {}, debug() {}, fatal() {} } }));
@@ -10,12 +10,12 @@ const fake = { rpc: vi.fn() };
         maybeSingle: async () => ({ data: null, error: null }),
         single: async () => ({ data: null, error: null }),
         then: (r) => Promise.resolve({ data: [], error: null }).then(r) };
-      const supabase = { from: () => b, rpc: fake.rpc };
+      const supabase = { from: from || (() => b), rpc: fake.rpc };
       return { supabase, supabaseAnon: supabase, supabaseAdmin: supabase };
     });
     vi.doMock('../../src/services/ai-front-desk.js', () => ({ processInboundMessage: async (...a) => { processed.push(a); return { handled: false }; } }));
     vi.doMock('../../src/services/delivery-receipts.js', () => ({ applyWhatsAppStatuses: async () => true }));
-    vi.doMock('../../src/services/push-notifications.js', () => ({ pushMessagesWaiting: async () => true }));
+    vi.doMock('../../src/services/push-notifications.js', () => ({ pushMessagesWaiting: push }));
     vi.doMock('../../src/lib/client-archive.js', () => ({ autoUnarchiveClient: async () => true }));
     vi.doMock('../../src/middleware/auth.js', () => ({ requireAuth: (_q, _s, next) => next() }));
     vi.doMock('../../src/lib/env.js', () => ({ getAppSecret: () => process.env.WHATSAPP_APP_SECRET, getWhatsAppVerifyToken: () => 'verify-me' }));
@@ -85,4 +85,46 @@ it('keeps uninstall retryable if the receiving app identity is not configured',a
   vi.stubEnv('WHATSAPP_APP_ID','');vi.stubEnv('META_APP_ID','');
   const {router}=await loadRouter();const out=await run(router,'post','/whatsapp',req(uninstall()));
   expect(out.status).toBe(503);expect(out.sent).toBeNull();expect(fake.rpc).not.toHaveBeenCalled();
+});
+
+
+it('keeps incoming voice notes in the right inbox without fetching audio or sending a reply', async () => {
+  const rows = {
+    whatsapp_connections: { beautician_id: 'salon' },
+    beauticians: { id: 'salon', whatsapp_auto_reply: true },
+    clients: { id: 'client', first_name: 'Example' },
+    messages: { id: 'message' },
+  };
+  const inserted = [];
+  const from = table => {
+    const result = { data: rows[table] || null, error: null };
+    const q = {
+      select: () => q, eq: () => q, is: () => q, update: () => q,
+      insert: row => { inserted.push([table, row]); return q; },
+      single: async () => result, maybeSingle: async () => result,
+      then: resolve => Promise.resolve(result).then(resolve),
+    };
+    return q;
+  };
+  const push = vi.fn(async () => true);
+  const network = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected network request'));
+  try {
+    const { router, processed } = await loadRouter({ from, push });
+    const value = {
+      metadata: { phone_number_id: '123' },
+      messages: [{ id: 'wamid.example', from: '447700900000', type: 'audio', audio: { id: 'private-recording', mime_type: 'audio/ogg' } }],
+    };
+    const out = await run(router, 'post', '/whatsapp', req({
+      object: 'whatsapp_business_account', entry: [{ id: '900', changes: [{ field: 'messages', value }] }],
+    }));
+    expect(out.sent).toBe(200);
+    expect(inserted).toEqual([['messages', expect.objectContaining({
+      beautician_id: 'salon', client_id: 'client', direction: 'inbound', channel: 'whatsapp',
+      ai_handled: false, media_type: 'audio', media_url: null, content: expect.stringContaining('Listen in WhatsApp'),
+    })]]);
+    expect(JSON.stringify(inserted)).not.toContain('private-recording');
+    expect(push).toHaveBeenCalledWith('salon', 'whatsapp');
+    expect(processed).toEqual([]);
+    expect(network).not.toHaveBeenCalled();
+  } finally { network.mockRestore(); }
 });

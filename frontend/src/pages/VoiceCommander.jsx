@@ -396,12 +396,7 @@ function TaskResult({ task, onDraft, disabled }) {
 const SpeechRecognition = typeof window !== 'undefined'
   ? (window.SpeechRecognition || window.webkitSpeechRecognition)
   : null;
-// Inside the native iOS/Android app the "browser settings" advice is wrong;
-// the mic toggle lives in the OS Settings app under Florrie.
-const IS_NATIVE_APP = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
-const MIC_DENIED_MSG = IS_NATIVE_APP
-  ? 'Mic access is off. Enable it in Settings, Florrie, Microphone. Or type your message instead.'
-  : 'Microphone access denied. Check your browser settings, or type your message instead.';
+const keyboardHint = 'Tap the message box. Type or use your keyboard mic, check the words, then tap send.';
 export default function VoiceCommander() {
   const aiPermission = useAiPermission();
   const { hidden } = useClientPrivacy();
@@ -507,10 +502,28 @@ export default function VoiceCommander() {
   useEffect(() => {
     if (historyOwner && historyOwner === beautician?.id) saveVoiceHistory(historyStorage, historyOwner, messages);
   }, [messages, historyOwner, beautician?.id]);
+  function offerKeyboard(denied = false) {
+    setMicStarting(false);
+    setIsRecording(false);
+    setInterimTranscript('');
+    // A temporary startup failure can be retried without leaving the page.
+    if (denied || !SpeechRecognition) setSpeechSupported(false);
+    setDraftHint((denied ? 'Mic access is off. ' : SpeechRecognition ? 'Voice couldn’t start. ' : '') + keyboardHint);
+    // iOS may require a fresh tap before showing the system keyboard.
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }
+
+  useEffect(() => {
+    const fallback = location.state?.keyboardFallback;
+    if (!fallback || bLoading || !beautician?.id || historyOwner !== beautician.id) return;
+    if (!hidden) offerKeyboard(fallback === 'denied');
+    navigate(location.pathname, { replace: true, state: { ...location.state, keyboardFallback: null, autoListen: false } });
+  }, [location.key, location.state, hidden, bLoading, beautician?.id, historyOwner]);
+
   // Consume each deliberate hold once, including another hold on this page.
   // Clearing the route flag also prevents Back/Forward replaying a recording.
   useEffect(() => {
-    if (location.state?.autoListen !== true || autoListenedRef.current === location.key || bLoading || !beautician?.id || historyOwner !== beautician.id) return;
+    if (location.state?.keyboardFallback || location.state?.autoListen !== true || autoListenedRef.current === location.key || bLoading || !beautician?.id || historyOwner !== beautician.id) return;
     // Cancel before starting if this mount is discarded (including StrictMode's
     // development remount), instead of consuming a hold and aborting its mic.
     const timer = setTimeout(() => {
@@ -542,7 +555,10 @@ export default function VoiceCommander() {
       inputRef.current?.focus();
       return;
     }
-    const recognition = new SpeechRecognition();
+    let recognition;
+    try { recognition = new SpeechRecognition(); }
+    catch (error) { offerKeyboard(error?.name === 'NotAllowedError'); return; }
+    setDraftHint('');
     recognition.lang = 'en-GB';
     recognition.interimResults = true;
     recognition.continuous = false;
@@ -584,13 +600,10 @@ export default function VoiceCommander() {
       logger.error('Speech recognition error:', event.error);
       setIsRecording(false);
       setInterimTranscript('');
-      if (event.error === 'not-allowed') {
-        addSystemMessage(MIC_DENIED_MSG);
-        setSpeechSupported(false);
-      } else if (event.error === 'no-speech') {
+      if (event.error === 'no-speech') {
         addSystemMessage("I didn't catch that. Try again or type your message.");
       } else if (event.error !== 'aborted') {
-        addSystemMessage("Voice lost its connection. Try again or type your message.");
+        offerKeyboard(['not-allowed','service-not-allowed'].includes(event.error));
       }
     };
     recognition.onend = () => {
@@ -607,7 +620,7 @@ export default function VoiceCommander() {
       recognitionRef.current = null;
       setMicStarting(false);
       setIsRecording(false);
-      addSystemMessage(error.name === 'NotAllowedError' ? MIC_DENIED_MSG : "Voice couldn't start. Try again or type your message.");
+      offerKeyboard(error?.name === 'NotAllowedError');
     }
   }
   function stopRecording() {
@@ -824,7 +837,8 @@ export default function VoiceCommander() {
                   onClick={() => { if (!voiceEnabled) setVoiceEnabled(true); handleRecord(); }}>
                   <span className="fl-command-petal"><FloriePetal size={29} white /></span>
                 </button>
-              ) : <span className="fl-command-text-only">Type to ask<Icon name="edit" size={17} /></span>}
+              ) : <button type="button" className="fl-command-text-only" disabled={busy} aria-label="Type or dictate a request"
+                onClick={() => { setDraftHint(keyboardHint); inputRef.current?.focus(); }}>Type to ask<Icon name="edit" size={17} /></button>}
             </div>
           </div>
         </form>
@@ -948,8 +962,8 @@ export default function VoiceCommander() {
       </div>}
       <p className="fl-command-hint" role="status">
         {hidden ? 'Show client details to use voice or send a request.' : isRecording ? 'Listening. Tap the wave to stop.' : isProcessing ? 'Thinking it through…'
-          : speechSupported ? voiceEnabled ? 'Tap the flower to speak. Tap + to explore.' : 'Voice is optional. You can always type to Florrie.'
-          : 'Type above to ask Florrie. Voice is unavailable in this browser.'}
+          : draftHint ? '' : speechSupported ? voiceEnabled ? 'Tap the flower to speak. Tap + to explore.' : 'Voice is optional. You can always type to Florrie.'
+          : 'Type above or use the microphone on your keyboard.'}
       </p>
       </section>
     </div>

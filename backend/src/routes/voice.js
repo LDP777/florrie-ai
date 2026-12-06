@@ -3,10 +3,10 @@ import { requireAiPermission, sendAiPermissionError } from '../lib/ai-permission
  * Voice Commander Route — thin layer over the voice orchestrator.
  *
  * POST /api/voice/command
- *   Body: { text?: string, audio_base64?: string, mime_type?: string }
+ *   Body: { text: string } or { task_id: string }
  *   Response: { transcript, reply, actions, status }
  *
- * The orchestrator handles all logic: transcription, tool-calling, execution.
+ * The device supplies text. The orchestrator handles the command and tools.
  * This file is intentionally minimal.
  */
 import { Router } from 'express';
@@ -20,7 +20,12 @@ import { supabase } from '../config.js';
 const router = Router();
 
 router.post('/command', requireAuth, requireAiPermission, async (req, res) => {
-  const { audio_base64, text, mime_type, task_id } = req.body || {};
+  const { audio_base64, text, task_id } = req.body || {};
+  // Older builds can still try the recording fallback. Never forward the bytes.
+  if (audio_base64) return res.status(422).json({
+    code: 'VOICE_TEXT_REQUIRED',
+    error: 'Open Ask Florrie. Type your request or use the microphone on your keyboard, then tap send.',
+  });
 
   if (task_id != null) {
     if (typeof task_id !== 'string' || !Object.hasOwn(COMMANDER_TASKS, task_id)) return res.status(400).json({ error: 'Unknown Commander task' });
@@ -34,8 +39,8 @@ router.post('/command', requireAuth, requireAiPermission, async (req, res) => {
     }
   }
 
-  if (!audio_base64 && !text) {
-    return res.status(400).json({ error: 'Either audio_base64 or text is required' });
+  if (typeof text !== 'string' || !text.trim()) {
+    return res.status(400).json({ error: 'Enter a request for Florrie.' });
   }
 
   if (!process.env.ANTHROPIC_API_KEY) {
@@ -44,9 +49,7 @@ router.post('/command', requireAuth, requireAiPermission, async (req, res) => {
 
   try {
     const result = await processVoiceCommand({
-      audioBase64: audio_base64 || null,
-      text: text || null,
-      mimeType: mime_type || 'audio/webm',
+      text,
       beautician: req.beautician,
       supabase,
     });

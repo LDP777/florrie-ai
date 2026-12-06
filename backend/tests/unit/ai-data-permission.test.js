@@ -88,11 +88,24 @@ it('keeps all backend provider imports behind the permission wrapper',()=>{
 });
 
 
+it('checks the salon’s permission even on an old audio request',async()=>{
+ const res=await fetch(origin+'/api/voice/command',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer owner'},body:JSON.stringify({audio_base64:'test-audio'})});
+ expect(res.status).toBe(403);
+ expect(await res.json()).toMatchObject({code:'AI_PERMISSION_REQUIRED'});
+ expect(fixture.calls).toHaveLength(0);
+});
+
+it.each([{audio_base64:'test-audio'}, {audio_base64:'test-audio',text:'Book a client'}, {audio_base64:'test-audio',task_id:'anything'}])('rejects legacy recordings before any provider or tool call',async body=>{
+ allow();
+ const res=await fetch(origin+'/api/voice/command',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer owner'},body:JSON.stringify(body)});
+ expect(res.status).toBe(422);
+ expect(await res.json()).toMatchObject({code:'VOICE_TEXT_REQUIRED',error:expect.stringContaining('keyboard')});
+ expect(fixture.calls).toHaveLength(0);
+});
+
 describe.each(['AI_PERMISSION_REQUIRED', 'AI_PERMISSION_UNAVAILABLE'])('%s reaches the owner after a mid-command permission change', code => {
  it.each([
-  ['audio transcription', {audio_base64:'test-audio'}, 2, 0],
   ['first command call', {text:'Check my diary'}, 2, 0],
-  ['command after transcription', {audio_base64:'test-audio'}, 3, 1],
   ['next tool round', {text:'Change my settings'}, 3, 1],
  ])('preserves the permission response during %s', async (stage, body, failAtRead, providerCalls) => {
   allow();fixture.failAtRead=failAtRead;fixture.failureCode=code;

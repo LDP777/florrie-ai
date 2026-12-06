@@ -8,46 +8,16 @@ import { API_BASE } from '../lib/config.js';
 import logger from '../lib/logger.js';
 import Icon, { iconName } from './ui/Icon';
 
-/**
- * FloatingMic, Day 5 of the 2026-05-28 refactor sprint.
- *
- * A small mauve mic button sitting bottom-right, above the 3-tab nav. Tap
- * once for a quick command (up to 12s). Long-press to keep recording
- * until release. Result drops into a transient confirmation card the
- * salon owner can accept, tweak, or dismiss.
- *
- * Hidden on the Inbox conversation view so it can't sit on top of the
- * reply composer, and hidden whenever a modal / bottom sheet / dialog is
- * open so it never floats over the price editor, daily brief, or the New
- * Appointment sheet.
- *
- * Two transports:
- *   1. Web Speech API where available (Chrome / Edge / desktop Safari 16+).
- *      Free, low-latency, no backend round-trip for transcription.
- *   2. MediaRecorder fallback for Safari iOS and Firefox. Records WebM/MP4,
- *      base64-encodes it, posts to /api/voice/command which uses Claude to
- *      transcribe and act.
- */
-
+// Speech recognition supplies text. On devices without it, open the same
+// editable Commander input used for typing or keyboard dictation.
 const SpeechRecognition = typeof window !== 'undefined'
   ? (window.SpeechRecognition || window.webkitSpeechRecognition)
   : null;
 
-// Hard recording cap. Kept short so a tap can never leave the mic stuck
-// "on" for half a minute if silence detection misfires (common in iOS
-// WKWebView, where Web Speech is unavailable and we fall back to a recorder
-// that never auto-stops).
+// Limit how long a tap can leave recognition listening in silence.
 const MAX_TAP_SECONDS = 12;
 const LONG_PRESS_MS = 350;
 
-// Inside the native app, "allow access" means the OS Settings app, not the browser.
-const IS_NATIVE_APP = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
-const MIC_DENIED_MSG = IS_NATIVE_APP
-  ? 'Mic access is off. Enable it in Settings, Florrie, Microphone.'
-  : 'Mic blocked. Allow access and try again.';
-
-// Hide the mic on routes where it would block the UI. The Inbox conversation
-// view shows a reply composer at the bottom; the mic would sit on top of it.
 function shouldHide(pathname) {
   if (!pathname) return false;
   // Inbox conversation: ?client=... is set as a search param, but pathname stays /inbox.
@@ -129,8 +99,9 @@ function getToken() {
 export default function FloatingMic() {
   const aiPermission = useAiPermission();
   const { hidden } = useClientPrivacy();
-  const privacyRef = useRef(hidden);
-  privacyRef.current = hidden;
+  const allowedRef = useRef(false);
+  const generation = useRef(0);
+  const finishingRef = useRef(false);
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -143,17 +114,15 @@ export default function FloatingMic() {
   const [voiceOn, setVoiceOn] = useState(isVoiceEnabled());
 
   const recognitionRef = useRef(null);
-  const mediaRecorderRef = useRef(null);
-  const audioChunksRef = useRef([]);
   const longPressTimerRef = useRef(null);
   const isLongPressRef = useRef(false);
-  const stoppedAutomaticallyRef = useRef(false);
   const stopTimeoutRef = useRef(null);
 
   // Hide on inbox thread view too. The conversation route is /inbox?client=…
   const isInboxThread = location.pathname === '/inbox' && /[?&]client=/.test(location.search || '');
   const hide = hidden || shouldHide(location.pathname) || isInboxThread;
-  useEffect(() => { if (hidden) { hardReset(); setResult(null); } }, [hidden]);
+  const allowed = !hide && !modalOpen && voiceOn && (!aiPermission || aiPermission.permission?.granted === true);
+  allowedRef.current = allowed;
 
   // Voice button is opt-in. Keep it in sync with the Settings toggle live so
   // switching it on/off never needs an app reload.
@@ -193,236 +162,121 @@ export default function FloatingMic() {
     };
   }, []);
 
-  // Belt-and-braces: if a modal opens mid-recording, tear voice down so it
-  // can't keep running invisibly behind the sheet.
+  // Leaving a page or withdrawing access invalidates delayed speech events
+  // and pending session lookups. Never surface a previous request on return.
   useEffect(() => {
-    if (modalOpen) hardReset();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modalOpen]);
-
-  // Clean up timers + active streams when unmounting or hiding.
-  useEffect(() => {
+    setResult(null);
+    setError(null);
+    setProcessing(false);
+    const onVisibility = () => {
+      if (document.hidden) hardReset();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      generation.current++;
       hardReset();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [allowed, location.key]);
 
   // Fully tear down any in-flight recording and clear every transient state
   // flag. Safe to call from anywhere, any number of times.
-  function hardReset() {
-    if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
-    if (stopTimeoutRef.current) { clearTimeout(stopTimeoutRef.current); stopTimeoutRef.current = null; }
-    isLongPressRef.current = false;
-    stoppedAutomaticallyRef.current = true;
-    stopRecognition();
-    stopMediaRecorder();
+  function clearRecognition() {
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    finishingRef.current = false;
+    if (stopTimeoutRef.current) clearTimeout(stopTimeoutRef.current);
+    stopTimeoutRef.current = null;
     setRecording(false);
     setInterim('');
+    return rec;
   }
 
-  // ---- Web Speech API path (fast, transcription is free in-browser) ----
+  function hardReset() {
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = null;
+    isLongPressRef.current = false;
+    const rec = clearRecognition();
+    try { rec?.abort(); } catch {}
+  }
+
+  function openKeyboard(denied = false) {
+    // Never put a partial utterance in navigation history or send it as a command.
+    hardReset();
+    setError(null);
+    setResult(null);
+    if (allowedRef.current) navigate('/voice', { state: { keyboardFallback: denied ? 'denied' : 'unavailable' } });
+  }
+
+  function finishRecognition() {
+    const rec = recognitionRef.current;
+    if (!rec || finishingRef.current) return;
+    finishingRef.current = true;
+    // stop() can still return a final transcript. abort() would discard it.
+    clearTimeout(stopTimeoutRef.current);
+    stopTimeoutRef.current = setTimeout(() => {
+      if (recognitionRef.current === rec) openKeyboard();
+    }, 3500);
+    try { rec.stop(); } catch { openKeyboard(); }
+  }
+
   function startRecognition({ continuous }) {
-    if (!SpeechRecognition) return false;
-    let rec;
+    if (!allowedRef.current) return;
+    if (!SpeechRecognition) return openKeyboard();
     try {
-      rec = new SpeechRecognition();
+      const rec = new SpeechRecognition();
       rec.lang = 'en-GB';
       rec.interimResults = true;
       rec.continuous = continuous;
       rec.maxAlternatives = 1;
-      stoppedAutomaticallyRef.current = false;
-      rec.onstart = () => { setRecording(true); setInterim(''); setError(null); };
-      rec.onresult = (event) => {
-        let interimText = '';
-        let finalText = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const t = event.results[i][0].transcript;
-          if (event.results[i].isFinal) finalText += t;
-          else interimText += t;
-        }
-        if (finalText) {
-          setInterim('');
-          submitCommand(finalText.trim());
-          stoppedAutomaticallyRef.current = true;
+      let finalText = '';
+      const current = () => recognitionRef.current === rec && allowedRef.current;
+      const complete = () => {
+        if (!current()) return;
+        clearRecognition();
+        if (finalText) submitCommand(finalText);
+        else setError("I didn’t catch that. Try again.");
+      };
+      rec.onresult = event => {
+        if (!current()) return;
+        const results = Array.from(event.results);
+        finalText = results.filter(r => r.isFinal).map(r => r[0].transcript).join(' ').trim();
+        setInterim(results.map(r => r[0].transcript).join(' ').trim());
+        if (!continuous && finalText) {
+          complete();
           try { rec.stop(); } catch {}
-        } else {
-          setInterim(interimText);
         }
       };
-      rec.onerror = (event) => {
-        if (event.error === 'no-speech') {
-          setError("Didn't catch that. Try again.");
-        } else if (event.error === 'not-allowed') {
-          setError(MIC_DENIED_MSG);
-        } else {
-          logger.error('Speech recognition error:', event.error);
-          setError("Mic didn't work. Try again.");
-        }
-        // Always clear any lingering recording / interim state.
-        if (stopTimeoutRef.current) { clearTimeout(stopTimeoutRef.current); stopTimeoutRef.current = null; }
-        recognitionRef.current = null;
-        setRecording(false);
-        setInterim('');
+      rec.onerror = event => {
+        if (!current()) return;
+        if (event.error === 'aborted') { clearRecognition(); return; }
+        if (event.error === 'no-speech') { clearRecognition(); setError("I didn’t catch that. Try again."); return; }
+        openKeyboard(['not-allowed','service-not-allowed'].includes(event.error));
       };
-      rec.onend = () => {
-        if (stopTimeoutRef.current) { clearTimeout(stopTimeoutRef.current); stopTimeoutRef.current = null; }
-        recognitionRef.current = null;
-        setRecording(false);
-        setInterim('');
-      };
+      rec.onend = complete;
       recognitionRef.current = rec;
-      rec.start();
-      // Hard cap, even continuous mode stops after MAX_TAP_SECONDS.
-      stopTimeoutRef.current = setTimeout(() => {
-        stoppedAutomaticallyRef.current = true;
-        stopRecognition();
-        // If onend never fires (some WebViews), force the state clear.
-        setRecording(false);
-        setInterim('');
-      }, MAX_TAP_SECONDS * 1000);
-      return true;
-    } catch (err) {
-      // Engine threw (frequent in iOS WKWebView). Never leave a hanging
-      // recording or interim state behind; signal failure so the caller can
-      // fall back to MediaRecorder.
-      logger.error('startRecognition failed:', err);
-      try { rec?.stop(); } catch {}
-      recognitionRef.current = null;
-      setRecording(false);
-      setInterim('');
-      return false;
-    }
-  }
-
-  function stopRecognition() {
-    try { recognitionRef.current?.stop(); } catch {}
-    try { recognitionRef.current?.abort?.(); } catch {}
-    recognitionRef.current = null;
-  }
-
-  // ---- MediaRecorder fallback (Safari iOS) ----
-  async function startMediaRecorder({ continuous }) {
-    if (privacyRef.current) return;
-    let stream;
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setError('Voice not supported on this browser. Type your command instead.');
-        setRecording(false);
-        setInterim('');
-        return false;
-      }
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (privacyRef.current) { stream.getTracks().forEach(track => track.stop()); return false; }
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
-        ? 'audio/webm'
-        : MediaRecorder.isTypeSupported('audio/mp4')
-          ? 'audio/mp4'
-          : '';
-      const mr = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-      audioChunksRef.current = [];
-      mr.ondataavailable = (ev) => { if (ev.data?.size) audioChunksRef.current.push(ev.data); };
-      mr.onstop = async () => {
-        // Release the mic immediately.
-        try { stream.getTracks().forEach(t => t.stop()); } catch {}
-        if (stopTimeoutRef.current) { clearTimeout(stopTimeoutRef.current); stopTimeoutRef.current = null; }
-        mediaRecorderRef.current = null;
-        setRecording(false);
-        setInterim('');
-        const blob = new Blob(audioChunksRef.current, { type: mr.mimeType || 'audio/webm' });
-        audioChunksRef.current = [];
-        if (blob.size === 0) return;
-        await submitAudio(blob, mr.mimeType || 'audio/webm');
-      };
-      mr.onerror = (ev) => {
-        logger.error('MediaRecorder error:', ev);
-        if (stopTimeoutRef.current) { clearTimeout(stopTimeoutRef.current); stopTimeoutRef.current = null; }
-        mediaRecorderRef.current = null;
-        setRecording(false);
-        setInterim('');
-        setError("Mic didn't work. Try again.");
-        try { stream.getTracks().forEach(t => t.stop()); } catch {}
-      };
-      mediaRecorderRef.current = mr;
-      mr.start();
       setRecording(true);
-      setError(null);
-      // Hard cap.
-      stopTimeoutRef.current = setTimeout(() => {
-        stoppedAutomaticallyRef.current = true;
-        stopMediaRecorder();
-      }, MAX_TAP_SECONDS * 1000);
-      return true;
-    } catch (err) {
-      logger.error('startMediaRecorder failed:', err);
-      try { stream?.getTracks().forEach(t => t.stop()); } catch {}
-      mediaRecorderRef.current = null;
-      setRecording(false);
       setInterim('');
-      if (err?.name === 'NotAllowedError') {
-        setError(MIC_DENIED_MSG);
-      } else {
-        setError('Voice not available. Type your command instead.');
-      }
-      return false;
-    }
-  }
-
-  function stopMediaRecorder() {
-    try {
-      const mr = mediaRecorderRef.current;
-      if (mr && mr.state !== 'inactive') mr.stop();
-    } catch {}
-    // onstop clears the ref + state; if it never fires, this still drops the ref.
-    mediaRecorderRef.current = null;
-  }
-
-  async function submitAudio(blob, mimeType) {
-    if (privacyRef.current) return;
-    setProcessing(true);
-    try {
-      const base64 = await blobToBase64(blob);
-      const token = (await supabase?.auth.getSession())?.data?.session?.access_token || getToken();
-      if (!token) {
-        setError("You're not signed in. Sign in to use voice.");
-        return;
-      }
-      if (privacyRef.current) return;
-      const res = await fetch(`${API_BASE}/api/voice/command`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ audio_base64: base64, mime_type: mimeType }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        setError(err.error || "Voice didn't go through. Try again.");
-        return;
-      }
-      const data = await res.json();
-      setResult({
-        transcript: data.transcript || '',
-        reply: data.reply || 'Done.',
-        actions: data.actions || [],
-      });
-    } catch (err) {
-      logger.error('submitAudio failed:', err);
-      setError("Voice didn't go through. Try again.");
-    } finally {
-      setProcessing(false);
+      setError(null);
+      stopTimeoutRef.current = setTimeout(finishRecognition, MAX_TAP_SECONDS * 1000);
+      rec.start();
+    } catch (error) {
+      openKeyboard(error?.name === 'NotAllowedError');
     }
   }
 
   async function submitCommand(text) {
-    if (privacyRef.current) return;
-    if (!text) return;
+    const request = generation.current;
+    const current = () => allowedRef.current && generation.current === request;
+    if (!current() || !text) return;
     setProcessing(true);
     try {
       const token = (await supabase?.auth.getSession())?.data?.session?.access_token || getToken();
+      if (!current()) return;
       if (!token) {
         setError("You're not signed in. Sign in to use voice.");
         return;
       }
-      if (privacyRef.current) return;
       const res = await fetch(`${API_BASE}/api/voice/command`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -430,78 +284,62 @@ export default function FloatingMic() {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
+        if (!current()) return;
         setError(err.error || "Voice didn't go through. Try again.");
         return;
       }
       const data = await res.json();
+      if (!current()) return;
       setResult({
         transcript: text,
         reply: data.reply || 'Done.',
         actions: data.actions || [],
       });
     } catch (err) {
+      if (!current()) return;
       logger.error('submitCommand failed:', err);
       setError("Voice didn't go through. Try again.");
     } finally {
-      setProcessing(false);
+      if (current()) setProcessing(false);
     }
   }
 
   // ---- Press handlers ----
   function beginPress(e) {
     e.preventDefault();
+    if (processing || recognitionRef.current || !e.isPrimary) return;
     if (aiPermission && !aiPermission.permission?.granted) { aiPermission.review(); return; }
-    if (processing) return;
-    // A tap while already recording is a stop, handled in endPress. Don't arm
-    // a fresh long-press in that case.
-    if (recording) return;
     isLongPressRef.current = false;
     longPressTimerRef.current = setTimeout(() => {
+      longPressTimerRef.current = null;
       isLongPressRef.current = true;
-      // Long-press: start continuous recording, release to stop.
-      if (!startRecognition({ continuous: true })) {
-        startMediaRecorder({ continuous: true });
-      }
+      startRecognition({ continuous: true });
     }, LONG_PRESS_MS);
   }
 
-  function endPress() {
-    if (aiPermission && !aiPermission.permission?.granted) { aiPermission.review(); return; }
-    if (longPressTimerRef.current) {
-      clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-    if (isLongPressRef.current) {
-      // Long-press release: stop and submit.
-      stoppedAutomaticallyRef.current = true;
-      if (recognitionRef.current) stopRecognition();
-      else stopMediaRecorder();
+  function endPress(e) {
+    if (!e.isPrimary || processing || hidden) return;
+    if (isLongPressRef.current || recognitionRef.current) {
       isLongPressRef.current = false;
+      finishRecognition();
       return;
     }
-    // Tap while recording reliably stops and clears, whichever transport is live.
-    if (recording || recognitionRef.current || mediaRecorderRef.current) {
-      stoppedAutomaticallyRef.current = true;
-      if (recognitionRef.current) stopRecognition();
-      else stopMediaRecorder();
-      // Force-clear in case the engine's onend / onstop never fires.
-      if (stopTimeoutRef.current) { clearTimeout(stopTimeoutRef.current); stopTimeoutRef.current = null; }
-      setRecording(false);
-      setInterim('');
-      return;
-    }
-    // Fresh tap: start a single short recording. Web Speech ends on its own
-    // when it detects silence; MediaRecorder uses the hard cap.
-    if (!startRecognition({ continuous: false })) {
-      startMediaRecorder({ continuous: false });
-    }
+    if (longPressTimerRef.current === null) return;
+    clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = null;
+    if (aiPermission && !aiPermission.permission?.granted) return;
+    startRecognition({ continuous: false });
+  }
+
+  function keyboardPress(e) {
+    if (e.detail !== 0 || processing || hidden) return;
+    if (aiPermission && !aiPermission.permission?.granted) { aiPermission.review(); return; }
+    if (recognitionRef.current) finishRecognition();
+    else startRecognition({ continuous: false });
   }
 
   function cancelPress() {
-    if (longPressTimerRef.current) {
-      clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
+    if (longPressTimerRef.current || isLongPressRef.current) hardReset();
   }
 
   // ---- Result card actions ----
@@ -556,7 +394,8 @@ export default function FloatingMic() {
       {/* Mic button */}
       <button
         type="button"
-        aria-label={recording ? 'Stop recording' : 'Tap to speak, hold to dictate'}
+        aria-label={recording ? 'Stop recording' : SpeechRecognition ? 'Tap to speak, hold to dictate' : 'Type or dictate a request'}
+        onClick={keyboardPress}
         onPointerDown={beginPress}
         onPointerUp={endPress}
         onPointerLeave={cancelPress}
@@ -580,20 +419,6 @@ export default function FloatingMic() {
       </button>
     </>
   );
-}
-
-function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = reader.result;
-      // strip "data:audio/webm;base64,"
-      const base64 = String(dataUrl).split(',')[1] || '';
-      resolve(base64);
-    };
-    reader.onerror = () => reject(new Error('Could not read audio'));
-    reader.readAsDataURL(blob);
-  });
 }
 
 const S = {

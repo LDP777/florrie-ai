@@ -43,42 +43,14 @@ const MAX_TOOL_ROUNDS = 5; // Safety limit on agentic loops
 /**
  * Process a voice command end-to-end.
  *
- * @param {string|null} audioBase64 - raw audio as base64 (null if text input)
- * @param {string|null} text - direct text input (null if audio)
- * @param {string|null} mimeType - audio MIME type if audio provided
+ * @param {string} text - typed or dictated request
  * @param {object} beautician - authenticated beautician record
  * @param {object} supabase - supabase client
- * @returns {{ transcript, reply, actions, status }}
  */
-export async function processVoiceCommand({ audioBase64, text, mimeType, beautician, supabase }) {
+export async function processVoiceCommand({ text, beautician, supabase }) {
   const anthropic = new Anthropic();
   const today = new Date().toISOString().slice(0, 10);
-
-  let transcript = text;
-
-  if (audioBase64) {
-    try {
-      const transcriptResp = await anthropic.messages.create({
-        model: 'claude-haiku-4-5-20251001',
-        max_tokens: 200,
-        messages: [{
-          role: 'user',
-          content: [
-            {
-              type: 'document',
-              source: { type: 'base64', media_type: mimeType || 'audio/webm', data: audioBase64 },
-            },
-            { type: 'text', text: 'Transcribe this audio exactly. Return only the transcription, no other text.' },
-          ],
-        }],
-      }, { beauticianId: beautician.id });
-      transcript = transcriptResp.content[0]?.text?.trim() || '';
-    } catch (err) {
-    if (err?.code?.startsWith('AI_PERMISSION_')) throw err;
-      logger.error({ err }, 'Audio transcription failed');
-      throw new Error('Could not transcribe the audio. Try again or type the command.');
-    }
-  }
+  const transcript = text;
 
   if (!transcript) {
     return { transcript: '', reply: "I didn't catch that. Try speaking again.", actions: [], status: 'empty' };
