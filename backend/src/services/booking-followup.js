@@ -1,12 +1,14 @@
 import { billabilityEnforced, isBillable } from '../lib/billable.js';
-import { unsuitableReply } from '../lib/whatsapp-enquiries.js';
+import { instagramTurnCurrent } from '../lib/instagram-turn.js';
+import { sendTrackedInstagram } from './tracked-instagram.js';
+import { enquiriesEnabled, recipientId, unsuitableReply } from '../lib/message-enquiries.js';
 import { adaptBookingStyle } from '../lib/voice-corrections.js';
 import { supabase } from '../config.js';
 import { assertAiPermission } from '../lib/ai-permission.js';
 import { offerKey } from '../lib/booking-interpretation.js';
 import { nowInSalonWall } from '../lib/free-slots.js';
 import { refreshUnansweredOffer } from './conversational-booking.js';
-import { sendWhatsAppText } from './notifications.js';
+import { sendInstagramDM, sendWhatsAppText } from './notifications.js';
 import { pushEscalation } from './push-notifications.js';
 import logger from '../lib/logger.js';
 
@@ -15,10 +17,7 @@ const checked = ({ data, error }) => {
   if (error || data == null) throw new Error('Could not verify booking follow-up');
   return data;
 };
-const enabled = (b) =>
-  b?.autonomy?.whatsapp_enquiries === 'new' &&
-  b.autonomy.whatsapp_followup === true &&
-  !b.client_reminder_prefs?.paused;
+const enabled = (b, channel) => enquiriesEnabled(b, channel) && b.autonomy[channel + '_followup'] === true;
 const thread = (q, s) => q.eq('beautician_id', s.beautician_id).eq('client_id', s.client_id);
 
 export function dueOffer(state, messages, now, localHour) {
@@ -33,9 +32,9 @@ export function dueOffer(state, messages, now, localHour) {
   )
     return false;
   const [last] = messages;
-  const inbound = messages.find((m) => m.direction === 'inbound' && m.channel === 'whatsapp');
+  const inbound = messages.find((m) => m.direction === 'inbound' && m.channel === last?.channel);
   return (
-    last?.channel === 'whatsapp' &&
+    ['instagram', 'whatsapp'].includes(last?.channel) &&
     last.direction === 'outbound' &&
     last.authored_by === 'ai' &&
     last.ai_handled === true &&
@@ -53,20 +52,20 @@ export function dueOffer(state, messages, now, localHour) {
   );
 }
 
-async function eligible(s, db) {
+async function eligible(s, db, pendingId = null) {
   const now = Date.now();
-  const [owner, recipient, messages, bookings] = (
+  const [owner, recipient, recent, bookings, holds] = (
     await Promise.all([
       db
         .from('beauticians')
         .select(
-          'id,subscription_status,trial_ends_at,autonomy,client_reminder_prefs,tone_model,working_hours,timezone,booking_policy',
+          'id,subscription_status,trial_ends_at,autonomy,instagram_dm_mode,instagram_page_token,client_reminder_prefs,tone_model,working_hours,timezone,booking_policy',
         )
         .eq('id', s.beautician_id)
         .single(),
       db
         .from('clients')
-        .select('first_name,whatsapp_id,blocked_at,messaging_autonomy,marketing_opted_out_at')
+        .select('id,first_name,instagram_id,whatsapp_id,blocked_at,messaging_autonomy,marketing_opted_out_at')
         .eq('id', s.client_id)
         .eq('beautician_id', s.beautician_id)
         .single(),
@@ -74,7 +73,7 @@ async function eligible(s, db) {
         db
           .from('messages')
           .select(
-            'id,channel,direction,authored_by,ai_handled,digital_employee,template_name,send_status,created_at,escalated,resolved,escalated_reason',
+            'id,external_message_id,channel,direction,authored_by,ai_handled,digital_employee,template_name,send_status,created_at,escalated,resolved,escalated_reason',
           ),
         s,
       )
@@ -85,12 +84,17 @@ async function eligible(s, db) {
         .in('status', ['pending', 'confirmed'])
         .gte('starts_at', new Date(now - 24 * hour).toISOString())
         .limit(1),
+      thread(db.from('messages').select('id,channel'), s).eq('escalated', true).eq('resolved', false).limit(100),
     ])
   ).map(checked);
+  const messages = recent.filter((m) => m.id !== pendingId);
+  const channel = messages[0]?.channel;
   if (
-    !enabled(owner) ||
+    !enabled(owner, channel) ||
+    holds.length >= 100 ||
+    holds.some((m) => ['whatsapp', 'instagram'].includes(m.channel)) ||
     (billabilityEnforced() && !isBillable(owner)) ||
-    !recipient.whatsapp_id ||
+    !recipientId(recipient, channel) ||
     recipient.blocked_at ||
     recipient.marketing_opted_out_at ||
     ['just_me', 'drafts'].includes(recipient.messaging_autonomy) ||
@@ -102,14 +106,30 @@ async function eligible(s, db) {
   // times after the first follow-up has fallen outside the 24-hour window.
   const previous = checked(
     await thread(db.from('messages').select('id'), s)
-      .eq('channel', 'whatsapp')
       .eq('escalated_reason', 'booking_followup')
       .gte('created_at', s.created_at)
-      .limit(1),
+      .limit(2),
   );
-  if (previous.length) return null;
+  if (previous.some((m) => m.id !== pendingId)) return null;
   const wall = nowInSalonWall(owner.timezone || 'Europe/London');
-  return dueOffer(s, messages, now, wall.getUTCHours()) ? { owner, recipient, wall, last: messages[0].id } : null;
+  return dueOffer(s, messages, now, wall.getUTCHours())
+    ? {
+        owner: { ...owner, id: s.beautician_id },
+        recipient: { ...recipient, id: s.client_id },
+        channel,
+        wall,
+        last: messages[0].id,
+        instagram:
+          channel === 'instagram'
+            ? {
+                token: owner.instagram_page_token,
+                recipient: recipient.instagram_id,
+                expected: messages[0].external_message_id,
+                seen: new Set(messages.map((m) => m.external_message_id).filter(Boolean)),
+              }
+            : null,
+      }
+    : null;
 }
 
 export async function followUp(
@@ -118,12 +138,18 @@ export async function followUp(
     db = supabase,
     prepare = refreshUnansweredOffer,
     send = sendWhatsAppText,
+    sendInstagram = sendInstagramDM,
     permission = assertAiPermission,
     alert = pushEscalation,
   } = {},
 ) {
   const before = await eligible(s, db);
   if (!before) return false;
+  const sameThread = (next) =>
+    next &&
+    next.channel === before.channel &&
+    next.last === before.last &&
+    recipientId(next.recipient, next.channel) === recipientId(before.recipient, before.channel);
   await permission(s.beautician_id);
   const menu = checked(
     await db
@@ -137,20 +163,18 @@ export async function followUp(
   if (!offer) return false;
   offer.body = adaptBookingStyle(offer.body, before.owner.tone_model);
   const current = await eligible(s, db);
-  if (!current || current.last !== before.last || current.recipient.whatsapp_id !== before.recipient.whatsapp_id)
+  if (!sameThread(current) || (current.instagram && !(await instagramTurnCurrent(current.instagram))))
     return false;
   // Claim once before delivery, including ambiguous provider timeouts. Concurrent
   // workers and replies that changed the menu lose this conditional update.
   const stamp = new Date().toISOString();
   const won = checked(
     await thread(
-      db
-        .from('booking_conversations')
-        .update({
-          offered: offer.offered,
-          updated_at: stamp,
-          expires_at: new Date(Date.now() + 24 * hour).toISOString(),
-        }),
+      db.from('booking_conversations').update({
+        offered: offer.offered,
+        updated_at: stamp,
+        expires_at: new Date(Date.now() + 24 * hour).toISOString(),
+      }),
       s,
     )
       .eq('id', s.id)
@@ -162,14 +186,32 @@ export async function followUp(
   if (!won.length) return false;
   try {
     const final = await eligible(s, db);
-    if (
-      !final ||
-      final.last !== before.last ||
-      final.recipient.whatsapp_id !== before.recipient.whatsapp_id ||
-      unsuitableReply(offer.body, final.owner.tone_model)
-    )
-      return false;
+    if (!sameThread(final) || unsuitableReply(offer.body, final.owner.tone_model)) return false;
     await permission(s.beautician_id);
+    if (final.channel === 'instagram') {
+      const accepted = await sendTrackedInstagram({
+        db,
+        owner: final.owner,
+        client: final.recipient,
+        body: offer.body,
+        send: sendInstagram,
+        fields: {
+          ai_intent: 'booking_request',
+          template_name: offerKey({ ...s, offered: offer.offered }),
+          escalated_reason: 'booking_followup',
+        },
+        canSend: async (id) => {
+          const latest = await eligible(s, db, id);
+          return (
+            sameThread(latest) &&
+            latest.owner.instagram_page_token === final.owner.instagram_page_token &&
+            instagramTurnCurrent(latest.instagram)
+          );
+        },
+      });
+      if (!accepted) throw new Error('Instagram follow-up could not be verified');
+      return true;
+    }
     const receipt = await send({
       beauticianId: s.beautician_id,
       to: current.recipient.whatsapp_id,
@@ -203,20 +245,22 @@ export async function followUp(
     await alert(
       s.beautician_id,
       current.recipient.first_name || 'Client',
-      'Please check this booking. I could not verify the WhatsApp follow-up.',
+      'Please check this booking. I could not verify the booking follow-up.',
     );
     throw error;
   }
 }
 
-export async function runWhatsAppFollowups() {
+export async function runBookingFollowups() {
   const now = Date.now();
-  const owners = checked(
-    await supabase
-      .from('beauticians')
-      .select('id')
-      .contains('autonomy', { whatsapp_enquiries: 'new', whatsapp_followup: true }),
-  );
+  const owners = (
+    await Promise.all(
+      [
+        { whatsapp_enquiries: 'new', whatsapp_followup: true },
+        { instagram_enquiries: true, instagram_followup: true },
+      ].map((filter) => supabase.from('beauticians').select('id').contains('autonomy', filter)),
+    )
+  ).flatMap(checked);
   if (!owners.length) return { sent: 0 };
   const states = checked(
     await supabase
@@ -237,9 +281,9 @@ export async function runWhatsAppFollowups() {
       if (await followUp(state)) sent++;
     } catch {
       failed++;
-      logger.warn({ owner: state.beautician_id }, 'WhatsApp booking follow-up could not be verified');
+      logger.warn({ owner: state.beautician_id }, 'Booking follow-up could not be verified');
     }
   }
-  if (failed) throw new Error('Some WhatsApp booking follow-ups need review');
+  if (failed) throw new Error('Some booking follow-ups need review');
   return { sent };
 }

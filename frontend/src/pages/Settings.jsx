@@ -1742,7 +1742,17 @@ export default function Settings({ onLogout }) {
                 the point where it is switched on. This is also the state a Meta
                 reviewer's test DM hits: their message gets an automatic reply
                 before the account owner has typed anything. */}
-            {(beautician.instagram_dm_mode || 'off') === 'ai' && (
+            {beautician.autonomy?.instagram_enquiries && ['ai','reply'].includes(beautician.instagram_dm_mode) ? (
+              <div style={{ marginBottom: 16 }}>
+                <p style={styles.cardDesc}>Florrie answers new enquiries and helps returning clients book in Instagram. When she sees your reply, she leaves the conversation with you. Choose Me in a chat to keep it yours. Questions about a story or photo come to you.</p>
+                <div style={styles.toggleRow}>
+                  <span style={styles.toggleLabel}>Follow up once on Instagram</span>
+                  <AutonomyToggle label="Follow up once on Instagram" on={beautician.autonomy.instagram_followup === true}
+                    onToggle={() => saveProfile({ autonomy: { ...beautician.autonomy, instagram_followup: !beautician.autonomy.instagram_followup } })} />
+                </div>
+                <p style={styles.cardDesc}>After 18 hours without an answer, Florrie checks the times again. She only follows up in the original chat, between 9am and 6pm, while replies are still allowed.</p>
+              </div>
+            ) : (beautician.instagram_dm_mode || 'off') === 'ai' && (
               <div style={{ marginBottom: 16, padding: '12px 14px', borderRadius: 10, background: 'var(--warning-bg, #FAF0DC)' }}>
                 <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', margin: 0, lineHeight: 1.5 }}>
                   {beautician.instagram_page_id

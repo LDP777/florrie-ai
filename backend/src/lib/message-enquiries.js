@@ -5,6 +5,21 @@ import { hasExplicitBookingRequest } from './booking-request.js';
 
 export const scopedWhatsApp = (owner) => ['new', 'off'].includes(owner?.autonomy?.whatsapp_enquiries);
 
+export const scopedInstagram = (owner) => owner?.autonomy?.instagram_enquiries === true;
+
+export function enquiriesEnabled(owner, channel) {
+  if (owner?.client_reminder_prefs?.paused) return false;
+  if (channel === 'instagram')
+    return (
+      scopedInstagram(owner) && ['ai', 'reply'].includes(owner.instagram_dm_mode) && !!owner.instagram_page_token
+    );
+  return channel === 'whatsapp' && owner?.autonomy?.whatsapp_enquiries === 'new';
+}
+
+export function recipientId(client, channel) {
+  return channel === 'instagram' ? client?.instagram_id : channel === 'whatsapp' ? client?.whatsapp_id : null;
+}
+
 export function identityQuestion(message, name) {
   const text = String(message)
     .toLowerCase()
@@ -18,9 +33,15 @@ export function identityQuestion(message, name) {
       text,
     ) ||
     (!!name &&
-      ['is this ', 'are you ', 'is this really ', 'is this actually ', 'are you really ', 'am i speaking to ', 'am i talking to '].some(
-        (p) => text === p + name.trim().toLowerCase(),
-      ))
+      [
+        'is this ',
+        'are you ',
+        'is this really ',
+        'is this actually ',
+        'are you really ',
+        'am i speaking to ',
+        'am i talking to ',
+      ].some((p) => text === p + name.trim().toLowerCase()))
   );
 }
 

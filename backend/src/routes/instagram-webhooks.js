@@ -19,7 +19,8 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import { supabase } from '../config.js';
 import { processInboundMessage } from '../services/ai-front-desk.js';
-import { pushMessagesWaiting } from '../services/push-notifications.js';
+import { scopedInstagram, privateRequest } from '../lib/message-enquiries.js';
+import { pushEscalation, pushMessagesWaiting } from '../services/push-notifications.js';
 import { classifyInboundMessage, looksLikeKnownClient } from '../lib/junk-classifier.js';
 import logger from '../lib/logger.js';
 import { unsignedWebhookPolicy, reportUnsecuredOnce } from '../lib/unsigned-webhook-policy.js';
@@ -642,6 +643,19 @@ async function processInstagramDM(beautician, senderId, messageText, messageId, 
   // frontend/src/pages/Settings.jsx shows the same default so the screen and
   // the server agree about what is switched on.
   const dmMode = beautician.instagram_dm_mode || 'off';
+  const shared = scopedInstagram(beautician) && ['ai','reply'].includes(dmMode);
+  // The primary key also covers concurrent redeliveries of the same Meta DM.
+  // Include the salon so two accounts can never share a message.
+  let inboundId;
+  if (shared && messageId) {
+    const digest = crypto.createHash('sha256').update(JSON.stringify(['instagram',beautician.id,messageId])).digest();
+    digest[6] = (digest[6] & 15) | 128;
+    digest[8] = (digest[8] & 63) | 128;
+    inboundId = digest.subarray(0,16).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+    const prior = await supabase.from('messages').select('id').eq('beautician_id',beautician.id)
+      .eq('channel','instagram').eq('external_message_id',messageId).limit(1);
+    if (prior.data?.length) return;
+  }
 
   // Find client by Instagram sender ID.
   //
@@ -731,6 +745,7 @@ async function processInstagramDM(beautician, senderId, messageText, messageId, 
   const { data: storedMessage, error: storeErr } = await supabase
     .from('messages')
     .insert({
+      ...(inboundId ? { id: inboundId } : {}),
       beautician_id: beautician.id,
       client_id: client?.id,
       channel: 'instagram',
@@ -748,6 +763,7 @@ async function processInstagramDM(beautician, senderId, messageText, messageId, 
     .select()
     .single();
 
+  if (inboundId && storeErr?.code === '23505') return;
   if (storeErr) {
     // Also swallowed until 31 August 2026. A failed insert here means the DM
     // is gone: no row, no thread, nothing to escalate later. It has to be
@@ -764,7 +780,7 @@ async function processInstagramDM(beautician, senderId, messageText, messageId, 
 
   // Non-invasive nudge: "You have Instagram messages waiting for you"
   // (throttled to at most one per 15 min inside the helper). Fire-and-forget.
-  pushMessagesWaiting(beautician.id, 'instagram').catch(() => {});
+  if (!shared) pushMessagesWaiting(beautician.id, 'instagram').catch(() => {});
 
   // STOP, BEFORE THE MODE BRANCH, BECAUSE TWO OF THE THREE MODES END HERE.
   //
@@ -803,6 +819,20 @@ async function processInstagramDM(beautician, senderId, messageText, messageId, 
     return;
   }
 
+  if (shared && storedMessage?.id && (story || media || !messageId)) {
+    const review = needsStoryReview || !!privateRequest(messageText, beautician.first_name) ||
+      !!(media && ['image','audio','video','attachment','file'].includes(media.media_type)) ||
+      (!story && !!messageText.trim()) || !messageId;
+    if (review) {
+      if (!needsStoryReview) await supabase.from('messages').update({
+        escalated: true, escalated_reason: story ? 'story_context:unavailable' : 'instagram_needs_owner',
+      }).eq('id',storedMessage.id).eq('beautician_id',beautician.id);
+      await pushEscalation(beautician.id, client?.first_name || 'A client', messageText.trim() || media?.label || 'Instagram message');
+    } else {
+      pushMessagesWaiting(beautician.id, 'instagram').catch(() => {});
+    }
+    return;
+  }
   if (story) {
     logger.info({ beauticianId: beautician.id, senderId, mode: dmMode, needsReview: needsStoryReview },
       'Instagram story reply stored; story content unavailable, no automatic reply');
@@ -919,6 +949,7 @@ async function processInstagramDM(beautician, senderId, messageText, messageId, 
   if ((dmMode === 'ai' || dmMode === 'reply') && storedMessage?.id) {
     try {
       const result = await processInboundMessage(storedMessage.id, beautician, client, messageText, 'instagram');
+      if (shared && result?.quiet) pushMessagesWaiting(beautician.id, 'instagram').catch(() => {});
       logger.info({ handled: result?.handled, intent: result?.intent, client: client?.first_name || senderId }, 'Front Desk answered Instagram DM');
     } catch (err) {
       logger.error({ err, messageId }, 'AI Front Desk failed on Instagram DM');

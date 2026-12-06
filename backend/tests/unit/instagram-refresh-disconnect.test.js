@@ -27,7 +27,8 @@ it.each([null,'replacement-token'])('does not restore a disconnected or replaced
   expect(result).toMatchObject({refreshed:0,skipped:1,failed:0});expect(state.clientReads).toBe(0);
 });
 it('refreshes and backfills a connection that still matches',async()=>{
-  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({access_token:'fresh-token'})})));
+  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({access_token:'fresh-token',expires_in:86400})})));
   const result=await refreshInstagramTokens();
+  expect(Date.parse(state.profile.instagram_token_expires_at)).toBeGreaterThan(Date.now()+86000000);
   expect(state.profile.instagram_page_token).toBe('fresh-token');expect(result.refreshed).toBe(1);expect(state.clientReads).toBe(1);
 });

@@ -45,6 +45,7 @@ function builder(table) {
   };
   return q;
 }
+vi.mock('../../src/lib/instagram-turn.js', () => ({ instagramTurnCurrent: async args => fixture.providerCheck ? fixture.providerCheck(args) : true }));
 vi.mock('../../src/config.js', () => ({ supabase: { from: builder } }));
 vi.mock('@anthropic-ai/sdk', () => ({ default: class {
   constructor() { this.messages = { create: async request => {
@@ -66,7 +67,7 @@ vi.mock('../../src/lib/schema-probe.js', () => ({ hasColumn: async () => true })
 vi.mock('../../src/lib/inbound-budget.js', () => ({ inboundBudget: () => ({ allowed: true }) }));
 vi.mock('../../src/lib/outbound-guard.js', () => ({ clientAutonomyOverride: async () => fixture.override, guardedSend: async ({ send }) => { if (send) await send(); return { decision: 'allow', sent: true }; }, classifyTier: () => 'service' }));
 vi.mock('../../src/services/notifications.js', () => {
-  const send = async args => { fixture.delivered.push(args); return true; };
+  const send = async args => { fixture.delivered.push(args); return args.singleAttempt ? {message_id:'ig-receipt'} : true; };
   return { notifyBookingConfirmed: send, sendMessage: send, sendInstagramDM: send, sendWhatsAppText: send, sendSMS: send };
 });
 vi.mock('../../src/services/push-notifications.js', () => ({ pushEscalation: async (...args) => { fixture.pushes.push({ kind: 'escalation', args }); return true; }, pushTeamUpdate: async () => true, pushAtTheDoor: async (...args) => { fixture.pushes.push({ kind: 'arrival', args }); return true; } }));
@@ -101,6 +102,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW);
   __setAuthorshipAvailable(true);
   fixture.db = { clients: [{ ...client }], treatments: structuredClone(treatments), messages: [], booking_conversations: [] };
+  fixture.providerCheck = null;
   fixture.writes = []; fixture.delivered = []; fixture.modelCalls = []; fixture.reads = [];
   fixture.override = 'florrie'; fixture.intent = 'general_question'; fixture.participation = null; fixture.confidence = 0.95; fixture.pushes = []; fixture.onWriter = null; fixture.writerResponse = null; fixture.failConversationReads = false; fixture.bookingHook = null;
   fixture.slots = ['14:00', '16:30', '17:30'].map(time => ({ date: '2026-10-05', time, iso: `2026-10-05T${time}:00.000Z` }));
@@ -478,7 +480,7 @@ describe('unanswered WhatsApp offers', () => {
   async function arrange() {
     vi.setSystemTime(now);
     const { offerKey } = await import('../../src/lib/booking-interpretation.js');
-    const { followUp } = await import('../../src/services/whatsapp-followup.js');
+    const { followUp } = await import('../../src/services/booking-followup.js');
     const s = { id:'state',beautician_id:owner.id,client_id:client.id,step:'awaiting_pick',treatment_id:'lamination',
       offered:[{date:'2026-10-04',time:'10:00',iso:'2026-10-04T10:00:00.000Z'}],created_at:ago(20),updated_at:ago(19),expires_at:ago(-4) };
     fixture.db.beauticians = [{ ...owner,autonomy:{whatsapp_enquiries:'new',whatsapp_followup:true} }];
@@ -490,6 +492,23 @@ describe('unanswered WhatsApp offers', () => {
     const run = () => followUp(s,{db:{from:builder},permission:async()=>true,send});
     return {run,send,offerKey,s};
   }
+  it('follows up once in Instagram even when the contact also has WhatsApp', async () => {
+    const {s,offerKey} = await arrange();
+    const {followUp} = await import('../../src/services/booking-followup.js');
+    Object.assign(fixture.db.beauticians[0],{instagram_dm_mode:'ai',instagram_page_token:'test',
+      autonomy:{whatsapp_enquiries:'off',instagram_enquiries:true,instagram_followup:true}});
+    fixture.db.messages.forEach(m => { m.channel='instagram'; });
+    const send = vi.fn();
+    const sendInstagram = vi.fn(async () => ({message_id:'followup-id'}));
+    const run = () => followUp(s,{db:{from:builder},permission:async()=>true,send,sendInstagram});
+    expect(await run()).toBe(true);
+    expect(await run()).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(sendInstagram).toHaveBeenCalledTimes(1);
+    expect(sendInstagram.mock.calls[0][0]).toMatchObject({recipientId:client.instagram_id,singleAttempt:true});
+    expect(fixture.db.messages.at(-1)).toMatchObject({channel:'instagram',authored_by:'ai',send_status:'sent',
+      external_message_id:'followup-id',template_name:offerKey(fixture.db.booking_conversations[0])});
+  });
   it('replaces a lost time, remembers the new choices and lets only one worker send', async () => {
     const {run,send,offerKey} = await arrange();
     await Promise.all([run(),run()]);
@@ -510,11 +529,91 @@ describe('unanswered WhatsApp offers', () => {
     if (reason==='too soon') db.messages[1].created_at=ago(17);
     if (reason==='already followed up') db.messages[1].escalated_reason='booking_followup';
     if (reason==='night') {
-      const { dueOffer } = await import('../../src/services/whatsapp-followup.js');
+      const { dueOffer } = await import('../../src/services/booking-followup.js');
       expect(dueOffer(db.booking_conversations[0],db.messages.slice().reverse(),now,23)).toBe(false);
       return;
     }
     expect(await run()).toBe(false);
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('Shared enquiry rules for native Instagram conversations', () => {
+  let salon;
+  beforeEach(() => {
+    salon = {...owner,instagram_dm_mode:'ai',instagram_page_token:'test',autonomy:{instagram_enquiries:true,whatsapp_enquiries:'off'}};
+    fixture.db.beauticians=[salon];
+  });
+  it('answers in the DM and records its receipt as AI while WhatsApp is off', async () => {
+    expect((await receive('Is this Mara?',salon)).handled).toBe(true);
+    expect(fixture.delivered[0]).toMatchObject({recipientId:client.instagram_id,singleAttempt:true,text:'I’m Mara’s AI assistant xx'});
+    expect(fixture.db.messages.at(-1)).toMatchObject({authored_by:'ai',send_status:'sent',external_message_id:'ig-receipt'});
+  });
+  it.each(['Mara','I’m unhappy with my brows','Can I have a discount?','My eyes are sore, can I book Friday?'])('silently hands over %s', async text => {
+    await receive(text,salon);
+    expect(storedInbound().escalated).toBe(true);
+    expect(fixture.pushes[0].args[2]).toBe(text);
+    expect(fixture.delivered).toEqual([]);
+    expect(bookingWrites()).toEqual([]);
+  });
+  it('keeps a native conversation with the owner and leaves birthday thanks alone', async () => {
+    fixture.db.messages.push(row('manual','Happy birthday xx',{direction:'outbound',authored_by:'human',created_at:'2026-10-01T20:59:00Z'}));
+    expectQuietWithoutSideEffects(await receive(BIRTHDAY_THANKS,salon));
+  });
+  it.each(['owner','off','me','moved'])('stops if the thread changes during booking work (%s)',async reason=>{
+    const text='Can I book a brow lamination?';
+    fixture.intent='booking_request';fixture.participation={decision:'service',evidence:text};
+    fixture.bookingHook=async ({context})=>{
+      if(reason==='owner')fixture.db.messages.push(row('native','I can sort that',{direction:'outbound',authored_by:'human'}));
+      if(reason==='off')salon.instagram_dm_mode='off';
+      if(reason==='me')fixture.db.clients[0].messaging_autonomy='just_me';
+      if(reason==='moved')fixture.db.clients[0].instagram_id='other';
+      expect(await context.beforeReserve()).toBe(false);
+      return {handOver:true};
+    };
+    await receive(text,salon);
+    expect(storedInbound().escalated_reason).toBe('answer_or_booking_unverified');
+    expect(fixture.delivered).toEqual([]);
+  });
+  it('holds when Instagram already has a newer reply that the local webhook has missed',async()=>{
+    const text='Can I book a brow lamination?';
+    fixture.intent='booking_request';fixture.participation={decision:'service',evidence:text};
+    fixture.providerCheck=vi.fn(async()=>false);
+    fixture.db.messages.push(row('answer',text,{external_message_id:'native-inbound'}));
+    await processInboundMessage('answer',salon,client,text,'instagram');
+    expect(fixture.providerCheck).toHaveBeenCalledWith(expect.objectContaining({expected:'native-inbound',recipient:client.instagram_id}));
+    expect(storedInbound().escalated).toBe(true);
+    expect(fixture.delivered).toEqual([]);
+    expect(bookingWrites()).toEqual([]);
+  });
+  it('never takes a time offered in the other chat', async () => {
+    fixture.db.messages.push(row('offer','Monday?',{channel:'whatsapp',direction:'outbound',authored_by:'ai',ai_intent:'booking_request'}));
+    await receive('Monday please',salon);
+    expect(storedInbound().escalated_reason).toBe('active_other_chat');
+    expect(fixture.delivered).toEqual([]);
+    expect(bookingWrites()).toEqual([]);
+  });
+  it('recognises an established Instagram chat even without linked visits', async () => {
+    for (const day of ['01','05']) fixture.db.messages.push(row(day,'Lovely to see you',{direction:'outbound',authored_by:'human',created_at:'2026-09-'+day+'T10:00:00Z'}));
+    const text='How much is brow lamination?';
+    fixture.intent='price_enquiry';fixture.participation={decision:'service',evidence:text};
+    await receive(text,salon);
+    expect(storedInbound().escalated_reason).toBe('regular_non_booking');
+    expect(fixture.delivered).toEqual([]);
+  });
+  it('records AI authorship before an echo can arrive and never retries uncertain delivery',async()=>{
+    const {sendTrackedInstagram}=await import('../../src/services/tracked-instagram.js');
+    const send=vi.fn(async()=>{throw new Error('timeout');});
+    const canSend=vi.fn(async()=>true);
+    expect(await sendTrackedInstagram({db:{from:builder},owner:salon,client,body:'Test',send,canSend})).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(fixture.db.messages.at(-1)).toMatchObject({authored_by:'ai',ai_handled:false,send_status:'failed'});
+    expect(fixture.writes.find(w=>w.action==='insert').payload).toMatchObject({authored_by:'ai',send_status:'sending'});
+  });
+  it('keeps an unresolved Instagram escalation with the owner',async()=>{
+    fixture.db.messages.push(row('hold','Need a person',{escalated:true,resolved:false}));
+    await receive('Is this Mara?',salon);
+    expect(storedInbound().escalated_reason).toBe('open_handoff');
+    expect(fixture.delivered).toEqual([]);
   });
 });

@@ -80,7 +80,7 @@ export function planAppointmentChange({ message, classification, context, beauti
 
 // A message never starts the cancellation or the payment. The management
 // page checks the current booking and quotes the policy when they confirm.
-export function whatsAppChangePlan({ intent, context, beautician, now = Date.now() }) {
+export function selfServiceChangePlan({ intent, context, beautician, now = Date.now() }) {
   const rows = context.clientUpcoming || [];
   const current = wallNow(now, beautician.timezone);
   const future = rows.filter(a => Date.parse(a.starts_at) > current);

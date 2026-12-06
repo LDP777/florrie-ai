@@ -230,6 +230,7 @@ vi.mock('../../src/lib/logger.js', () => {
  * whole point of the first test.
  */
 const sends = [];
+const urgent = [];
 const ownersAtSend = [];
 const learning = vi.hoisted(() => vi.fn());
 const modelRequests = vi.hoisted(() => []);
@@ -244,7 +245,7 @@ vi.mock('../../src/services/notifications.js', () => ({
 }));
 vi.mock('../../src/services/push-notifications.js', () => ({
   pushMessagesWaiting: async () => true,
-  pushEscalation: async () => true,
+  pushEscalation: async (...args) => { urgent.push(args); return true; },
   pushTeamUpdate: async () => true,
   pushAtTheDoor: async () => ({ channel: 'push' }),
 }));
@@ -808,6 +809,17 @@ describe('a DM that is not words is still a DM', () => {
 describe('Instagram story questions preserve their unavailable context', () => {
   const question = 'When is December dates out!! Need to book in asap xx';
   const story = { id: '17912345678901234', url: 'https://lookaside.fbsbx.com/story.jpg' };
+  it('alerts once with the actual story question, ignoring a redelivery and a heart', async () => {
+    urgent.length=0;
+    seedSalon({instagram_dm_mode:'ai',autonomy:{instagram_enquiries:true}});seedWhatsAppClient();
+    const payload=dm({mid:'story-shared',text:question,reply_to:{story}});
+    await postWebhook(payload);
+    await postWebhook(payload);
+    await postWebhook(dm({mid:'heart',text:'❤️',reply_to:{story}}));
+    expect(urgent.map(args=>args[2])).toEqual([question]);
+    expect(db.messages).toHaveLength(2);
+    expect(sends).toEqual([]);
+  });
   it.each(['ai', 'reply', 'redirect'])('holds a story question for review in %s mode without a guessed answer or redirect', async mode => {
     seedSalon({ instagram_dm_mode: mode }); seedWhatsAppClient();
     expect(await postWebhook(dm({ mid: `story-${mode}`, text: question, reply_to: { story } }))).toBe(200);

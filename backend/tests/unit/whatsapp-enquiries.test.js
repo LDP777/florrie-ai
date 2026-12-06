@@ -6,7 +6,7 @@ import {
   ownerStillHandling,
   laminationPrice,
   unsuitableReply,
-} from '../../src/lib/whatsapp-enquiries.js';
+} from '../../src/lib/message-enquiries.js';
 import { shouldProcessInbound } from '../../src/lib/appointment-message-scenario.js';
 import { correctionVoiceHints, adaptBookingStyle } from '../../src/lib/voice-corrections.js';
 

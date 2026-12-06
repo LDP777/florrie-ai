@@ -39,7 +39,11 @@ export async function refreshInstagramTokens() {
       if (res.ok && d.access_token) {
         const { data: saved, error: upErr } = await supabase
           .from('beauticians')
-          .update({ instagram_page_token: d.access_token })
+          .update({
+            instagram_page_token: d.access_token,
+            ...(Number.isFinite(d.expires_in) && d.expires_in > 0
+              ? { instagram_token_expires_at: new Date(Date.now() + d.expires_in * 1000).toISOString() } : {}),
+          })
           .eq('id', b.id)
           // A refresh in flight must not restore a disconnected/replaced token.
           .eq('instagram_page_token', b.instagram_page_token).select('id');

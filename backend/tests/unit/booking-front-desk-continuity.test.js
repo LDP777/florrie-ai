@@ -44,6 +44,7 @@ function builder(table) {
   };
   return q;
 }
+vi.mock('../../src/lib/instagram-turn.js', () => ({ instagramTurnCurrent: async () => true }));
 vi.mock('../../src/config.js', () => ({ supabase: { from: builder } }));
 vi.mock('@anthropic-ai/sdk', () => ({ default: class {
   constructor() { this.messages = { create: async request => {
@@ -70,7 +71,7 @@ vi.mock('../../src/lib/schema-probe.js', () => ({ hasColumn: async () => true })
 vi.mock('../../src/lib/inbound-budget.js', () => ({ inboundBudget: () => ({ allowed: true }) }));
 vi.mock('../../src/lib/outbound-guard.js', () => ({ clientAutonomyOverride: async () => fixture.override, guardedSend: async ({ send }) => { if (send) await send(); return { decision: 'allow', sent: true }; }, classifyTier: () => 'service' }));
 vi.mock('../../src/services/notifications.js', () => {
-  const send = async args => { fixture.delivered.push(args); vi.setSystemTime(Date.now() + 100); return true; };
+  const send = async args => { fixture.delivered.push(args); vi.setSystemTime(Date.now() + 100); return args.singleAttempt ? {message_id:'ig-'+fixture.delivered.length} : true; };
   return { notifyBookingConfirmed: async id => { fixture.confirmed.push(id); }, sendMessage: send, sendInstagramDM: send, sendWhatsAppText: send, sendSMS: send };
 });
 vi.mock('../../src/services/push-notifications.js', () => ({ pushEscalation: async () => true, pushTeamUpdate: async () => true, pushAtTheDoor: async () => true }));
@@ -153,9 +154,15 @@ describe('the front desk finishes the treatment question it actually asked', () 
     expect(fixture.modelCalls).toHaveLength(1);
     expect(fixture.writes.some(write => write.table === 'appointments')).toBe(false);
   });
-  it.each([true, false])('puts the chosen time in the diary and sends the deposit in Instagram (new client %s)', async fresh => {
+  it.each([[true,false],[false,false],[true,true],[false,true]])('puts the chosen time in the diary and sends the deposit in Instagram (new client %s, shared rules %s)', async (fresh, shared) => {
     const salon = { ...owner, autonomy: {}, confidence_threshold: 0.8, stripe_account_id: 'acct_salon', stripe_onboarding_complete: true,
       instagram_page_token: 'fixture', payment_settings: { require_deposit: false } };
+    if (shared) {
+      salon.autonomy = {instagram_enquiries:true,whatsapp_enquiries:'off'};
+      salon.instagram_dm_mode = 'ai';
+      fixture.db.beauticians = [salon];
+      fixture.db.clients[0].total_visits = fresh ? 0 : 4;
+    }
     fixture.override = null;
     fixture.checkouts = [];
     fixture.url = 'https://checkout.stripe.com/c/pay/cs_test_abc#' + 'Ab123'.repeat(75);
