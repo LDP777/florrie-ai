@@ -221,7 +221,8 @@ for (const route of ROUTES) {
   if (route === '/sms') {
     // Prove this audit reached populated setup, usage and preferences, rather
     // than grading a loading/error card after an API fixture falls behind.
-        await page.getByRole('heading', { name: 'Check your SMS connection', exact: true }).waitFor();
+    await page.getByText('1 of 2 delivered', { exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Check your SMS connection', exact: true }).waitFor();
     await page.getByText('128 / 120', { exact: true }).waitFor();
     await page.getByText('Your preferred reminder channel is WhatsApp.', { exact: true }).waitFor();
   }

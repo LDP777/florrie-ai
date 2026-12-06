@@ -163,6 +163,10 @@ const ROUTES = [
     payment: { depositPaidCents: 1000, remainingCents: 2000, bankDetails: null },
   })],
   [/\/api\/products\/public/, () => ({ products: [] })],
+  [/\/api\/notifications\/sms\/reminders$/, () => ({ reminders: [
+    { kind: 'appointment_reminder', starts_at: '2026-09-10T10:00:00Z', status: 'whatsapp', ended: true, appointment_id: null },
+    { kind: 'patch_test', starts_at: '2026-09-11T11:00:00Z', status: 'accepted', ended: false, appointment_id: 'example' },
+  ] })],
   // SMS uses the current shared monthly meter, not the old weekly SMS ledger.
   [/\/api\/notifications\/sms\/config$/, () => ({
     bird_configured: true, sms_originator: 'Demo Salon', sms_originator_source: 'beautician',
