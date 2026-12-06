@@ -377,3 +377,110 @@ describe('launch rehearsal: the whole receptionist handles the reported incident
     expect(bookingWrites()).toEqual([]);expect(fixture.db.appointments[0].status).toBe('confirmed');
   });
 });
+
+describe('WhatsApp for new enquiries only', () => {
+  const salon = { ...owner, first_name: 'Alex', whatsapp_phone_id: 'test', autonomy: { whatsapp_enquiries: 'new' }, tone_model: { avoid: ['babe'] } };
+  async function wa(text, extra = {}) {
+    fixture.db.beauticians = [salon];
+    const recipient = { ...client, whatsapp_id: 'fictional', total_visits: 0, ...extra };
+    fixture.db.clients = [recipient];
+    fixture.db.messages.push(row('answer', text, { channel: 'whatsapp' }));
+    fixture.participation ||= { decision: 'service', evidence: text };
+    return processInboundMessage('answer', salon, recipient, text, 'whatsapp');
+  }
+  it.each(['Please cancel my appointment', 'I’m not happy with how my brows turned out', 'Friday please, but I had a reaction', 'Alex', 'Can I get a refund?', 'Can I join the waiting list?'])('alerts with the original message and stays silent for %s', async text => {
+    await wa(text);
+    expect(storedInbound().escalated).toBe(true);
+    expect(fixture.pushes[0].args[2]).toBe(text);
+    expect(fixture.delivered).toEqual([]);
+    expect(bookingWrites()).toEqual([]);
+    expect(fixture.modelCalls).toEqual([]);
+  });
+  it('leaves a returning client with the owner even on an explicit booking request', async () => {
+    fixture.override = 'just_me';
+    await wa('Can I book brow lamination?', { total_visits: 2, messaging_autonomy: 'just_me' });
+    expect(storedInbound().escalated_reason).toBe('owner_only');
+    expect(fixture.delivered).toEqual([]);
+    expect(bookingWrites()).toEqual([]);
+  });
+  it('keeps an unresolved handoff even when the client sends a slot choice', async () => {
+    fixture.db.messages.push(row('prior', 'Please can I speak to Alex?', { channel:'whatsapp', escalated:true, resolved:false, created_at:'2026-10-01T20:00:00Z' }));
+    await wa('Friday please');
+    expect(storedInbound().escalated_reason).toBe('open_handoff');
+    expect(fixture.delivered).toEqual([]);
+  });
+  it('answers an identity question honestly on WhatsApp even with a different preferred channel', async () => {
+    await wa('Hey, is this actually Alex? xx');
+    expect(fixture.delivered[0]?.body).toContain('Alex’s AI assistant');
+    expect(fixture.delivered[0]?.to).toBe('fictional');
+  });
+  it('stays quiet after a birthday thank-you', async () => {
+    expectQuietWithoutSideEffects(await wa(BIRTHDAY_THANKS));
+  });
+  it('offers real slots overnight and remembers the offer', async () => {
+    fixture.intent = 'booking_request';
+    const result = await wa('Can I book brow lamination this month after 4pm please?');
+    expect(result.handled).toBe(true);
+    expect(fixture.db.booking_conversations[0].step).toBe('awaiting_pick');
+    expect(fixture.delivered[0].body).not.toContain('Florrie');
+  });
+  it('lets an unmarked regular ask for ordinary availability via the calendar', async () => {
+    fixture.intent = 'booking_request';
+    salon.booking_slug = 'example';
+    await wa('Could you squeeze me in after five?', { total_visits: 8 });
+    expect(fixture.delivered[0].body).toContain('https://florrie.ai/book/example');
+    expect(bookingWrites()).toEqual([]);
+  });
+  it('does not fall back to a text when WhatsApp is unavailable', async () => {
+    await wa('Are you a bot?', { whatsapp_id:null, phone:'fictional' });
+    expect(fixture.delivered).toEqual([]);
+    expect(storedInbound().escalated).toBe(true);
+  });
+});
+
+describe('unanswered WhatsApp offers', () => {
+  const now = Date.parse('2026-10-01T11:00:00Z');
+  const ago = hours => new Date(now - hours * 3600000).toISOString();
+  async function arrange() {
+    vi.setSystemTime(now);
+    const { offerKey } = await import('../../src/lib/booking-interpretation.js');
+    const { followUp } = await import('../../src/services/whatsapp-followup.js');
+    const s = { id:'state',beautician_id:owner.id,client_id:client.id,step:'awaiting_pick',treatment_id:'lamination',
+      offered:[{date:'2026-10-04',time:'10:00',iso:'2026-10-04T10:00:00.000Z'}],created_at:ago(20),updated_at:ago(19),expires_at:ago(-4) };
+    fixture.db.beauticians = [{ ...owner,autonomy:{whatsapp_enquiries:'new',whatsapp_followup:true} }];
+    fixture.db.clients = [{ ...client,whatsapp_id:'fictional' }];
+    fixture.db.booking_conversations = [structuredClone(s)];
+    fixture.db.messages = [row('ask','Can I book?',{channel:'whatsapp',created_at:ago(20)}),
+      row('offer','Sunday?',{channel:'whatsapp',direction:'outbound',authored_by:'ai',ai_handled:true,digital_employee:'front_desk',template_name:offerKey(s),created_at:ago(19)})];
+    const send = vi.fn(async () => ({messages:[{id:'test'}]}));
+    const run = () => followUp(s,{db:{from:builder},permission:async()=>true,send});
+    return {run,send,offerKey,s};
+  }
+  it('replaces a lost time, remembers the new choices and lets only one worker send', async () => {
+    const {run,send,offerKey} = await arrange();
+    await Promise.all([run(),run()]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].body).toContain('Monday');
+    expect(send.mock.calls[0][0].body).not.toContain('Sunday');
+    expect(fixture.db.messages.at(-1).template_name).toBe(offerKey(fixture.db.booking_conversations[0]));
+  });
+  it.each(['owner','declined','paused','booked','marked','expired','night','too soon','already followed up'])('skips when %s', async reason => {
+    const {run,send} = await arrange();
+    const db = fixture.db;
+    if (reason==='owner') db.messages.push(row('owner','I’ll sort it',{channel:'whatsapp',direction:'outbound',authored_by:'human',created_at:ago(1)}));
+    if (reason==='declined') db.messages.push(row('no','No thanks',{channel:'whatsapp',created_at:ago(2)}));
+    if (reason==='paused') db.beauticians[0].client_reminder_prefs={paused:true};
+    if (reason==='booked') db.appointments=[{beautician_id:owner.id,client_id:client.id,status:'confirmed'}];
+    if (reason==='marked') db.clients[0].messaging_autonomy='just_me';
+    if (reason==='expired') db.messages[0].created_at=ago(25);
+    if (reason==='too soon') db.messages[1].created_at=ago(17);
+    if (reason==='already followed up') db.messages[1].escalated_reason='booking_followup';
+    if (reason==='night') {
+      const { dueOffer } = await import('../../src/services/whatsapp-followup.js');
+      expect(dueOffer(db.booking_conversations[0],db.messages.slice().reverse(),now,23)).toBe(false);
+      return;
+    }
+    expect(await run()).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+});

@@ -65,7 +65,7 @@ const EXAMPLE_MAX_CHARS = 240;
 async function loadHistory(beauticianId) {
   const { data, error } = await supabase
     .from('messages')
-    .select('id, client_id, direction, content, authored_by, created_at')
+    .select('id, client_id, direction, channel, content, authored_by, send_status, created_at')
     .eq('beautician_id', beauticianId)
     .order('created_at', { ascending: false })
     .limit(HISTORY_ROWS);
@@ -148,12 +148,13 @@ const normalise = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim
  *               being used the moment enough real rows exist.
  */
 function selectSamples(history, names, knownDrafts) {
-  const outbound = history.filter(m => m.direction === 'outbound' && String(m.content || '').trim());
+  const outbound = history.filter(m => m.direction === 'outbound' && (!m.send_status || ['sent','delivered','read'].includes(m.send_status)) && String(m.content || '').trim());
 
   const toSample = (m) => ({
     text: String(m.content).trim(),
     clientFirstName: names.get(m.client_id) || null,
     clientId: m.client_id,
+    channel: m.channel,
     createdAt: m.created_at,
   });
 
@@ -187,7 +188,7 @@ function attachRepliedTo(samples, history) {
     const thread = inboundByClient.get(s.clientId) || [];
     // History is newest first, so the first inbound OLDER than this reply is
     // the one it answered.
-    const prior = thread.find(m => m.created_at < s.createdAt);
+    const prior = thread.find(m => m.channel === s.channel && m.created_at < s.createdAt);
     return { ...s, repliedTo: prior?.content || null };
   });
 }

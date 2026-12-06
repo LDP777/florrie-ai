@@ -6,7 +6,9 @@ export function replyControlSummary(owner = {}) {
   return {
     paused: owner.client_reminder_prefs?.paused === true,
     rows: [
-      ['WhatsApp & SMS new enquiries', owner.auto_reply_enabled === true ? 'Automatic replies enabled' : 'Automatic replies off'],
+      ...(['new','off'].includes(autonomy.whatsapp_enquiries)
+        ? [['WhatsApp enquiries', autonomy.whatsapp_enquiries === 'new' ? 'New enquiries and routine bookings' : 'Automatic replies off'], ['SMS enquiries', 'Automatic replies off']]
+        : [['WhatsApp & SMS new enquiries', owner.auto_reply_enabled === true ? 'Automatic replies enabled' : 'Automatic replies off']]),
       ['Grounded booking help', autonomy.grounded_replies === false ? 'Off' : 'Enabled'],
       ['Instagram messages', ({ ai: 'AI replies enabled', redirect: 'Redirect to WhatsApp', off: 'Automatic replies off' })[owner.instagram_dm_mode] || 'Automatic replies off'],
       ['Proactive message default', MODES[autonomy.proactive] || MODES.ask],

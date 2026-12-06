@@ -8,7 +8,7 @@ import { shouldProcessInbound } from '../lib/appointment-message-scenario.js';
 import { applyWhatsAppStatuses } from '../services/delivery-receipts.js';
 import { saveWhatsAppReceipts } from '../services/reminder-sms-fallback.js';
 import { applyWhatsAppLifecycle, hasWhatsAppLifecycleEvent } from '../services/whatsapp-lifecycle.js';
-import { pushMessagesWaiting } from '../services/push-notifications.js';
+import { pushMessagesWaiting, pushEscalation } from '../services/push-notifications.js';
 import { classifyInboundMessage, looksLikeKnownClient } from '../lib/junk-classifier.js';
 import { requireAuth } from '../middleware/auth.js';
 import logger from '../lib/logger.js';
@@ -298,7 +298,7 @@ router.post('/whatsapp', async (req, res) => {
           .from('clients')
           .update({ whatsapp_id: waId })
           .eq('id', phoneClient.id);
-        client = phoneClient;
+        client = { ...phoneClient, whatsapp_id: waId };
       } else {
         // Create new client from WhatsApp contact
         const { data: newClient } = await supabase
@@ -400,7 +400,12 @@ router.post('/whatsapp', async (req, res) => {
 
     // Non-invasive nudge: "You have WhatsApp messages waiting for you"
     // (throttled to at most one per 15 min inside the helper). Fire-and-forget.
-    pushMessagesWaiting(beautician.id, 'whatsapp').catch(() => {});
+    if (beautician.autonomy?.whatsapp_enquiries === 'new' && storedMessage && !['text','reaction'].includes(message.type)) {
+      await supabase.from('messages').update({ escalated:true, escalated_reason:'media_needs_owner' }).eq('id',storedMessage.id);
+      await pushEscalation(beautician.id, client?.first_name || 'A client', messageContent);
+      return;
+    }
+    if (beautician.autonomy?.whatsapp_enquiries !== 'new') pushMessagesWaiting(beautician.id, 'whatsapp').catch(() => {});
 
     // STOP, BEFORE THE AUTO-REPLY BRANCH, BECAUSE THE BRANCH IS OPTIONAL.
     //
@@ -431,10 +436,14 @@ router.post('/whatsapp', async (req, res) => {
     }
 
     // Pass to AI Front Desk for intent classification + autonomous response
-    if (shouldProcessInbound(beautician, messageContent) && messageContent && message.type === 'text') {
+    if (shouldProcessInbound(beautician, messageContent, 'whatsapp') && messageContent && message.type === 'text') {
       const result = await processInboundMessage(
-        storedMessage.id, beautician, client, messageContent
+        storedMessage.id, beautician, client, messageContent, 'whatsapp'
       );
+      // Personal chat still belongs in the ordinary inbox notification stream.
+      if (beautician.autonomy?.whatsapp_enquiries === 'new' && result.quiet) {
+        pushMessagesWaiting(beautician.id, 'whatsapp').catch(() => {});
+      }
       logger.info({ handled: result.handled, intent: result.intent, client: client?.first_name || waId }, 'Front Desk processed message');
     } else {
       logger.debug({ client: client?.first_name || waId, content: messageContent }, 'Inbound WhatsApp: auto-reply disabled or non-text');
@@ -609,9 +618,9 @@ router.post('/twilio-sms', async (req, res) => {
     }
 
     // Pass to AI Front Desk for intent classification + autonomous response
-    if (shouldProcessInbound(beautician, messageContent) && messageContent) {
+    if (shouldProcessInbound(beautician, messageContent, 'sms') && messageContent) {
       const result = await processInboundMessage(
-        storedMessage.id, beautician, client, messageContent
+        storedMessage.id, beautician, client, messageContent, 'sms'
       );
       logger.info({ handled: result.handled, intent: result.intent, client: client?.first_name || From }, 'Front Desk processed SMS');
     } else {
@@ -869,9 +878,9 @@ router.post('/bird-sms', async (req, res) => {
     }
 
     // Route to AI Front Desk
-    if (shouldProcessInbound(beautician, messageBody) && messageBody) {
+    if (shouldProcessInbound(beautician, messageBody, 'sms') && messageBody) {
       const result = await processInboundMessage(
-        storedMessage.id, beautician, client, messageBody
+        storedMessage.id, beautician, client, messageBody, 'sms'
       );
       logger.info({ handled: result.handled, intent: result.intent, client: client?.first_name || fromPhone }, 'Front Desk processed Bird SMS');
     } else {

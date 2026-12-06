@@ -142,9 +142,9 @@ router.post('/whatsapp', async (req, res) => {
 
     // Hand off to the AI Front Desk — text only, exactly like the Meta path
     // (which gates on message.type === 'text').
-    if (shouldProcessInbound(beautician, messageContent) && messageContent && !hasMedia) {
+    if (shouldProcessInbound(beautician, messageContent, 'whatsapp') && messageContent && !hasMedia) {
       const result = await processInboundMessage(
-        storedMessage.id, beautician, client, messageContent
+        storedMessage.id, beautician, client, messageContent, 'whatsapp'
       );
       logger.info({ handled: result.handled, intent: result.intent, client: client?.first_name || From }, 'Front Desk processed Twilio WhatsApp message');
     } else {

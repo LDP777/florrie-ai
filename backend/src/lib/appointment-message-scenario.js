@@ -1,3 +1,4 @@
+// Keep channel selection independent of the broad legacy reply switch.
 import { isWithinCancellationWindow } from './booking-policy.js';
 
 /** Direct appointment requests are service work, irrespective of visit count. */
@@ -27,7 +28,9 @@ export function appointmentChangeIntent(message, classification = null) {
 
 // The switch is labelled "new enquiries". Existing booking admin still reaches
 // the front desk; its pause, human-only and drafts checks still decide delivery.
-export function shouldProcessInbound(beautician, message) {
+export function shouldProcessInbound(beautician, message, channel) {
+  const mode = beautician.autonomy?.whatsapp_enquiries;
+  if (['new', 'off'].includes(mode)) return channel === 'whatsapp' && mode === 'new';
   return !!beautician.auto_reply_enabled || (
     beautician.autonomy?.grounded_replies !== false && !!appointmentChangeIntent(message)
   );

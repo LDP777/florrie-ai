@@ -630,3 +630,29 @@ describe('interpreting a reply to verified times', () => {
     expect(fixture.db.appointments || []).toEqual([]);
   });
 });
+
+it.each([0,8])('finishes the WhatsApp booking in the same chat after %i previous visits', async visits => {
+  const salon = { ...owner, autonomy:{whatsapp_enquiries:'new'}, whatsapp_phone_id:'test', stripe_account_id:'acct_salon',
+    stripe_onboarding_complete:true, payment_settings:{require_deposit:false} };
+  fixture.db.beauticians=[salon];
+  Object.assign(fixture.db.clients[0],{whatsapp_id:'fictional-wa',total_visits:visits});
+  fixture.checkouts=[];
+  fixture.url='https://checkout.stripe.com/c/pay/cs_test_example';
+  Object.assign(fixture.db.treatments[0],{deposit_percent:20,requires_patch_test:true});
+  fixture.override=null;
+  async function ask(text,intent) {
+    vi.setSystemTime(Date.now()+1000);
+    fixture.intent=intent;
+    const id='wa-'+fixture.db.messages.length;
+    fixture.db.messages.push(row(id,text,{channel:'whatsapp',created_at:new Date().toISOString()}));
+    return processInboundMessage(id,salon,fixture.db.clients[0],text,'whatsapp');
+  }
+  expect((await ask('Can I book this month after 4.30pm on a weekday?', 'booking_request')).handled).toBe(true);
+  expect((await ask('Brow lamination please if possible x','booking_request')).handled).toBe(true);
+  expect((await ask('Monday at half five please xx','booking_request')).handled).toBe(true);
+  expect(fixture.db.appointments).toMatchObject([{status:'pending',starts_at:fixture.slots[2].iso,deposit_cents:700}]);
+  expect(fixture.checkouts).toHaveLength(1);
+  expect(fixture.delivered.at(-1).to).toBe('fictional-wa');
+  expect(fixture.delivered.at(-1).body).toContain(fixture.url);
+  expect(fixture.confirmed).toEqual([]);
+});

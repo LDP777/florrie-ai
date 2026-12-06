@@ -1466,7 +1466,7 @@ export default function Settings({ onLogout }) {
                 <div style={{ marginTop: 20, paddingTop: 18, borderTop: '1px solid var(--border-light)' }}>
                   <h4 style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)', margin: '0 0 8px' }}>Replies follow the request</h4>
                   <p style={{ fontSize: 11.5, color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>
-                    Regular clients can ask Florrie for help too. Booking changes use their existing management link. Short-notice changes get an acknowledgement and stay in your inbox for a decision. Your Me, Drafts first and pause controls still apply.
+                    {auto.whatsapp_enquiries ? "On WhatsApp, choose Me to keep a client’s chats with you. Florrie leaves requests that need your judgement unanswered." : <>Regular clients can ask Florrie for help too. Booking changes use their existing management link. Short-notice changes get an acknowledgement and stay in your inbox for a decision. Your Me, Drafts first and pause controls still apply.</>}
                   </p>
                 </div>
 
@@ -1483,7 +1483,7 @@ export default function Settings({ onLogout }) {
                     <div>
                       <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>Let Florrie answer the easy ones</span>
                       <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: '4px 0 0', lineHeight: 1.4 }}>
-                        Questions she can answer from your diary and price list, like "when am I booked in?" or "how much is a lash lift?", go out straight away signed as Florrie, with a way for the client to ask for you instead. Short-notice or unclear booking changes still come to you for a decision. Florrie can acknowledge the request; she does not promise a change or waive a fee.
+                        {auto.whatsapp_enquiries ? "Florrie can answer from your diary and price list when replies are on. You handle exceptions." : <>Questions she can answer from your diary and price list, like "when am I booked in?" or "how much is a lash lift?", go out straight away signed as Florrie, with a way for the client to ask for you instead. Short-notice or unclear booking changes still come to you for a decision. Florrie can acknowledge the request; she does not promise a change or waive a fee.</>}
                       </p>
                     </div>
                     <AutonomyToggle
@@ -1532,6 +1532,21 @@ export default function Settings({ onLogout }) {
             );
           })()}
           <div style={styles.card}>
+            {['new','off'].includes(beautician.autonomy?.whatsapp_enquiries) ? <>
+              <h3 style={styles.cardTitle}>WhatsApp enquiries</h3>
+              <p style={styles.cardDesc}>Florrie can answer new enquiries and help returning clients book. Choose Me in a client’s chat to keep all their replies with you. Cancellations and uncertain requests come to you without a message to the client. SMS replies are off.</p>
+              <div style={styles.toggleRow}>
+                <span style={styles.toggleLabel}>Reply on WhatsApp</span>
+                <AutonomyToggle label="Reply on WhatsApp" on={beautician.autonomy.whatsapp_enquiries === 'new'}
+                  onToggle={() => saveProfile({ autonomy: { ...beautician.autonomy, whatsapp_enquiries: beautician.autonomy.whatsapp_enquiries === 'new' ? 'off' : 'new' } })} />
+              </div>
+              <div style={styles.toggleRow}>
+                <span style={styles.toggleLabel}>Follow up once on unanswered times</span>
+                <AutonomyToggle label="Follow up once on unanswered times" on={beautician.autonomy.whatsapp_followup === true}
+                  onToggle={() => saveProfile({ autonomy: { ...beautician.autonomy, whatsapp_followup: !beautician.autonomy.whatsapp_followup } })} />
+              </div>
+              <p style={styles.cardDesc}>After 18 hours, Florrie checks the diary again. She only sends between 9am and 6pm while the conversation is still open.</p>
+            </> : <>
             <h3 style={styles.cardTitle}>WhatsApp & SMS enquiries</h3>
             <p style={styles.cardDesc}>
               Let Florrie answer new enquiries when she has enough information.
@@ -1551,6 +1566,7 @@ export default function Settings({ onLogout }) {
               </button>
             </div>
 
+            </>}
             <div style={styles.sliderSection}>
               <div style={styles.sliderHeader}>
                 <span style={styles.sliderLabel}>Confidence threshold</span>

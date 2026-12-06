@@ -1523,7 +1523,7 @@ router.post('/webhook-self-test', async (req, res) => {
       .single();
 
     const result = await processInboundMessage(
-      storedMessage.id, beautician, client, message.text.body
+      storedMessage.id, beautician, client, message.text.body, 'whatsapp'
     );
 
     return res.json({

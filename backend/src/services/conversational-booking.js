@@ -570,6 +570,11 @@ async function askWhichTreatment({ beautician, client, match, treatments, askedC
       reply = `Sorry, just so I book the right thing: is it ${list}?`;
     }
   }
+  if (beautician.shortBookingReplies) {
+    reply = match.ambiguous && options.length <= 3
+      ? 'Did you want ' + joinWithOr(options.map(t => t.name)) + '? xx'
+      : (first ? 'Hey lovely, what would you like to book in for? xx' : 'Which treatment did you have in mind? xx');
+  }
   // Guarded with an EMPTY allow-list. Nothing here has been verified against
   // the diary yet, so this reply is allowed to name no time whatsoever, and a
   // treatment called something like "4.30 Express Set" would be caught.
@@ -822,7 +827,9 @@ async function offerSlots({ beautician, client, message, set, context, salonNow,
   });
 
   const reply = `${lead} ${describeOffers(offers, today)}. ${offers.length === 1 ? 'Would that work for you?' : 'Which one suits you?'}${patchLine}`;
-  return speak(guarded(reply, { allowedTimes, context: { stage: 'offer', beauticianId: beautician.id } }), {
+  const brief = "I've got " + describeOffers(offers, today) + " for " + set.spoken + ". " +
+    (offers.length === 1 ? 'Would that work for you? xx' : 'Which would suit you? xx');
+  return speak(guarded(beautician.shortBookingReplies ? brief : reply, { allowedTimes, context: { stage: 'offer', beauticianId: beautician.id } }), {
     allowedTimes, key: saved, step: 'awaiting_pick',
   });
 }
@@ -1089,6 +1096,7 @@ async function holdAndCharge({ beautician, client, set, slot, state, context, sa
     ? new Date(Date.now() + (HOLD_MINUTES + SESSION_GRACE_MINUTES) * 60 * 1000).toISOString()
     : null;
 
+  if (context.beforeReserve && !await context.beforeReserve()) return handOver(HOLDING_REPLY);
   const { data: appointment, error: insertError } = await supabase
     .from('appointments')
     .insert({
@@ -1170,7 +1178,8 @@ async function holdAndCharge({ beautician, client, set, slot, state, context, sa
   // below, which is the branch that used to tell a client with no deposit to
   // pay one. When there IS a deposit, the reply beside this already carries the
   // link, so saying it here too says it twice in four lines.
-  const careLine = bookingCareLine({ set, appointment, beautician, confirmed: depositCents === 0, patchTest });
+  const shortCare = patchTest ? ' You’ll need a patch test. You can book that in Manage my booking.' : '';
+  const careLine = beautician.shortBookingReplies ? shortCare : bookingCareLine({ set, appointment, beautician, confirmed: depositCents === 0, patchTest });
 
   // No deposit configured: the booking page confirms these outright, so this
   // one is confirmed too rather than inventing a different rule.
@@ -1239,7 +1248,9 @@ async function holdAndCharge({ beautician, client, set, slot, state, context, sa
     return handOver(HOLDING_REPLY);
   }
 
-  const reply = `Perfect, ${when} is held for you. Pop the ${money(depositCents)} deposit through here and it's yours: ${checkoutUrl} I'll hold it for ${HOLD_MINUTES} minutes.${careLine}`;
+  const reply = beautician.shortBookingReplies
+    ? 'I’ve held ' + when + ' for ' + HOLD_MINUTES + ' minutes. You can confirm it with the ' + money(depositCents) + ' deposit here ' + checkoutUrl + shortCare + ' xx'
+    : `Perfect, ${when} is held for you. Pop the ${money(depositCents)} deposit through here and it's yours: ${checkoutUrl} I'll hold it for ${HOLD_MINUTES} minutes.${careLine}`;
   return speak(
     guarded(reply, {
       allowedTimes: [slot.time], actionPerformed: true,
@@ -1476,4 +1487,34 @@ async function createDepositCheckout({ beautician, client, set, appointment, dep
   }
 
   return session.url || null;
+}
+
+// Rebuild an unanswered offer from the same treatment set and the live diary.
+// Persist exactly the choices in the message so an ordinal reply still works.
+export async function refreshUnansweredOffer(beautician, state, treatments, salonNow) {
+  const set = setFromState(state, treatments);
+  const preferences = bookingPreferencesFromState(state);
+  if (!set || set.extras.length !== (state.extra_treatment_ids || []).length ||
+      preferences.invitation || preferences.artistOffer || preferences.awaitingFinish) return null;
+  const available = async prefs => freeSlotsFor({ beautician, set, salonNow, preferences: prefs,
+    dates: prefs.dates, extraLeadHours: needsPatchTest(set, {}) ? PATCH_TEST_LEAD_HOURS : 0 });
+  let prefs = preferences;
+  let slots = slotsWithinBookingPreferences(await available(prefs), prefs);
+  let alternatives = false;
+  if (!slots.length && (prefs.dates || prefs.fromDate || prefs.toDate)) {
+    prefs = { ...preferences };
+    delete prefs.dates; delete prefs.fromDate; delete prefs.toDate;
+    slots = slotsWithinBookingPreferences(await available(prefs), prefs);
+    alternatives = true;
+  }
+  if (!slots.length) return null;
+  const old = new Set(state.offered.map(s => s.iso));
+  const kept = slots.filter(s => old.has(s.iso));
+  const choices = (kept.length ? kept : chooseOffers(slots, { max: 2 }).offers).slice(0, 2);
+  if (!choices.length) return null;
+  const offered = withBookingPreferences(choices.map(({ iso, date, time }) => ({ iso, date, time })), prefs);
+  offered[0].followed_up = true;
+  const times = describeOffers(choices, salonNow.toISOString().slice(0, 10));
+  const lead = alternatives ? 'If another day works for you, I’ve got ' : 'I’ve got ';
+  return { offered, body: lead + times + ' for ' + set.spoken + '. Would that suit you? xx' };
 }
