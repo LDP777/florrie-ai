@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-12-06',
     changes: [
       {
+        id: 'phone-reminder-receipts',
+        commits: ['d66e3728e'],
+        title: 'Check whether a reminder arrived',
+        description: 'Open SMS to see the last seven days of WhatsApp and text reminders. Florrie shows which arrived, which failed and which still have no delivery receipt. Tap a booking to check before sending again.',
+        to: '/sms', linkLabel: 'Check reminder delivery',
+      },
+      {
         id: 'milestones-diary',
         commits: ['b612844ae'],
         title: 'See your next milestone in the diary',
