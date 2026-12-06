@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { createContentV2Service } from '../../src/services/content-v2/index.js';
 import { materialHash, postgresJson, ownerState } from '../../src/services/content-v2/state.js';
+import sharp from 'sharp';
+import { renderContentV2Image } from '../../src/services/content-v2/artwork.js';
 import { createWriter, validateWriting } from '../../src/services/content-v2/writer.js';
 import { learnFromEdit, applyHashtagRules } from '../../src/services/content-v2/voice.js';
 import { sanitizeBeautician } from '../../src/middleware/auth.js';
@@ -42,6 +44,7 @@ function fakeDatabase(seed) {
       insert(v){op='insert';values=v;return builder;},upsert(v,o){op='upsert';values=v;upsertOptions=o;return builder;},update(v){op='update';values=v;return builder;},
       eq(k,v){validate(k);predicates.push(r=>r[k]===v);return builder;},is(k,v){validate(k);predicates.push(r=>(r[k] ?? null)===v);return builder;},
       in(k,v){validate(k);predicates.push(r=>v.includes(r[k]));return builder;},gte(k,v){validate(k);predicates.push(r=>r[k]>=v);return builder;},lte(k,v){validate(k);predicates.push(r=>r[k]<=v);return builder;},
+      lt(k,v){validate(k);predicates.push(r=>r[k]<v);return builder;},
       order(k,{ascending=true}={}){validate(k);order=[k,ascending];return builder;},range(a,b){offset=a;end=b+1;return builder;},limit(n){end=n;return builder;},
       maybeSingle(){single=true;return builder;},single(){single=true;return builder;},abortSignal(){return builder;},
       then(resolve,reject){return Promise.resolve().then(()=>{
@@ -63,8 +66,9 @@ function fakeDatabase(seed) {
           }
         } else if(op==='update') {for(const row of found) Object.assign(row,structuredClone(values));}
         if(order) found.sort((a,b)=>String(a[order[0]]).localeCompare(String(b[order[0]]))*(order[1]?1:-1));
+        const count=found.length;
         found=found.slice(offset,end).map(r=>fields==='*'?structuredClone(r):Object.fromEntries(fields.split(',').map(k=>[k,r[k]])));
-        return {data:single?found[0] || null:found,error:null};
+        return {data:single?found[0] || null:found,error:null,count};
       }).then(resolve,reject);},
     };return builder;
   }};return fake;
@@ -380,5 +384,140 @@ describe('writing and state invariants',()=>{
     expect(materialHash({...post,scheduled_for:'2026-12-01T12:00:00Z'})).toBe(materialHash(post));
     expect(ownerState({...post,status:'posted'})).not.toBe('Posted');expect(ownerState({...post,external_post_id:'confirmed'})).toBe('Posted');
     expect(postgresJson({aa:'x',b:'y'})).toBe('{"b": "y", "aa": "x"}');
+  });
+});
+
+describe('Salon ideas and posting by hand',()=>{
+  function visits() {
+    db.data.appointments=[clientId,randomUUID()].flatMap(id=>[1,2].map(day=>({
+      id:randomUUID(),beautician_id:owner,client_id:id,status:'completed',starts_at:'2026-11-0'+day+'T10:00:00Z'
+    })));
+    db.data.appointments.push({...db.data.appointments[0],id:randomUUID(),beautician_id:other,client_id:randomUUID()});
+  }
+  async function make(request){
+    const job=await service.prepare(owner,randomUUID(),request);
+    await service.processPreparation(job);
+    expect(db.data.content_preparations.at(-1).status).toBe('done');
+    return db.data.content_posts.find(p=>p.id===db.data.content_preparations.at(-1).post_ids[0]);
+  }
+  it('offers only usable sources, pins the exact gap and reports when it disappears',async()=>{
+    const {ideas}=await service.suggestions(owner);
+    expect(ideas.map(i=>i.kind)).toEqual(['gap','work','offer']);
+    expect(JSON.stringify(ideas)).not.toMatch(/Jess|Fictional|https:|instagram_page_token/);
+    const gap=ideas[0].request;
+    expect(gap).toMatchObject({type:'fill_gap',day:'2026-11-26',starts_at:'2026-11-26T14:00:00'});
+    slots.shift();
+    expect(await make(gap)).toBeUndefined();
+    const home=await service.home(owner);
+    expect(home.last_outcome.post_ids).toEqual([]);
+    expect(home.last_outcome.notes.join(' ')).toMatch(/No bookable treatment/);
+    db.data.photo_consents[0].status='withdrawn';
+    db.data.promo_codes[0].is_active=false;
+    const next=(await service.suggestions(owner)).ideas;
+    expect(next.map(i=>i.kind)).toEqual(['gap']);
+    expect(next[0].request.starts_at).toContain('15:00');
+  });
+  it('builds a separate draft and booking link for every chosen photo in order and skips a missing one',async()=>{
+    const second=randomUUID();
+    db.data.content_posts.push({...db.data.content_posts[0],id:second,treatment_id:lash});
+    const job=await service.prepare(owner,randomUUID(),{type:'show_work',photo_ids:[second,randomUUID(),photoId,second]});
+    await service.processPreparation(job);
+    const result=(await service.home(owner)).last_outcome;
+    expect(result.notes.join(' ')).toMatch(/One photo/);
+    expect(result.post_ids).toHaveLength(2);
+    const posts=result.post_ids.map(id=>db.data.content_posts.find(p=>p.id===id));
+    expect(posts.map(p=>p.media.layout.photo_ids[0])).toEqual([second,photoId]);
+    expect(posts.every(p=>p.status==='draft'&&!p.approved_hash)).toBe(true);
+    expect(posts[0].link_url).toBeTruthy();
+    expect(posts[1].link_url).not.toBe(posts[0].link_url);
+    expect(db.data.content_preparations[0].details.written_count).toBe(1);
+  });
+  it('checks all advertised treatments together when the diary changes',async()=>{
+    db.data.treatments[0].duration_minutes=45;
+    const post=await make((await service.suggestions(owner)).ideas[0].request);
+    expect(post.claims[0].treatment_ids).toHaveLength(2);
+    slotRead.mockImplementation(async(_owner,params)=>params.durationMinutes===45?[slots[0]]:[slots[1]]);
+    await expect(service.approve(owner,post.id,post.material_hash,{manual:true})).rejects.toMatchObject({status:409});
+  });
+  it('uses real return visits for the artwork, rechecks the figure and never shares client names',async()=>{
+    visits();
+    const idea=(await service.suggestions(owner)).ideas.find(i=>i.kind==='thanks');
+    expect(idea.request).toEqual({type:'thank_you',returning_count:2});
+    const post=await make(idea.request);
+    expect(post.caption).toMatch(/2 clients have come back/);
+    expect(JSON.stringify(post.claims)).not.toContain(clientId);
+    const image=await renderContentV2Image(post,db.data.beauticians[0]);
+    expect(await sharp(image).metadata()).toMatchObject({width:1080,height:1350,format:'jpeg'});
+    expect((await service.suggestions(owner)).ideas.some(i=>i.kind==='thanks')).toBe(false);
+    await service.approve(owner,post.id,post.material_hash,{manual:true});
+    db.data.appointments[0].status='cancelled';
+    await expect(service.manualCopy(owner,post.id,post.material_hash)).rejects.toMatchObject({status:409});
+    expect((await service.getPost(owner,post.id)).approved_hash).toBeNull();
+    db.data.appointments[0].status='completed';
+    const restored=(await service.home(owner)).posts_to_check.find(p=>p.id===post.id);
+    expect(restored.change_note.kind).not.toBe('blocked');
+    expect(restored.approved_hash).toBeNull();
+  });
+  it('checks permission for the actual review words, even after the artist edits the caption',async()=>{
+    const review={id:randomUUID(),beautician_id:owner,is_public:true,platform:'direct',comment:'A lovely visit'};
+    const source={id:randomUUID(),beautician_id:owner,post_type:'testimonial',status:'posted',posted_at:'2026-09-01T12:00:00Z',
+      caption:'“A lovely visit” Thank you!',claims:[{kind:'quote',review_id:review.id,text:review.comment}]};
+    db.data.reviews.push(review);
+    db.data.content_posts.push(source);
+    db.data.review_post_permissions.push({beautician_id:owner,review_id:review.id,post_id:source.id});
+    const idea=(await service.suggestions(owner)).ideas.find(i=>i.kind==='review');
+    const post=await make(idea.request);
+    const edited=await service.edit(owner,post.id,{caption:'Thank you for the feedback',expected_version:post.version});
+    await service.approve(owner,post.id,edited.post.material_hash,{manual:true});
+    review.comment='Changed after permission';
+    await expect(service.manualCopy(owner,post.id,edited.post.material_hash)).rejects.toMatchObject({status:409});
+    expect((await service.getPost(owner,post.id)).approved_hash).toBeNull();
+    expect(await make(idea.request)).toBeUndefined();
+  });
+  it('refuses a made-up count and omits the idea if the history cannot be verified',async()=>{
+    visits();
+    expect(await make({type:'thank_you',returning_count:9999})).toBeUndefined();
+    db.data.appointments=[];
+    expect((await service.suggestions(owner)).ideas.some(i=>i.kind==='thanks')).toBe(false);
+  });
+  it('takes a scheduled post off the timer, checks ownership and consent, and requires a separate posted action',async()=>{
+    const post=await make({type:'show_work',photo_ids:[photoId]});
+    const hash=post.material_hash;
+    await service.approve(owner,post.id,hash);
+    const held=(await service.approve(owner,post.id,hash,{manual:true})).post;
+    expect(held).toMatchObject({status:'approved',held:true,scheduled_for:null,approved_hash:hash});
+    expect((await service.manualCopy(owner,post.id,hash)).post.status).toBe('approved');
+    await expect(service.manualCopy(other,post.id,hash)).rejects.toMatchObject({status:404});
+    await expect(service.manualCopy(owner,post.id,'old')).rejects.toMatchObject({status:409});
+    await expect(service.action(owner,post.id,'posted-by-owner',{manualHash:'old'})).rejects.toMatchObject({status:409});
+    db.data.photo_consents[0].status='withdrawn';
+    await expect(service.manualCopy(owner,post.id,hash)).rejects.toMatchObject({status:409});
+    await expect(service.action(owner,post.id,'posted-by-owner',{manualHash:hash})).rejects.toMatchObject({status:409});
+  });
+  it('stops a stale manual copy after rescheduling, and refuses to take over a post going out',async()=>{
+    const post=await make({type:'general'}),hash=post.material_hash;
+    await service.approve(owner,post.id,hash,{manual:true});
+    const previousVersion=post.version;
+    await service.timing(owner,post.id,'2026-11-24T18:00:00+00:00');
+    await expect(service.approve(owner,post.id,hash,{manual:true,expectedVersion:previousVersion})).rejects.toMatchObject({status:409});
+    await expect(service.manualCopy(owner,post.id,hash)).rejects.toMatchObject({status:409});
+    await expect(service.action(owner,post.id,'posted-by-owner',{manualHash:hash})).rejects.toMatchObject({status:409});
+    post.publish_claimed_at=NOW.toISOString();
+    await expect(service.approve(owner,post.id,hash,{manual:true})).rejects.toMatchObject({status:409});
+  });
+  it('only records manual posting on explicit confirmation',async()=>{
+    const post=await make({type:'general'}),hash=post.material_hash;
+    await service.approve(owner,post.id,hash,{manual:true});
+    const done=await service.action(owner,post.id,'posted-by-owner',{manualHash:hash});
+    expect(done.post).toMatchObject({status:'posted',published_by_owner:true});
+    await expect(service.manualCopy(owner,post.id,hash)).rejects.toMatchObject({status:409});
+  });
+  it('passes the artist’s wording to the writer without adding it to the factual evidence',async()=>{
+    const model=vi.fn(async(stage,input)=>({caption:input.caption+' Thank you x',hashtags:[]}));
+    const review=vi.fn(async()=>({supported:true}));
+    const writer=createWriter({model,review});
+    await writer.write({caption:'See you soon.',claims:[]},{rules:[]},null,'Keep it gentle');
+    expect(model.mock.calls[0][1].artist_brief).toBe('Keep it gentle');
+    expect(review.mock.calls[0][1].claims).toEqual([]);
   });
 });

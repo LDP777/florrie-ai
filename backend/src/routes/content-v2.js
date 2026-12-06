@@ -27,6 +27,7 @@ export function createContentV2Router(service=contentV2,preview=legacyPreviews) 
     }
   };
   router.get('/home',handle((req,owner)=>service.home(owner)));
+  router.get('/suggestions',handle((req,owner)=>service.suggestions(owner)));
   router.post('/preparations',requireAiPermission,handle((req,owner)=>service.prepare(owner,req.body.request_id,req.body.request)));
   router.get('/preparations/:id',handle((req,owner)=>service.preparation(owner,req.params.id)));
   router.post('/ask',requireAiPermission,handle((req,owner)=>service.ask(owner,req.body.request_id,req.body.text)));
@@ -38,9 +39,14 @@ export function createContentV2Router(service=contentV2,preview=legacyPreviews) 
   router.patch('/posts/:id',handle((req,owner)=>service.edit(owner,req.params.id,req.body)));
   router.post('/posts/:id/revise',requireAiPermission,handle((req,owner)=>service.revise(owner,req.params.id,req.body.instruction)));
   router.post('/posts/:id/undo',handle((req,owner)=>service.undo(owner,req.params.id)));
-  router.post('/posts/:id/approve',handle((req,owner)=>service.approve(owner,req.params.id,req.body.expected_hash)));
+  router.post('/posts/:id/approve',handle((req,owner)=>service.approve(owner,req.params.id,req.body?.expected_hash,{expectedVersion:req.body?.expected_version})));
+  router.post('/posts/:id/manual',handle((req,owner)=>service.approve(owner,req.params.id,req.body?.expected_hash,{manual:true,expectedVersion:req.body?.expected_version})));
+  router.post('/posts/:id/manual-copy',handle((req,owner)=>service.manualCopy(owner,req.params.id,req.body?.expected_hash)));
   router.post('/posts/:id/timing',handle((req,owner)=>service.timing(owner,req.params.id,req.body.at)));
-  for(const action of ['move-back','retry','posted-by-owner','post-now','restore']) router.post(`/posts/:id/${action}`,handle((req,owner)=>service.action(owner,req.params.id,action)));
+  router.post('/posts/:id/posted-by-owner',handle((req,owner)=>req.body?.expected_hash===undefined
+    ? service.action(owner,req.params.id,'posted-by-owner')
+    : service.action(owner,req.params.id,'posted-by-owner',{manualHash:req.body.expected_hash})));
+  for(const action of ['move-back','retry','post-now','restore']) router.post(`/posts/:id/${action}`,handle((req,owner)=>service.action(owner,req.params.id,action)));
   router.delete('/posts/:id',handle((req,owner)=>service.action(owner,req.params.id,'remove')));
   router.get('/results',handle((req,owner)=>{
     const days=req.query.days===undefined?30:Number(req.query.days);

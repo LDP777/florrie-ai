@@ -8,7 +8,7 @@ import { createContentV2Router } from '../../src/routes/content-v2.js';
 
 const owner='11111111-1111-4111-8111-111111111111',post='22222222-2222-4222-8222-222222222222',request='33333333-3333-4333-8333-333333333333';
 function fixture(preview) {
-  const names=['home','prepare','preparation','ask','listPosts','getPost','connections','edit','revise','undo','approve','timing','action','results','photos','savePhoto','voice','forget','offers'];
+  const names=['home','suggestions','manualCopy','prepare','preparation','ask','listPosts','getPost','connections','edit','revise','undo','approve','timing','action','results','photos','savePhoto','voice','forget','offers'];
   const service=Object.fromEntries(names.map(name=>[name,vi.fn(async()=>({ok:true}))]));
   service.getPost.mockResolvedValue({id:post,caption:'Saved words',status:'draft',version:1,material_hash:'checked'});
   service.connections.mockResolvedValue({instagram:{connected:true}});
@@ -55,6 +55,19 @@ describe('Content v2 route contracts',()=>{
     expect(service.getPost).toHaveBeenCalledWith(owner,post);
     expect(response.body.post).toMatchObject({id:post,state:'Ready to check',material_hash:'checked',version:1});
   });
+  it('uses the authenticated salon and the checked version for ideas and manual posting',async()=>{
+    const {service,call}=fixture();
+    expect((await call('GET','/suggestions',{},null)).status).toBe(401);
+    await call('GET','/suggestions?private_refs=1');
+    expect(service.suggestions).toHaveBeenCalledWith(owner);
+    const body={expected_hash:'seen',expected_version:7,beautician_id:'wrong'};
+    await call('POST',`/posts/${post}/manual`,body);
+    expect(service.approve).toHaveBeenCalledWith(owner,post,'seen',{manual:true,expectedVersion:7});
+    await call('POST',`/posts/${post}/manual-copy`,body);
+    expect(service.manualCopy).toHaveBeenCalledWith(owner,post,'seen');
+    await call('POST',`/posts/${post}/posted-by-owner`,body);
+    expect(service.action).toHaveBeenCalledWith(owner,post,'posted-by-owner',{manualHash:'seen'});
+  });
   it('passes concurrency evidence through the editing and approval endpoints',async()=>{
     const {service,call}=fixture();
     await call('PATCH',`/posts/${post}`,{caption:'Owner words',expected_version:8});
@@ -62,7 +75,7 @@ describe('Content v2 route contracts',()=>{
     await call('PATCH',`/posts/${post}`,{caption:'Owner words',hashtags:['#brows'],expected_version:9});
     expect(service.edit).toHaveBeenCalledWith(owner,post,{caption:'Owner words',hashtags:['#brows'],expected_version:9});
     await call('POST',`/posts/${post}/approve`,{expected_hash:'exact-approved-version'});
-    expect(service.approve).toHaveBeenCalledWith(owner,post,'exact-approved-version');
+    expect(service.approve).toHaveBeenCalledWith(owner,post,'exact-approved-version',{expectedVersion:undefined});
   });
   it('returns 409 with the running preparation or changed post for recovery',async()=>{
     const {service,call}=fixture();

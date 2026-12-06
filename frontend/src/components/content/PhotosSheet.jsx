@@ -180,12 +180,12 @@ export default function PhotosSheet({
   const usable = chosen.filter((id) => photos.some((p) => p.id === id && ready(p)));
   return (
     <ContentSheet
-      title={photo ? 'Saved photo' : picking ? 'Choose photos for your post' : 'Photos'}
+      title={photo ? 'Saved photo' : picking ? 'Choose photos' : 'Photos'}
       onClose={onClose}
       footer={
         picking && !photo ? (
           <Button fullWidth disabled={busy || hidden || !usable.length} onClick={() => onPrepare(usable)}>
-            Use these photos
+            {usable.length>1?'Make '+usable.length+' drafts':'Make a draft'}
           </Button>
         ) : null
       }
@@ -223,7 +223,7 @@ export default function PhotosSheet({
             </Button>
             {picking && (
               <p className="cv2-muted">
-                Tap a photo to select it. Open any that need a treatment or permission first.
+                Choose up to 10 photos. Each gets its own draft.
               </p>
             )}
             <div className="cv2-photo-grid">
@@ -238,7 +238,7 @@ export default function PhotosSheet({
                     className="cv2-photo-choice"
                     aria-label={`${select ? 'Select' : 'Preview'} photo ${i + 1}, ${label}, ${status}`}
                     aria-pressed={select ? usable.includes(item.id) : undefined}
-                    disabled={busy}
+                    disabled={busy || (select && usable.length >= 10 && !usable.includes(item.id))}
                     onClick={() =>
                       select
                         ? setChosen((ids) =>

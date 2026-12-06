@@ -8,16 +8,19 @@ import { nowInSalonWall, loadBlocks, getFreeSlots } from '../../lib/free-slots.j
 import { contentBookingUrl } from '../content-booking-results.js';
 import { offerForMessaging } from '../../lib/promos.js';
 import { contentError, isUuid, materialHash, materialUpdate, publicPost, assertEditable, snapshot } from './state.js';
-import { checkFacts, validConsent, mediaPhotoIds, offerLive } from './facts.js';
+import { checkFacts, validConsent, mediaPhotoIds, offerLive, shareableReview } from './facts.js';
 import { winningTreatment, campaignNumbers } from './learning.js';
 import { planPosts, proposeTime, interpretRequest, contentIdeas } from './planner.js';
+import { completedVisits } from '../artist-milestones.js';
+import { visitHistory } from '../../lib/milestones.js';
+import { suggestionsFor } from './suggestions.js';
 import { createWriter, reviseOffline } from './writer.js';
 import { learnFromEdit, describeRule } from './voice.js';
 
 const DAY=86400000,LEASE_MS=8*60000;
 const STEP_LABELS=['Checking your diary','Choosing photos you can use','Writing in your words','Checking prices, times and permissions','Choosing when each one goes out'];
 const PROFILE='id,business_name,booking_slug,timezone,working_hours,booking_policy,voice_profile,content_v2';
-const REQUEST_TYPES=['week','fill_gap','show_work','offer','review','training','general'];
+const REQUEST_TYPES=['week','fill_gap','show_work','offer','review','training','general','thank_you'];
 export function automaticRequestId(owner,key) {
   const hex=createHash('sha256').update(`${owner}:${key}`).digest('hex').slice(0,32);
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-5${hex.slice(13,16)}-a${hex.slice(17,20)}-${hex.slice(20,32)}`;
@@ -25,6 +28,10 @@ export function automaticRequestId(owner,key) {
 export function validateRequest(value) {
   if(!value || typeof value!=='object' || !REQUEST_TYPES.includes(value.type)) throw contentError('Choose the kind of post you want.',400);
   const output={type:value.type};
+  if (value.type==='thank_you') {
+    if (!Number.isSafeInteger(value.returning_count) || value.returning_count<2) throw contentError('Refresh Milestones to check the count.',400);
+    output.returning_count=value.returning_count;
+  }
   if(value.day!=null) {
     if(typeof value.day!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.day) || !Number.isFinite(Date.parse(`${value.day}T00:00:00Z`)) || new Date(`${value.day}T00:00:00Z`).toISOString().slice(0,10)!==value.day) throw contentError('Choose a valid date.',400);
     output.day=value.day;
@@ -117,6 +124,21 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
     return {profile:p,now:stamp,wallDay,wallNow:wall,allPosts:posts,posts:posts.filter(p=>!p.deleted_at && p.post_type!=='gallery'),photos:posts.filter(p=>p.post_type==='gallery' && !p.deleted_at),
       treatments,consents,clients,offers,reviews,reviewPermissions,courses,rules,gaps,slotsByTreatment,dateHours:blocks.dateHours,closedDays:blocks.closedDays,minNotice,maxAdvance};
   }
+  async function withReturns(ctx) {
+    // Reuse a single count when several posts are checked in the same request.
+    if (!Object.hasOwn(ctx,'returningCount')) {
+      ctx.returnsRead ??= completedVisits(db,ctx.profile.id,ctx.wallDay).then(rows =>
+        visitHistory(rows,ctx.wallDay).goals.find(goal=>goal.kind==='returning').value
+      ).catch(()=>null);
+      ctx.returningCount=await ctx.returnsRead;
+    }
+    return ctx;
+  }
+  async function suggestions(owner) {
+    const salon=await enabled(owner);
+    const ctx=await withReturns(await context(owner,{salon}));
+    return {ideas:suggestionsFor(ctx)};
+  }
   async function getPost(owner,id,{includeDeleted=false}={}) {
     let query=db.from('content_posts').select('*').eq('id',id).eq('beautician_id',owner);
     if(!includeDeleted) query=query.is('deleted_at',null);
@@ -151,6 +173,7 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
         {type:'layout',layout:{kind:'general',title:post.purpose?.title || 'Book your next appointment',lines:['Booking link in bio']}}];
     }
     post={...post,...hydration};
+    if (post.claims?.some(c=>c.kind==='returning')) await withReturns(ctx);
     const changes=checkFacts(post,ctx);
     Object.assign(changes,{...hydration,...changes});
     if(!post.media && !post.image_url && post.kind!=='reel_plan') {
@@ -238,6 +261,7 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
       .sort((a,b)=>(rank[a.state] ?? 6)-(rank[b.state] ?? 6) || String(a.scheduled_for || a.posted_at).localeCompare(String(b.scheduled_for || b.posted_at)));
     const prep=latest && ['queued','running','failed'].includes(latest.status)?latest:null;
     return {posts_to_check:check,coming_up:coming,reel_plans:visible.filter(p=>p.kind==='reel_plan'),preparation:prep,
+      last_outcome:latest?.status==='done'?{id:latest.id,post_ids:latest.post_ids||[],notes:latest.notes||[],type:latest.request?.type}:null,
       results_summary:{...report.total,activity:report.activity,winner:report.winner},connections:links,ideas:contentIdeas(ctx),counts:{total:ctx.posts.length,posts_to_check:check.length,coming_up:coming.length,
         saved_photos:ctx.photos.length,photos:ctx.photos.filter(p=>p.treatment_id && validConsent(p,ctx)).length,offers:ctx.offers.filter(p=>offerLive(p,now())).length,voice_rules:ctx.rules.length}};
   }
@@ -256,7 +280,7 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
     if(existing) return existing;
     const running=(await rows('content_preparations',owner,q=>q.in('status',['queued','running'])))[0];
     if(running) throw contentError('Florrie is already preparing your posts.',409,'preparation_running',{preparation:running});
-    const label={week:'Preparing your posts',fill_gap:'Preparing your availability post',show_work:'Preparing a post from your photos',offer:'Preparing your offer',review:'Preparing a review post',training:'Preparing your training post',general:'Preparing your post'}[request.type];
+    const label={thank_you:'Preparing your thank-you card',week:'Preparing your posts',fill_gap:'Preparing your availability post',show_work:'Preparing a post from your photos',offer:'Preparing your offer',review:'Preparing a review post',training:'Preparing your training post',general:'Preparing your post'}[request.type];
     const {data,error}=await db.from('content_preparations').insert({id:randomUUID(),beautician_id:owner,request_id:requestId,request,label,status:'queued',step:0,
       details:{steps:STEP_LABELS.map(label=>({label,status:'pending',result:null}))},post_ids:[],notes:[],attempts:0,created_at:now().toISOString(),updated_at:now().toISOString()}).select('*').single();
     if(error) {
@@ -306,20 +330,30 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
               ctx.winner=winningTreatment(sources,visits,ctx.treatments);
             } catch { ctx.winner=null; }
           }
+          if (row.request.type==='thank_you') await withReturns(ctx);
           const planned=planPosts(row.request,ctx);drafts=planned.drafts;notes=planned.notes;
           result=drafts.find(p=>p.purpose.type==='fill_gap')?.purpose.title || `${drafts.filter(p=>p.kind==='post').length} posts from your saved salon details`;
         } else if(stage===1) {
           result=`${new Set(drafts.flatMap(mediaPhotoIds)).size} photos with permission`;
-          drafts=await Promise.all(drafts.map(async p=>({...p,image_url:await artwork(row.beautician_id,p,ctx.profile),preparation_id:row.id})));
-        } else if(stage===2) {
-          const written=[];
+          // Bound image memory for selections of up to ten high-resolution photos.
+          const rendered=[];
           for(const post of drafts) {
-            const words=post.kind==='reel_plan'?{caption:post.caption,hashtags:post.hashtags}:await writer.write(post,ctx);
+            rendered.push({...post,image_url:await artwork(row.beautician_id,post,ctx.profile),preparation_id:row.id});
+          }
+          drafts=rendered;
+        } else if(stage===2) {
+          // Resume at the last caption on a long batch. Saving also renews the lease.
+          const written=drafts.slice(0,row.details.written_count || 0);
+          for(const post of drafts.slice(written.length)) {
+            const words=post.kind==='reel_plan'?{caption:post.caption,hashtags:post.hashtags}:await writer.write(post,ctx,null,row.request.text);
             written.push({...post,...words,prepared_caption:words.caption,prepared_hashtags:words.hashtags || []});
+            if (written.length<drafts.length) await save({details:{...row.details,written_count:written.length,
+              drafts:[...written,...drafts.slice(written.length)]}});
           }
           drafts=written;result=`${drafts.filter(p=>p.kind==='post').length} captions written`;
         } else if(stage===3) {
           const fresh=await context(row.beautician_id);
+          if (drafts.some(p=>p.claims?.some(c=>c.kind==='returning'))) await withReturns(fresh);
           drafts=await Promise.all(drafts.map(async post=>{
             const updated={...post,...checkFacts(post,fresh)};
             if(updated.media?.type!=='none' && updated.kind!=='reel_plan' && !updated.image_url) updated.image_url=await artwork(row.beautician_id,updated,fresh.profile);
@@ -407,14 +441,24 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
     saved=await recheck(owner,saved.id);
     return {post:publicPost(saved,await connections(owner))};
   }
-  async function approve(owner,id,expectedHash) {
+  async function approve(owner,id,expectedHash,{manual=false,expectedVersion}={}) {
     const post=await recheck(owner,id);assertEditable(post);
+    // Timing and hold changes don't change the image/caption hash. A second
+    // device may have changed the plan while the review sheet was open.
+    if(expectedVersion!==undefined && expectedVersion!==post.version)
+      throw contentError('The post or its timing changed. Check the latest version before approving.',409,'version_conflict',{post:publicPost(post)});
     if(post.kind==='reel_plan') throw contentError('This is a filming plan. There is no video to publish yet.',409);
     if(post.facts?.some(f=>f.status==='block')) throw contentError(post.facts.find(f=>f.status==='block').label,409,'facts_blocked',{post:publicPost(post)});
     if(typeof expectedHash!=='string' || expectedHash!==materialHash(post) || expectedHash!==post.material_hash) throw contentError('This post changed since you checked it. Approve the updated version.',409,'hash_changed',{post:publicPost(post)});
     const past=post.scheduled_for && Date.parse(post.scheduled_for)<=+now();
-    const saved=await savePost(owner,post,{status:post.scheduled_for && !post.held?'scheduled':'approved',approved_at:now().toISOString(),approved_hash:post.material_hash,
-      scheduled_for:past?new Date(+now()+10*60000).toISOString():post.scheduled_for,change_note:null,failure_reason:null});
+    // Hold atomically, even for a previously scheduled post. The update checks
+    // both the version and publishing claim, so a racing publisher wins safely.
+    const plan=manual
+      ? {status:'approved',held:true,scheduled_for:null,timing_reason:'You chose to post this yourself'}
+      : {status:post.scheduled_for && !post.held?'scheduled':'approved',
+         scheduled_for:past?new Date(+now()+10*60000).toISOString():post.scheduled_for};
+    const saved=await savePost(owner,post,{...plan,approved_at:now().toISOString(),approved_hash:post.material_hash,
+      change_note:null,failure_reason:null});
     const learned=[];
     if(post.edited_by_owner && post.prepared_caption && (post.prepared_caption!==post.caption || JSON.stringify(post.prepared_hashtags)!==JSON.stringify(post.hashtags))) {
       const candidates=learnFromEdit(post.prepared_caption,post.caption,now().toISOString(),{beforeHashtags:post.prepared_hashtags,afterHashtags:post.hashtags});
@@ -427,7 +471,7 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
         learned.push(data);
       }
     }
-    return {post:publicPost(saved,await connections(owner)),learned_rules:learned,note:past?'That time had passed, so it will go out in 10 minutes.':undefined};
+    return {post:publicPost(saved,await connections(owner)),learned_rules:learned,note:!manual&&past?'That time had passed, so it will go out in 10 minutes.':undefined};
   }
   async function timing(owner,id,at) {
     if(at!==null && (typeof at!=='string' || !/T.*(?:Z|[+-]\d\d:\d\d)$/.test(at) || !Number.isFinite(Date.parse(at)))) throw contentError('Choose a date and time with its timezone.',400);
@@ -436,7 +480,7 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
       ...(post.approved_hash?{status:at?'scheduled':'approved'}:{}),timing_reason:at?'The time you chose':'Held until you choose a time'});
     return {post:publicPost(saved,await connections(owner)),note:'Time changed. Your approval still stands.'};
   }
-  async function action(owner,id,name) {
+  async function action(owner,id,name,{manualHash}={}) {
     let post=await getPost(owner,id,{includeDeleted:name==='restore'});assertEditable(post);
     if(name==='move-back') post=await savePost(owner,post,{status:'draft',approved_at:null,approved_hash:null,change_note:null});
     else if(name==='remove') {
@@ -446,6 +490,7 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
     else if(name==='posted-by-owner') {
       post=await recheck(owner,id);assertEditable(post);
       if(post.kind==='reel_plan' || post.facts?.some(f=>f.status==='block')) throw contentError('Check the facts and permission before marking this post as posted.',409,'facts_blocked');
+      if(manualHash!==undefined && (!post.held || post.scheduled_for || post.approved_hash!==manualHash)) throw contentError('The post or its schedule has changed. Check it again before marking it posted.',409);
       if(!post.approved_hash || post.approved_hash!==materialHash(post)) throw contentError('Check and approve this post before marking it as posted.',409);
       post=await savePost(owner,post,{status:'posted',published_by_owner:true,posted_at:now().toISOString(),failure_reason:null});
     } else if(['retry','post-now'].includes(name)) {
@@ -546,7 +591,7 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
           const usedPhotos=new Set(ctx.posts.flatMap(mediaPhotoIds));
           const photo=ctx.photos.find(p=>p.treatment_id && validConsent(p,ctx) && !usedPhotos.has(p.id));
           const offer=ctx.offers.find(p=>offerLive(p,now()) && !ctx.posts.some(post=>post.claims?.some(c=>c.promo_code_id===p.id)));
-          const review=ctx.reviews.find(r=>r.is_public && r.platform!=='google' && ctx.reviewPermissions.some(p=>p.review_id===r.id)
+          const review=ctx.reviews.find(r=>shareableReview(r,ctx)
             && !ctx.posts.some(p=>p.claims?.some(c=>c.review_id===r.id)));
           if(gap) {request=gap.request;key=`gap:${request.day}`;}
           else if(photo) {request={type:'show_work',photo_ids:[photo.id]};key=`photo:${photo.id}`;}
@@ -564,7 +609,16 @@ export function createContentV2Service({db=supabase,now=()=>new Date(),gapCalend
     }
     return {started};
   }
-  return {home,context,connections,profile,enabled,getPost,recheckPost:recheck,results,prepare,preparation,ask,processPreparation,processPending,recheckDue,
+  async function manualCopy(owner,id,expectedHash) {
+    const post=await recheck(owner,id);
+    assertEditable(post);
+    if(post.kind==='reel_plan' || post.status!=='approved' || !post.held || post.scheduled_for ||
+       post.facts?.some(f=>f.status==='block') || post.approved_hash!==expectedHash || expectedHash!==materialHash(post)) {
+      throw contentError('This post changed. Open it again and check the details before sharing.',409,'manual_changed',{post:publicPost(post)});
+    }
+    return {post:publicPost(post)};
+  }
+  return {home,suggestions,manualCopy,context,connections,profile,enabled,getPost,recheckPost:recheck,results,prepare,preparation,ask,processPreparation,processPending,recheckDue,
     edit,revise,undo,approve,timing,action,photos,savePhoto,voice,forget,offers,prepareOpportunities,
     listPosts:async(owner,status)=>({posts:(await rows('content_posts',owner,q=>q.is('deleted_at',null).eq('status',status || 'posted'))).filter(p=>p.post_type!=='gallery').map(p=>publicPost(p))})};
 }

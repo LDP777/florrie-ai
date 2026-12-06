@@ -23,7 +23,7 @@ export function TimeSheet({ post,busy,onClose,onTime }) {
 export function ItemSheet({ post,owner,busy,onClose,onAction,onTime,onCopy,onSelf,onConnect }) {
   const state=stateLabel(post),live=!!(post.external_post_id || post.published_by_owner),posting=state==='Posting',approved=['approved','scheduled'].includes(post.status);
   return <ContentSheet title={post.kind==='reel_plan'?'To film':'Your post'} onClose={onClose}><PrivateSection>
-    <div className="cv2-item-summary"><span className="cv2-state">{state}</span><h3>{postTitle(post)}</h3><p>{live?'Posted':post.status==='failed'?'Was due':'Goes out'} {when(live?post.posted_at:postTime(post))}</p></div>
+    <div className="cv2-item-summary"><span className="cv2-state">{state}</span><h3>{postTitle(post)}</h3>{post.kind!=='reel_plan'&&(post.held&&!live&&approved?<p>Florrie won’t publish this unless you schedule it.</p>:<p>{live?'Posted':post.status==='failed'?'Was due':'Goes out'} {when(live?post.posted_at:postTime(post))}</p>)}</div>
     {state==='Waiting for Instagram'&&<Notice title="Waiting for Instagram"><p>Your approval is safe. This post can go out when you reconnect.</p><Button variant="secondary" onClick={onConnect}>Reconnect Instagram</Button></Notice>}
     {post.status==='failed'&&<Notice danger title="Didn't post"><p>{post.failure_reason || 'Instagram did not accept this post.'}</p><Button variant="secondary" disabled={busy} onClick={()=>onAction('retry')}>Try again</Button></Notice>}
     {posting&&<p className="cv2-notice">Florrie is checking with Instagram. This post will stay here until there is an answer.</p>}
@@ -39,7 +39,40 @@ function ReelPlan({post,onCopy}) {
   const text=[postTitle(post),...asArray(reel.shots).map((shot,index)=>`${index+1}. ${shot.instruction} (${shot.seconds}s)\n${shot.words || shot.on_screen || shot.on_screen_words || ''}${shot.spoken_line?`\nSay: ${shot.spoken_line}`:''}`),post.caption,...asArray(reel.needs)].join('\n\n');
   return <><div className="cv2-reel-frame"><Icon name="video" size={30}/><strong>You film this.</strong><p>Florrie has written the shots and words. There is no video yet.</p></div><h3>{typeof reel.length==='string' ? reel.length : `${reel.length_seconds || reel.length || 15} second plan`}</h3><ol className="cv2-shots">{asArray(reel.shots).map((shot,index)=><li key={index}><strong>{shot.instruction}</strong><small>{shot.seconds} seconds</small><p>{shot.words || shot.on_screen || shot.on_screen_words}</p>{shot.spoken_line&&<p>Say: {shot.spoken_line}</p>}</li>)}</ol><h3>Caption for later</h3><p>{post.caption}</p>{asArray(reel.needs).map(need=><p key={need} className="cv2-muted">{need}</p>)}<Button variant="secondary" fullWidth onClick={()=>onCopy(text)}>Copy the shot list and words</Button></>;
 }
-export function PostYourselfSheet({post,busy,onClose,onShare,onCopy,onPosted}) { return <ContentSheet title="Post it yourself" onClose={onClose}><PrivateSection><p>Three steps. Florrie can't confirm these posts, so she'll count them as posted by you.</p><ol className="cv2-manual-steps"><li><h3>Save the image</h3><ContentImage post={post}/><p>Save Image from the share sheet. On the web, press and hold the image or download it.</p><Button variant="secondary" disabled={busy} onClick={onShare}>Save the image</Button></li><li><h3>Copy caption</h3><Button variant="secondary" onClick={()=>onCopy([post.caption,asArray(post.hashtags).join(' ')].filter(Boolean).join('\n\n'))}>Copy caption</Button></li><li><h3>Post it in Instagram and come back</h3></li></ol><Button fullWidth disabled={busy} onClick={onPosted}>I've posted it</Button></PrivateSection></ContentSheet>; }
+export function PostYourselfSheet({post,busy,onClose,onExport,onPosted}) {
+  const [part,setPart]=useState(null);
+  const [feedback,setFeedback]=useState({});
+  const disabled=busy||!!part;
+  async function take(key) {
+    if(disabled)return;
+    setPart(key);setFeedback({});
+    try{setFeedback({key,...await onExport(key)});}
+    catch(error){setFeedback({key,error:error.message||'Open the post again and try once more.'});}
+    finally{setPart(null);}
+  }
+  function control(key,label,icon){
+    return <div className="cv2-take">
+      <Button fullWidth variant="secondary" disabled={disabled} onClick={()=>take(key)}>
+        <Icon name={icon} size={18}/>{part===key?'Checking post…':label}
+      </Button>
+      {feedback.key===key&&<>
+        <p role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</p>
+        {feedback.text&&<textarea readOnly aria-label="Text to copy" rows={4} onFocus={event=>event.target.select()} value={feedback.text}/>}
+      </>}
+    </div>;
+  }
+  return <ContentSheet title="Post it yourself" onClose={onClose}><PrivateSection>
+    <div className="cv2-manual-summary"><ContentImage post={post}/><div><h3>{postTitle(post)}</h3><p>Off the schedule. Florrie won’t post this for you.</p></div></div>
+    {control('image','Save or share image','image')}
+    {control('caption','Copy caption','edit')}
+    {post.link_url&&<>{control('link','Copy booking link','link')}
+      <p className="cv2-muted">Put this link in your Story or bio to see bookings from this post in Results.</p></>}
+    <div className="cv2-manual-finish">
+      <p>Come back once it’s live to mark it as posted.</p>
+      <Button fullWidth disabled={disabled} onClick={onPosted}>I've posted it</Button>
+    </div>
+  </PrivateSection></ContentSheet>;
+}
 export { default as PhotosSheet } from './PhotosSheet.jsx';
 export function OffersSheet({data,onClose}) { return <ContentSheet title="Offers" onClose={onClose}><PrivateSection>{asArray(data?.offers).length ? asArray(data.offers).map(offer=><article className="cv2-card cv2-offer" key={offer.id}><span className="cv2-eyebrow">Approved offer</span><h3>{offer.title || offer.code}</h3><p>{offer.description || offer.terms}</p>{offer.code&&<p>Code: <strong>{offer.code}</strong></p>}<h4>What Florrie tells a client who asks</h4><blockquote>{offer.client_reply}</blockquote></article>):<p>No approved offers yet. Add and approve an offer in your promotion settings.</p>}</PrivateSection></ContentSheet>; }
 export function VoiceSheet({data,busy,onClose,onForget}) { return <ContentSheet title="How you write" onClose={onClose}><PrivateSection><p className="cv2-muted">Florrie learns from words you edit and then approve.</p>{asArray(data?.rules).length ? <ul className="cv2-voice-list">{data.rules.map(rule=><li key={rule.id}><span>{rule.kind==='replace'?<>Write “{rule.to_text}” instead of “{rule.from_text}”</>:rule.kind==='no_exclaim'?'Leave out exclamation marks':rule.kind==='sign_off'?`Sign off with “${rule.value}”`:`Use up to ${rule.value} hashtags`}</span><Button variant="quiet" size="sm" disabled={busy} onClick={()=>onForget(rule.id)}>Forget</Button></li>)}</ul>:<p>No learned rules yet. Make a post sound like you, then approve it.</p>}</PrivateSection></ContentSheet>; }

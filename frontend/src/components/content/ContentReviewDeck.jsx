@@ -80,7 +80,7 @@ function CaptionEditor({ post, ownerId, onSave, onReady }) {
     </div>}
   </section>;
 }
-export default function ContentReviewDeck({ posts, ids,index,approved,owner,busy,onClose,onAdvance,onApprove,onChange,onTime,onRevise,onUndo,onDelete,onSave,onConnect,connected,editing,setEditing }) {
+export default function ContentReviewDeck({ posts, ids,index,approved,owner,busy,onClose,onAdvance,onApprove,onManual,onChange,onTime,onRevise,onUndo,onDelete,onSave,onConnect,connected,editing,setEditing }) {
   const { hidden } = useClientPrivacy();
   const [justApproved,setJustApproved] = useState(false);
   const flush = useRef(null), timer=useRef(null);
@@ -107,9 +107,14 @@ export default function ContentReviewDeck({ posts, ids,index,approved,owner,busy
         {editing ? <CaptionEditor key={post.id} post={post} ownerId={owner.id} onSave={(caption,version,hashtags)=>onSave(post,caption,version,hashtags)} onReady={fn=>{flush.current=fn;}}/> : <ContentPostPreview post={post} owner={owner}/>}
         {(post.last_revision || post.can_undo) && <div className="cv2-revision"><span>{typeof post.last_revision==='string'?post.last_revision:post.last_revision?.note || 'Your change is saved.'}</span><Button variant="quiet" size="sm" disabled={busy} onClick={()=>onUndo(post)}>Undo</Button></div>}
         <FactsCard post={post} busy={busy} onFix={instruction=>onRevise(post,instruction)}/>
-        <div className="cv2-timing"><Icon name="clock" size={19}/><div><strong>Goes out {when(postTime(post))}</strong><p>{post.timing?.reason || post.timing_reason}</p><Button variant="quiet" size="sm" onClick={()=>onTime(post)} disabled={busy}>Change time</Button></div></div>
+        <div className="cv2-timing"><Icon name="clock" size={19}/><div><strong>{postTime(post)?'Planned for '+when(postTime(post)):'No time set'}</strong><p>{post.timing?.reason || post.timing_reason}</p><Button variant="quiet" size="sm" onClick={()=>onTime(post)} disabled={busy}>Change time</Button></div></div>
       </div>
-      <footer className="cv2-deck-actions">{editing ? <Button fullWidth size="lg" onClick={finishEditing}>Done editing</Button> : <><Button variant="secondary" size="lg" disabled={busy||justApproved} onClick={()=>onChange(post)}>Change</Button>{isBlocked(post) ? <Button size="lg" disabled={busy} onClick={()=>asArray(post.alternatives).length?onRevise(post,'other_photo'):onDelete(post,true)}>{asArray(post.alternatives).length?'Use a different photo':"Don't post this one"}</Button> : <Button size="lg" disabled={busy||justApproved} onClick={approve}>{justApproved ? <><Icon name="check" size={18}/>Approved</> : busy ? 'Saving...' : 'Approve'}</Button>}</>}</footer>
+      <footer className="cv2-deck-actions">
+        {!editing&&!isBlocked(post)&&<small className="cv2-approval-time">
+          {!postTime(post)?'No posting time set':!connected&&post.platform!=='google'?'Automatic posting waits for Instagram':
+            Date.parse(postTime(post))<=Date.now()?'If scheduled, this goes out in 10 minutes':'If scheduled, '+when(postTime(post))}
+        </small>}
+        {editing ? <Button fullWidth size="lg" onClick={finishEditing}>Done editing</Button> : <><Button variant="secondary" size="lg" disabled={busy||justApproved} onClick={()=>onChange(post)}>Change</Button>{isBlocked(post) ? <Button size="lg" disabled={busy} onClick={()=>asArray(post.alternatives).length?onRevise(post,'other_photo'):onDelete(post,true)}>{asArray(post.alternatives).length?'Use a different photo':"Don't post this one"}</Button> : <Button size="lg" disabled={busy||justApproved} onClick={approve}>{justApproved ? <><Icon name="check" size={18}/>Approved</> : busy ? 'Saving...' : postTime(post)?'Approve & schedule':'Approve'}</Button>}{!isBlocked(post)&&<Button className="cv2-manual-option" variant="quiet" disabled={busy||justApproved} onClick={()=>onManual(post)}>Post it myself</Button>}</>}</footer>
     </> : <div className="cv2-done"><h2 id="cv2-deck-heading" tabIndex={-1} data-dialog-heading>This post is no longer here</h2><Button onClick={()=>onAdvance(null)}>Continue checking</Button><Button variant="quiet" onClick={onClose}>Close</Button></div>}
   </ContentDialog>;
 }

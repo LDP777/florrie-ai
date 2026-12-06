@@ -36,7 +36,7 @@ async function photoBuffer(value, loadImage, sharpImpl) {
   return input;
 }
 
-async function textLayer(text, { size = 32, maxHeight = 100, width = TEXT_WIDTH, title = false, color = INK, weight = '' } = {}, sharpImpl) {
+async function textLayer(text, { size = 32, maxHeight = 100, width = TEXT_WIDTH, title = false, color = INK, weight = '', align = 'left' } = {}, sharpImpl) {
   if (!String(text || '').trim()) return null;
   const font = title ? FONTS.title : FONTS.body;
   const words = `<span foreground="${color}">${escape(text)}</span>`;
@@ -45,7 +45,7 @@ async function textLayer(text, { size = 32, maxHeight = 100, width = TEXT_WIDTH,
   // more room. No truncation or ellipsis can silently remove offer terms.
   for (let attempt = 0; attempt < 8; attempt++) {
     const rendered = await sharpImpl({ text: { text: words, font: `${font.family} ${weight} ${size}`.replace(/\s+/g, ' ').trim(),
-      fontfile: font.file, width, rgba: true, dpi: 72, wrap: 'word-char', spacing: Math.round(size * .18) } }).png().toBuffer({ resolveWithObject: true });
+      fontfile: font.file, width, align, rgba: true, dpi: 72, wrap: 'word-char', spacing: Math.round(size * .18) } }).png().toBuffer({ resolveWithObject: true });
     if (rendered.info.height <= maxHeight && rendered.info.width <= width) return rendered.data;
     const fitted = Math.floor(size * Math.min(maxHeight / rendered.info.height, width / rendered.info.width) * .95);
     if (size <= minimumSize) break;
@@ -59,6 +59,29 @@ function flower() {
   return svg(48, 48, `${petals}<circle cx="24" cy="24" r="7" fill="${GOLD}"/>`);
 }
 
+// A square-safe centre keeps the number and the thank-you visible in the grid.
+// Render the salon name with the same bundled faces as the rest of Content.
+async function thankYouCard(layout, profile, engine) {
+  const petals = Array.from({length:5},(_,i)=>Array.from({length:10},(_,j)=>
+    '<ellipse cx="936" cy="-77" rx="'+(108+j*9)+'" ry="'+(232+j*11)+'" transform="rotate('+i*72+' 936 144)" />').join('')).join('');
+  const layers=[{input:svg(WIDTH,HEIGHT,
+    '<defs><linearGradient id="paper" x2="1" y2="1"><stop stop-color="#FFFAF3"/><stop offset="1" stop-color="#F2D6DB"/></linearGradient></defs>'+
+    '<rect width="1080" height="1350" fill="url(#paper)"/><g fill="none" stroke="#BC627E" stroke-width="1.8" opacity=".36">'+petals+'</g>'+
+    '<circle cx="936" cy="144" r="56" fill="#CA9E67" opacity=".8"/><path d="M480 863h120" stroke="#BD935E" stroke-width="4"/>'),left:0,top:0}];
+  async function centre(value, y, opts) {
+    const input=await textLayer(value,{...opts,align:'centre'},engine);
+    const {width,height}=await engine(input).metadata();
+    layers.push({input,left:Math.round((WIDTH-width)/2),top:Math.round(y-height/2)});
+  }
+  layers.push({input:flower(),left:516,top:135});
+  await centre(profile.business_name || 'Thank you',258,{size:34,maxHeight:80,width:820,weight:'Bold'});
+  await centre(layout.headline,550,{title:true,size:278,maxHeight:260,width:900,color:MAROON});
+  await centre(layout.lines[0],763,{size:50,maxHeight:72,width:930});
+  await centre(layout.lines[1],1010,{title:true,size:63,maxHeight:210,width:560,color:MAROON});
+  return engine({create:{width:WIDTH,height:HEIGHT,channels:3,background:CREAM}}).composite(layers)
+    .jpeg({quality:92,chromaSubsampling:'4:4:4'}).toBuffer();
+}
+
 // Pure apart from the injected image loader. Only sizing, orientation and
 // JPEG encoding touch a photo; the whole original image stays in the frame.
 export async function renderContentV2Image(post, profile = {}, { loadImage, sharpImpl = sharp } = {}) {
@@ -70,6 +93,7 @@ export async function renderContentV2Image(post, profile = {}, { loadImage, shar
   }
   const layout = media.layout;
   if (media.type !== 'layout' || !layout || typeof layout !== 'object') throw fail('Choose a photo or a layout before making this artwork.');
+  if (layout.kind==='thank_you') return thankYouCard(layout,profile,sharpImpl);
   const layers = [];
   const addText = async (text, top, options = {}, left = MARGIN) => {
     const input = await textLayer(text, options, sharpImpl);

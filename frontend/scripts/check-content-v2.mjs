@@ -13,7 +13,7 @@ const output=process.env.VISUAL_OUTPUT_DIR;
 const hasSupabase=existsSync(join(dist,'assets'))&&readdirSync(join(dist,'assets')).filter(name=>/^(supabase|index)-.*\.js$/.test(name)).some(name=>/https:\/\/[a-z0-9-]+\.supabase\.co/.test(readFileSync(join(dist,'assets',name),'utf8')));
 if(!hasSupabase)throw new Error('Build with VITE_SUPABASE_URL=https://placeholder.supabase.co VITE_SUPABASE_ANON_KEY=placeholder VITE_API_URL=https://api.florrie.ai before running Content v2 browser checks.');
 const fontRoot=new URL('../../backend/src/services/content-v2/fonts/',import.meta.url).pathname;
-const sizes=[[320,568],[375,667],[390,844],[430,932]];
+const sizes=[[390,844],[320,568],[375,667],[430,932]];
 const engines=process.env.CONTENT_V2_BROWSER?[process.env.CONTENT_V2_BROWSER]:['chromium','webkit'];
 const now=new Date('2026-11-23T10:00:00Z');
 const axe=readFileSync(require.resolve('axe-core/axe.min.js'),'utf8');
@@ -55,6 +55,13 @@ function fixtureSource({mode,base}) {
   let saved;try{saved=JSON.parse(sessionStorage.getItem('cv2-fixture')||'null');}catch{}
   const state=window.cv2=saved||{mode,posts:mode==='first'||mode==='preparing'?[]:posts,reel:mode==='first'||mode==='preparing'?[]:[reel],writes:[],preparation:null,connected:mode!=='waiting',conflict:false,failSave:false,rules:[],deleted:[],unexpected:[]};
   if(!saved){
+    if(mode==='ideas'||mode==='gone'){
+      state.example=state.posts[0];state.posts=[];
+      state.ideas=[
+        {id:'returning-180',kind:'thanks',label:'From Milestones',title:'Thank your regulars',detail:'180 clients have visited more than once. Make a card and caption to thank them.',cover:'180',sub:'clients have come back',request:{type:'thank_you',returning_count:180}},
+        {id:'gap',kind:'gap',label:'From your diary',title:'Fill Thursday at 2pm',detail:'26 November has room for a brow lamination or lash lift.',cover:'2pm',sub:'Thursday 26 November',request:{type:'fill_gap',day:'2026-11-26'}}
+      ];
+    }
     if(mode==='changed'){state.posts[0].caption=state.posts[0].caption.replace('from 2pm','from 3pm');state.posts[0].purpose.title='Fills Thursday from 3pm';state.posts[0].facts[1].label='Free Thursday from 3pm';state.posts[0].facts[1].private_label='Free Thursday from 3pm';state.posts[0].change_note={kind:'facts',was_approved:true,reasons:['2pm on Thursday was booked'],changes:[{from:'from 2pm',to:'from 3pm'}]};state.posts[0].state='Needs your OK again';}
     if(mode==='withdrawn'){state.posts[0].facts[2].status='block';state.posts[0].facts[2].label='Jess withdrew permission for this photo.';state.posts[0].change_note={kind:'blocked',was_approved:true,reasons:['Jess withdrew permission for this photo.']};state.posts[0].state='Needs a decision';}
     if(['failed','waiting','posted','unconfirmed','posting'].includes(mode)){const post=state.posts.shift();post.status=mode==='failed'?'failed':mode==='posted'||mode==='unconfirmed'?'posted':'scheduled';post.state=({failed:"Didn't post",waiting:'Waiting for Instagram',posted:'Posted',unconfirmed:'Needs a decision',posting:'Posting'})[mode];post.approved_hash=post.material_hash;post.failure_reason='Instagram refused this image. Choose a supported image.';post.posted_at='2026-11-23T09:00:00Z';if(mode==='posted')post.external_post_id='ig-test-confirmed';if(mode==='posting')post.publish_claimed_at='2026-11-23T09:59:00Z';state.posts.push(post);}
@@ -76,7 +83,8 @@ function fixtureSource({mode,base}) {
     if(path.startsWith('/api/content/v2/')){
       const sub=path.slice('/api/content/v2'.length),body=options.body?JSON.parse(options.body):{};
       if(method!=='GET'){state.writes.push({sub,method,body});persist();}
-      if(sub==='/home')return json(home());
+      if(sub==='/home')return json({...home(),last_outcome:state.outcome});
+      if(sub==='/suggestions')return json({ideas:state.ideas||[]});
       if(sub==='/photos'){
         if(mode==='gallery'){
           if(method==='PATCH')state.permission=body.permission_status;
@@ -91,6 +99,16 @@ function fixtureSource({mode,base}) {
       if(sub.startsWith('/results'))return json({measured:[{post_id:ids[0],title:'Thursday afternoon',bookings:3,value_pence:14500}],total:{bookings:3,value_pence:14500,pending:1,cancelled:1},inferred:[{explanation:'Florrie thinks "Brows" may have helped a brow booking made today. It did not come through the link, so it is not counted above.'}]});
       if(sub==='/posts')return json({posts:state.posts.filter(p=>p.status==='posted')});
       if(sub==='/preparations'||sub==='/ask'){if(body.text&&/brow/i.test(body.text))return json({needs:'photos'});state.preparation={id:'55555555-5555-4555-8555-555555555555',status:'running',step:2,label:'your posts',details:{steps:[{result:'Thursday is free from 2pm'},{result:'2 photos with permission'}]}};persist();return json(state.preparation);}
+      if(sub.startsWith('/preparations/')&&state.finish){
+        const id=state.preparation.id;
+        state.preparation=null;state.finish=false;
+        if(mode==='ideas'){
+          const post={...state.example,link_url:'https://example.test/my-post',purpose:{title:'Thank your regulars'},caption:'180 clients have come back. Thank you x'};
+          state.posts.push(post);state.ideas.shift();
+        }
+        state.outcome={id,post_ids:state.posts.map(p=>p.id),notes:mode==='gone'?['The opening has gone. Try another date.']:[]};
+        persist();return json({id,status:'done'});
+      }
       if(sub.startsWith('/preparations/'))return json(state.preparation);
       const match=sub.match(/^\/posts\/([^/]+)(?:\/(.+))?$/);
       if(match){const post=state.posts.find(p=>p.id===match[1])||state.reel.find(p=>p.id===match[1])||state.deleted.find(p=>p.id===match[1]);if(!post)return json({error:'Not found'},404);const action=match[2];if(method==='GET')return json({post});
@@ -99,6 +117,10 @@ function fixtureSource({mode,base}) {
           if(state.conflict){state.conflict=false;post.version++;post.caption='The version saved on another device.';persist();return json({error:'This post changed elsewhere.',post},409);}
           if(body.expected_version!==post.version)return json({error:'This post changed elsewhere.',post},409);
           post.history.push(clone(post));post.caption=body.caption;if(body.hashtags)post.hashtags=body.hashtags;post.version++;post.material_hash=`edited-${post.version}`;post.status='draft';post.state='Ready to check';post.edited_by_owner=true;
+        }else if(action==='manual'||action==='manual-copy'){
+          if(body.expected_hash!==post.material_hash)return json({error:'Check the updated post.'},409);
+          if(action==='manual')Object.assign(post,{held:true,approved_hash:post.material_hash,status:'approved',scheduled_for:null,timing:{at:null},state:'Approved, not scheduled'});
+          else if(!post.held)return json({error:'Still scheduled'},409);
         }else if(action==='approve'){if(body.expected_hash!==post.material_hash)return json({error:'This post changed since you checked it.',post},409);post.status='scheduled';post.state='Scheduled';post.approved_hash=post.material_hash;}
         else if(action==='revise'){post.history.push(clone(post));if(body.instruction==='other_photo'){post.image_url=`${base}/__content-photo/3`;post.last_revision='Photo changed. The words are the same.';post.change_note=null;post.facts.forEach(f=>{if(f.status==='block')f.status='ok';});}else{post.caption=post.caption.replace('has opened up.','is free.').replace('A little festive treat. ','');post.last_revision='Softer wording. The facts are the same.';}post.version++;post.material_hash=`revised-${post.version}`;post.can_undo=true;}
         else if(action==='undo'){const previous=post.history.pop();if(previous)Object.assign(post,previous);post.version++;post.material_hash=`undo-${post.version}`;post.can_undo=post.history.length>0;}
@@ -127,7 +149,7 @@ async function fixture(browser,mode='ready',width=390,height=844){
   await page.clock.setFixedTime(now);await page.goto(base+'/content');
   await page.addStyleTag({content:`@font-face{font-family:'Playfair Display';src:url('${base}/__content-font/PlayfairDisplay.ttf')}@font-face{font-family:'Plus Jakarta Sans';src:url('${base}/__content-font/PlusJakartaSans.ttf')}`});
   await page.evaluate(()=>document.fonts.ready);
-  try{await page.locator('.cv2-ready').waitFor({timeout:10000});}catch(error){const body=(await page.locator('body').innerText()).slice(0,600);await context.close();throw new Error(`Content did not load: ${body}; browser errors: ${errors.join(', ')}; ${error.message}`);}
+  try{await page.locator('.cv2-ready,.cv2-start').first().waitFor({timeout:10000});}catch(error){const body=(await page.locator('body').innerText()).slice(0,600);await context.close();throw new Error(`Content did not load: ${body}; browser errors: ${errors.join(', ')}; ${error.message}`);}
   return{context,page,errors};
 }
 async function audit(page,label){await page.evaluate(axe);const result=await page.evaluate(async()=>{const results=await window.axe.run({include:[document.querySelector('[data-content-dialog]:last-of-type')||document.querySelector('.cv2-page')]},{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return results.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))}));});assert.deepEqual(result,[],`${label}: WCAG A/AA violations ${JSON.stringify(result)}`);}
@@ -138,6 +160,49 @@ try {
 for(const engine of engines){const browser=await(engine==='webkit'?webkit.launch():launch());try{
 for(const [width,height] of sizes){
   console.log(`Checking ${engine} at ${width} x ${height}`);
+  if(width===390||width===320){
+    const ideas=await fixture(browser,'ideas',width,height),page=ideas.page;
+    await button(page,'Make a draft').waitFor();
+    await shot(page,'30-ideas',engine,width);
+    if(width===390)await audit(page,engine+' salon ideas');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await button(page,'Next idea').click();await page.getByText('Fill Thursday at 2pm').waitFor();
+    await shot(page,'31-diary',engine,width);
+    await button(page,'Previous idea').click();
+    await button(page,'Hide client details').click();
+    assert.doesNotMatch(await page.locator('.cv2-page').innerText(),/180 clients|Fill Thursday/);
+    await button(page,'Hide client details').click();
+    await button(page,'Make a draft').click();
+    await page.locator('.cv2-steps').waitFor();
+    assert.deepEqual(await page.evaluate(()=>cv2.writes.at(-1).body.request),{type:'thank_you',returning_count:180});
+    await page.evaluate(()=>{cv2.finish=true;});
+    await button(page,'Check 1 post').click();
+    await button(page,'Post it myself').click();
+    assert.equal(await page.evaluate(()=>cv2.posts[0].status),'draft');
+    await button(page,'Approve for manual posting').click();
+    await button(page,'Copy caption').waitFor();
+    assert.equal(await page.evaluate(()=>cv2.posts[0].held),true);
+    await shot(page,'32-manual',engine,width);
+    if(width===390)await audit(page,engine+' manual sharing');
+    await button(page,'Copy caption').click();
+    await page.waitForFunction(()=>cv2.writes.some(w=>w.sub.endsWith('/manual-copy')));
+    assert.equal(await page.evaluate(()=>cv2.posts[0].status),'approved');
+    await button(page,'Close sheet').last().click();
+    await page.reload();
+    await page.locator('.cv2-item-row').filter({hasText:'Thank your regulars'}).click();
+    await button(page,'Post it yourself').click();
+    await button(page,"I've posted it").click();
+    await page.getByText(/You posted this yourself/).waitFor();
+    assert.equal(await page.evaluate(()=>cv2.writes.some(w=>w.sub.endsWith('/approve')||w.sub.endsWith('/post-now'))),false);
+    await clean(ideas);
+    const gone=await fixture(browser,'gone',width,height);
+    await button(gone.page,'Next idea').click();await button(gone.page,'Make a draft').click();
+    await gone.page.locator('.cv2-steps').waitFor();
+    await gone.page.evaluate(()=>{cv2.finish=true;});
+    await gone.page.getByText('The opening has gone. Try another date.').waitFor();
+    await clean(gone);
+    checks.push(engine+' '+width+' private ideas, completed drafts, manual hold, explicit posting and stale gaps');
+  }
   let f=await fixture(browser,'ready',width,height),p=f.page;
   const primary=p.locator('.cv2-page .fl-btn--primary:visible');assert.equal(await primary.count(),1);
   const bounds=await button(p,'Check 3 posts').boundingBox();const dock=await p.locator('.fl-app-dock').boundingBox();assert.ok(bounds.y+bounds.height<=(dock?.y||height-80)+1,`Primary above dock at ${width}`);
@@ -156,8 +221,8 @@ for(const [width,height] of sizes){
   await shot(p,'01-home',engine,width);if(width===390)await audit(p,`${engine} home`);
   await button(p,'Check 3 posts').click();await p.getByRole('heading',{name:'1 of 3',exact:true}).waitFor();
   await shot(p,'02-review-1',engine,width);if(width===390)await audit(p,`${engine} deck`);
-  for(let i=0;i<3;i++){const approve=button(p,'Approve');const b=await approve.boundingBox();assert.ok(b.y+b.height<=height+1&&b.y>=0,'Approval stays visible without scrolling');await approve.click();await p.getByRole('heading',{name:i<2?`${i+2} of 3`:'3 posts approved',exact:true}).waitFor();}
-  await shot(p,'07-done',engine,width);await button(p,'Done').click();await p.getByRole('heading',{name:'Nothing to check',exact:true}).waitFor();
+  for(let i=0;i<3;i++){const approve=button(p,'Approve & schedule');const b=await approve.boundingBox();assert.ok(b.y+b.height<=height+1&&b.y>=0,'Approval stays visible without scrolling');await approve.click();await p.getByRole('heading',{name:i<2?`${i+2} of 3`:'3 posts approved',exact:true}).waitFor();}
+  await shot(p,'07-done',engine,width);await button(p,'Done').click();await p.getByRole('heading',{name:'What shall we post?',exact:true}).waitFor();
   assert.equal(await p.evaluate(()=>cv2.posts.filter(post=>post.state==='Scheduled').length),3);assert.equal(await p.evaluate(()=>cv2.writes.filter(write=>write.sub.endsWith('/approve')).length),3);
   await shot(p,'08-home-after',engine,width);await clean(f);checks.push(`${engine} ${width}: five taps, layout, scheduled`);
 
@@ -178,8 +243,8 @@ for(const [width,height] of sizes){
   for(let i=0;i<3;i++){await button(p,'Delete draft').click();await p.getByRole('heading',{name:i<2?`${i+2} of 3`:'Review finished',exact:true}).waitFor();}
   assert.equal(await p.getByRole('button',{name:'Connect Instagram',exact:true}).count(),0);
   assert.equal(await p.evaluate(()=>cv2.writes.filter(w=>w.sub.endsWith('/approve')).length),0);
-  await button(p,'Done').click();await p.getByRole('heading',{name:'Nothing to check',exact:true}).waitFor();
-  await p.reload();await p.getByRole('heading',{name:'Nothing to check',exact:true}).waitFor();
+  await button(p,'Done').click();await p.getByRole('heading',{name:'What shall we post?',exact:true}).waitFor();
+  await p.reload();await p.getByRole('heading',{name:'What shall we post?',exact:true}).waitFor();
   assert.equal(await p.evaluate(()=>cv2.posts.length),0,'Deleted drafts stay removed after reload');
   await p.locator('.cv2-item-row').filter({hasText:'Lash lift reveal'}).click();await button(p,'Delete reel draft').click();
   await p.waitForFunction(()=>cv2.reel.length===0);await p.locator('.cv2-toast').getByRole('button',{name:'Undo',exact:true}).click();
@@ -200,8 +265,8 @@ for(const [width,height] of sizes){
   await button(p,'Hide client details').click();await button(p,'Show client details to check posts').waitFor();assert.equal(await button(p,'Show client details to check posts').isDisabled(),true);assert.equal(await p.locator('.cv2-page .cv2-image img').count(),0);assert.doesNotMatch(await p.locator('.cv2-page').innerText(),/£145|£50|Jess|Thursday afternoon is free/);await shot(p,'18-privacy',engine,width);await clean(f);checks.push(`${engine} ${width}: isolated revisions, undo, persisted deck, privacy`);
 
   for(const mode of ['changed','withdrawn']){f=await fixture(browser,mode,width,height);p=f.page;await button(p,'Check 3 posts').click();if(mode==='changed'){await p.getByText('Changed since you approved it',{exact:true}).waitFor();assert.match(await p.locator('.cv2-preview-copy mark').innerText(),/from 3pm/);await shot(p,'10-fact-changed-review',engine,width);}else{await p.getByText("This can't go out as it is",{exact:true}).waitFor();assert.equal(await button(p,'Use a different photo').isVisible(),true);await shot(p,'11-permission-withdrawn',engine,width);}await clean(f);}
-  for(const mode of ['failed','waiting']){f=await fixture(browser,mode,width,height);p=f.page;if(mode==='waiting'){await p.getByText('Instagram signed you out',{exact:true}).waitFor();assert.equal(await button(p,'Reconnect Instagram').isVisible(),true);await shot(p,'15-signed-out',engine,width);}else{await button(p,'See what happened').click();await p.getByRole('heading',{name:'Your post',exact:true}).waitFor();assert.match(await p.locator('.cv2-sheet-body').innerText(),/Instagram refused this image/);await shot(p,'14-failed',engine,width);if(width===390)await audit(p,`${engine} item`);await button(p,'Post it yourself').click();await p.getByRole('heading',{name:'Post it yourself',exact:true}).waitFor();assert.match(await p.locator('.cv2-sheet-body').innerText(),/Florrie can't confirm these posts/);await button(p,'Close sheet').last().click();await p.locator('.cv2-item-row').filter({hasText:"Didn't post"}).click();await button(p,'Try again').click();await p.waitForFunction(()=>cv2.posts.some(post=>post.purpose.label==='Thu gap'&&post.status==='scheduled'));}await clean(f);}
-  for(const mode of ['first','preparing']){f=await fixture(browser,mode,width,height);p=f.page;if(mode==='first'){await p.getByRole('heading',{name:'Your first posts, ready in a minute',exact:true}).waitFor();await p.waitForFunction(()=>typeof window.releaseFirstPhotos==='function');assert.equal(await button(p,'Prepare my posts').isEnabled(),true,'Home is usable while photos are still pending');await p.evaluate(()=>window.releaseFirstPhotos());await shot(p,'19-first-visit',engine,width);if(width===390)await audit(p,`${engine} first visit`);await button(p,'Prepare my posts').click();}else{await shot(p,'20-preparing',engine,width);}await p.getByRole('heading',{name:'Preparing your posts',exact:true}).waitFor();await p.reload();await p.getByRole('heading',{name:'Preparing your posts',exact:true}).waitFor();assert.equal(await p.locator('.cv2-steps li.is-done').count(),2);assert.match(await p.locator('.cv2-steps').innerText(),/Thursday is free from 2pm/);await clean(f);}
+  for(const mode of ['failed','waiting']){f=await fixture(browser,mode,width,height);p=f.page;if(mode==='waiting'){await p.getByText('Instagram signed you out',{exact:true}).waitFor();assert.equal(await button(p,'Reconnect Instagram').isVisible(),true);await shot(p,'15-signed-out',engine,width);}else{await button(p,'See what happened').click();await p.getByRole('heading',{name:'Your post',exact:true}).waitFor();assert.match(await p.locator('.cv2-sheet-body').innerText(),/Instagram refused this image/);await shot(p,'14-failed',engine,width);if(width===390)await audit(p,`${engine} item`);await button(p,'Post it yourself').click();await p.getByRole('heading',{name:'Post it yourself?',exact:true}).waitFor();assert.match(await p.locator('.cv2-sheet-body').innerText(),/take this post off the schedule/);await button(p,'Close sheet').last().click();await p.locator('.cv2-item-row').filter({hasText:"Didn't post"}).click();await button(p,'Try again').click();await p.waitForFunction(()=>cv2.posts.some(post=>post.purpose.label==='Thu gap'&&post.status==='scheduled'));}await clean(f);}
+  for(const mode of ['first','preparing']){f=await fixture(browser,mode,width,height);p=f.page;if(mode==='first'){await p.getByRole('heading',{name:'What shall we post?',exact:true}).waitFor();await p.waitForFunction(()=>typeof window.releaseFirstPhotos==='function');assert.equal(await button(p,'Plan my week').isEnabled(),true,'Home is usable while photos are still pending');await p.evaluate(()=>window.releaseFirstPhotos());await shot(p,'19-first-visit',engine,width);if(width===390)await audit(p,`${engine} first visit`);await button(p,'Plan my week').click();}else{await shot(p,'20-preparing',engine,width);}await p.getByRole('heading',{name:'Preparing your posts',exact:true}).waitFor();await p.reload();await p.getByRole('heading',{name:'Preparing your posts',exact:true}).waitFor();assert.equal(await p.locator('.cv2-steps li.is-done').count(),2);assert.match(await p.locator('.cv2-steps').innerText(),/Thursday is free from 2pm/);await clean(f);}
   checks.push(`${engine} ${width}: changed facts, consent block, failure/retry, connection, first visit, durable preparation`);
   if(width===390){f=await fixture(browser,'ready',width,height);p=f.page;await p.locator('.cv2-item-row').filter({hasText:'Lash lift reveal'}).click();await p.getByText('You film this.',{exact:true}).waitFor();await shot(p,'22-reel-plan',engine,width);await button(p,'Close sheet').last().click();await p.locator('.cv2-results-line').click();await p.getByRole('heading',{name:'Bookings from your posts',exact:true}).waitFor();assert.match(await p.locator('.cv2-sheet-body').innerText(),/Not measured/);await shot(p,'23-results',engine,width);await button(p,'Close sheet').last().click();await p.locator('.cv2-tool').filter({hasText:'Offers'}).click();await p.getByRole('heading',{name:'Offers',exact:true}).waitFor();assert.match(await p.locator('.cv2-sheet-body').innerText(),/FESTIVE10.*One per client/s);await shot(p,'24-offers',engine,width);await button(p,'Close sheet').last().click();await p.locator('.cv2-tool').filter({hasText:'How you write'}).click();await p.getByRole('heading',{name:'How you write',exact:true}).waitFor();await shot(p,'25-voice',engine,width);await clean(f);}
   if(width===390){
@@ -239,13 +304,16 @@ for(const [width,height] of sizes){
     assert.deepEqual(await p.evaluate(()=>cv2.posts[0].hashtags),['#brows']);
     assert.ok(await p.getByLabel('Hashtags',{exact:true}).evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>=16));
     await button(p,'Done editing').click();assert.match(await p.locator('.cv2-preview-copy').innerText(),/My own caption/);
-    await button(p,'Approve').click();await p.getByRole('heading',{name:'2 of 3',exact:true}).waitFor();
+    await button(p,'Approve & schedule').click();await p.getByRole('heading',{name:'2 of 3',exact:true}).waitFor();
     await p.reload();await p.getByRole('heading',{name:'2 of 3',exact:true}).waitFor();
     await p.evaluate(()=>{localStorage.setItem('florrie:hide-client-details:v1','true');window.dispatchEvent(new StorageEvent('storage',{key:'florrie:hide-client-details:v1'}));});
     await button(p,'Show client details to check posts').waitFor();assert.equal(await p.locator('.cv2-review-deck').count(),0);await clean(f);
     f=await fixture(browser,'ready',width,height);p=f.page;
-    await p.goto(base+'/content?post=22222222-2222-4222-8222-222222222222');await p.getByRole('heading',{name:'2 of 3',exact:true}).waitFor();
-    assert.match(await p.locator('.cv2-purpose').innerText(),/Brow lamination/);await clean(f);
+    await p.goto(base+'/content?post=22222222-2222-4222-8222-222222222222');await p.getByRole('heading',{name:'1 of 3',exact:true}).waitFor();
+    assert.match(await p.locator('.cv2-purpose').innerText(),/Brow lamination/);
+    await button(p,'Approve & schedule').click();
+    await p.getByRole('heading',{name:'2 of 3',exact:true}).waitFor();
+    assert.match(await p.locator('.cv2-purpose').innerText(),/Thursday/);await clean(f);
     checks.push(`${engine}: autosave conflict retains words, explicit replacement, reload position, privacy closes deck, exact post handoff`);
   }
 

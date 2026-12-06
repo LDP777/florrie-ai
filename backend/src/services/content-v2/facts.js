@@ -15,6 +15,16 @@ export function validConsent(photo, context, channel = 'instagram') {
     && (!consent.expires_at || Date.parse(consent.expires_at) > +context.now)
     && consent.permitted_uses?.includes(channel === 'google' ? 'google' : 'instagram');
 }
+// Permission is recorded against the original post. A review can later be
+// edited in place, so the id alone does not establish permission for new words.
+export function shareableReview(review,context) {
+  if(!review?.is_public || review.platform==='google' || !review.comment?.trim())return false;
+  const grant=context.reviewPermissions.find(p=>p.review_id===review.id);
+  const source=grant && context.posts.find(p=>p.id===grant.post_id&&!p.deleted_at);
+  if(!source)return false;
+  const quote=source.claims?.find(c=>c.kind==='quote'&&c.review_id===review.id);
+  return quote ? quote.text===review.comment : source.caption?.startsWith('“'+review.comment+'”')===true;
+}
 export function offerLive(offer, now) {
   return !!offer?.marketing_approved_at && offer.is_active === true && Date.parse(offer.valid_from) <= +now
     && Date.parse(offer.valid_until) >= +now && (offer.max_uses == null || offer.current_uses < offer.max_uses);
@@ -53,7 +63,15 @@ export function checkFacts(post, context) {
   };
   for (let i=0;i<claims.length;i++) {
     const c=claims[i];
-    if (!c.text || !caption.includes(c.text)) continue;
+    // A quote, number or offer can still be printed on the image after a
+    // caption edit. Never infer that its permission or evidence is optional.
+    if (c.kind==='returning') {
+      if (!Number.isSafeInteger(c.count) || c.count<2 || context.returningCount!==c.count) {
+        block('returning','The returning client count needs a fresh check. Make a new card from Content.','Milestones');
+      } else fact('returning',c.count.toLocaleString('en-GB')+' clients visited on more than one day','Milestones');
+      continue;
+    }
+    if (!c.text || (!caption.includes(c.text) && !['quote','offer','course','free_from'].includes(c.kind))) continue;
     const treatment=context.treatments.find(t => t.id === c.treatment_id);
     if (c.kind === 'price') {
       if (!treatment?.is_active) { block(`price:${c.treatment_id}`,'This treatment is no longer on your price list.','Price list'); continue; }
@@ -62,13 +80,26 @@ export function checkFacts(post, context) {
       fact(`price:${treatment.id}`,`${treatment.name} ${money(treatment.price_cents)}`,'Price list',changed?'changed':'ok',changed?`Was ${money(c.pence)}`:'');
     } else if (c.kind === 'free_from') {
       const selected=context.treatments.filter(t => c.treatment_ids?.includes(t.id) && t.is_active && t.booking_enabled !== false);
-      const shortest=Math.min(...selected.map(t => Number(t.duration_minutes)+Number(t.buffer_minutes || 0)));
-      const gap=context.gaps.filter(g => g.date === c.day && minutes(g.end)-Math.max(minutes(g.start),c.minutes)>=shortest)
-        .sort((a,b) => a.start.localeCompare(b.start))[0];
-      if (!gap || c.day < context.wallDay) { block('free',`${weekday(c.day)} is fully booked now, so this post would offer times that are gone.`,'Diary'); continue; }
-      const slots=selected.flatMap(t=>context.slotsByTreatment?.[t.id] || []).filter(s=>s.date===c.day && minutes(s.time)>=c.minutes && s.time>=gap.start && s.time<gap.end);
-      if(context.slotsByTreatment && !slots.length) { block('free',`${weekday(c.day)} is fully booked now, so this post would offer times that are gone.`,'Diary'); continue; }
-      const start=slots.length?Math.min(...slots.map(s=>minutes(s.time))):Math.max(minutes(gap.start),c.minutes), changed=start!==c.minutes;
+      // Each advertised treatment must still fit at the same bookable start.
+      // A shorter treatment or a later slot for just one cannot stand in for both.
+      const length=t=>Number(t.duration_minutes)+Number(t.buffer_minutes||0);
+      const gaps=context.gaps.filter(g=>g.date===c.day);
+      const starts=context.slotsByTreatment
+        ? (context.slotsByTreatment[selected[0]?.id]||[]).filter(s=>s.date===c.day).map(s=>minutes(s.time))
+        : gaps.map(g=>Math.max(minutes(g.start),c.minutes));
+      const start=starts.filter(time=>time>=c.minutes && selected.every(t=>
+        (!context.slotsByTreatment || context.slotsByTreatment[t.id]?.some(s=>s.date===c.day && minutes(s.time)===time)) &&
+        gaps.some(g=>minutes(g.start)<=time && time+length(t)<=minutes(g.end))
+      )).sort((a,b)=>a-b)[0];
+      if (!selected.length || selected.length!==new Set(c.treatment_ids).size || start==null || c.day<context.wallDay) {
+        block('free','The treatments no longer fit this opening on '+weekday(c.day)+'. Check the diary before making another post.','Diary');
+        continue;
+      }
+      const changed=start!==c.minutes;
+      if (changed && !caption.includes(c.text)) {
+        block('free','The opening changed after you edited the time. Make a new draft with the latest availability.','Diary');
+        continue;
+      }
       if (changed) fix(i,`from ${clock(start)}`,{minutes:start},`${clock(c.minutes)} on ${weekday(c.day)} was booked`);
       fact('free',`Free ${weekday(c.day)} from ${clock(start)}`,'Diary',changed?'changed':'ok',changed?`${clock(c.minutes)} was booked`:'');
     } else if (c.kind === 'patch_test') {
@@ -89,7 +120,7 @@ export function checkFacts(post, context) {
       else fact(`offer:${c.field}`,c.text,'Your approved offer');
     } else if (c.kind === 'quote') {
       const review=context.reviews.find(r => r.id===c.review_id);
-      if (!review || review.is_public!==true || review.platform==='google' || review.comment!==c.text || !context.reviewPermissions.some(p=>p.review_id===c.review_id)) block('quote','The review is no longer available to share.','Reviews');
+      if (!shareableReview(review,context) || review.comment!==c.text) block('quote','The review is no longer available to share.','Reviews');
       else fact('quote','A client said yes to sharing this review','Reviews');
     } else if (c.kind === 'course') {
       const course=context.courses.find(row => row.id===c.course_id && row.status==='active');
@@ -134,6 +165,9 @@ export function checkFacts(post, context) {
   }
   if (fixes.length) Object.assign(updates,materialUpdate(post,{caption,claims,purpose,...(media!==post.media?{media,image_url:null}:{})},fixes.map(f=>f.reason).join('. '),stamp),
     {change_note:{kind:'facts',reasons:fixes.map(f=>f.reason),changes:fixes.map(({from,to})=>({from,to})),at:stamp,was_approved:!!post.approved_hash}});
+  if (!blocked.length && !fixes.length && post.change_note?.kind==='blocked') {
+    updates.change_note={kind:'facts',reasons:['The details check out again. Please review the post.'],changes:[],at:stamp,was_approved:!!post.change_note.was_approved};
+  }
   if (blocked.length) Object.assign(updates,{status:'draft',approved_at:null,approved_hash:null,
     change_note:{kind:'blocked',reasons:blocked.map(f=>f.label),changes:fixes,at:stamp,was_approved:!!post.approved_hash || !!post.change_note?.was_approved}});
   return updates;

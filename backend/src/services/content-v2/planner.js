@@ -2,7 +2,7 @@ import { preferTreatment } from './learning.js';
 import { randomUUID } from 'node:crypto';
 import { salonWallToInstant } from '../content-autopilot.js';
 import { money, weekday, dayMonth, clock, minutes } from './state.js';
-import { validConsent, offerLive, offerTerms, patchDeadline, mediaPhotoIds } from './facts.js';
+import { validConsent, shareableReview, offerLive, offerTerms, patchDeadline, mediaPhotoIds } from './facts.js';
 import { applyVoice, applyHashtagRules } from './voice.js';
 
 const DAY=86400000;
@@ -10,6 +10,8 @@ const types={fill_gap:'last_minute_availability',show_work:'before_after',offer:
 const DAYS=['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
 export function interpretRequest(text, context) {
   const value=text.toLowerCase();
+  if (/\b(?:review|testimonial|kind words|feedback)\b/.test(value)) return {type:'review'};
+  if (/\b(?:course|training|masterclass)\b/.test(value)) return {type:'training'};
   const day=DAYS.findIndex(d => new RegExp(`\\b${d}(?:\\b)|\\b${d.slice(0,3)}\\b`,'i').test(value));
   if (/fill|gap|quiet|free|space|slot|availability/.test(value) || (day>=0 && /help|post/.test(value))) {
     let date;
@@ -22,8 +24,6 @@ export function interpretRequest(text, context) {
   }
   if (/next week|sort|plan|week/.test(value)) return {type:'week'};
   if (/offer|christmas|festive|promo|discount|deal/.test(value)) return {type:'offer'};
-  if (/review|kind words|feedback/.test(value)) return {type:'review'};
-  if (/course|training|masterclass/.test(value)) return {type:'training'};
   if (/these|this photo|show off|brows|lashes|photo|before|after|work/.test(value)) return {type:'show_work',needs_photos:/these|this photo/.test(value)};
   return null;
 }
@@ -84,8 +84,7 @@ export function planPosts(request,context) {
     make('fill_gap',{title:`Fills ${weekday(gap.date)} from ${clock(start)}`,eyebrow:`For ${weekday(gap.date)} at ${clock(start)}`,label:`${weekday(gap.date).slice(0,3)} gap`,day:gap.date},caption,claims,photos[0]?photoMedia(photos[0]):card,
       [...photos.slice(1).map(photoMedia),...(photos[0]?[card]:[])]);
   }
-  function show() {
-    const photo=pool[0];
+  function show(photo=pool[0]) {
     if (!photo) { notes.push('Add a photo, choose its treatment and confirm permission before Florrie uses it.'); return; }
     const treatment=context.treatments.find(t=>t.id===photo.treatment_id);
     const lasts=/\b\d+\s+(?:to\s+\d+\s+)?weeks?\b/i.exec(treatment.description || '')?.[0];
@@ -96,20 +95,32 @@ export function planPosts(request,context) {
     make('show_work',{title:`${treatment.name}${photo.before_url?', before and after':''}`,eyebrow:'Shows off your work',label:treatment.name},caption,claims,media,
       [...(photo.before_url?[photoMedia(photo)]:[]),...pool.filter(p=>p.id!==photo.id && p.treatment_id===photo.treatment_id).map(photoMedia),card]);
   }
+  function thanks() {
+    if (!Number.isSafeInteger(context.returningCount) || context.returningCount<2 || request.returning_count!==context.returningCount) {
+      notes.push('The number of returning clients needs checking. Refresh Content for the latest figure.');
+      return;
+    }
+    const count=context.returningCount, number=count.toLocaleString('en-GB');
+    const text=number+' clients have come back';
+    const caption=text+' to see me. Whether it’s your second visit or your twentieth, I’m so glad you came back. Thank you for choosing me again x';
+    make('thank_you',{title:'Thank your regulars',eyebrow:'From Milestones',label:'Thank you'},
+      caption,[{kind:'returning',count,text}],layout('thank_you',number,['clients have come back','Thank you for choosing me again']));
+    drafts.at(-1).hashtags=[];
+  }
   function offer() {
     const promo=context.offers.find(p=>(!request.promo_code_id || p.id===request.promo_code_id) && offerLive(p,context.now) && offerTerms(p,context.treatments));
     if (!promo) return false;
     const terms=offerTerms(promo,context.treatments);
     const claims=['discount','price','range','book_by','code',...(terms.terms?['terms']:[])].map(field=>({kind:'offer',promo_code_id:promo.id,field,text:terms[field]}));
     claims.push({...priceClaim(terms.treatment),text:`instead of ${terms.old_price}`});
-    const caption=`A little festive treat. ${terms.discount} a ${terms.treatment.name.toLowerCase()} for appointments ${terms.range}, so it's ${terms.price} instead of ${terms.old_price}. ${terms.book_by} with code ${terms.code}. ${terms.terms} Booking link is in my bio x`.replace(/\s+/g,' ');
+    const caption=`${terms.discount} a ${terms.treatment.name.toLowerCase()} for appointments ${terms.range}, so it's ${terms.price} instead of ${terms.old_price}. ${terms.book_by} with code ${terms.code}. ${terms.terms} Booking link is in my bio x`.replace(/\s+/g,' ');
     make('offer',{title:promo.title || `${terms.discount} ${terms.treatment.name}`,eyebrow:'Your approved offer',label:'Offer',promo_code_id:promo.id,book_by:promo.valid_until},caption,claims,
       layout('offer',`${terms.discount} ${terms.treatment.name.toLowerCase()}`,[`Appointments ${terms.range}`,`${terms.price} instead of ${terms.old_price}`,`${terms.book_by}`,`Code ${terms.code}`,terms.terms],{title:promo.title || 'Your offer'}),
       pool.filter(p=>promo.treatment_ids.includes(p.treatment_id)).map(photoMedia));
     return true;
   }
   function review() {
-    const row=context.reviews.find(r=>(!request.review_id || r.id===request.review_id) && r.is_public && r.platform!=='google' && r.comment?.trim() && context.reviewPermissions.some(p=>p.review_id===r.id));
+    const row=context.reviews.find(r=>(!request.review_id || r.id===request.review_id) && shareableReview(r,context));
     if (!row) { notes.push('No reviews have permission to be shared yet.'); return; }
     const caption=`“${row.comment}” Thank you for sharing your experience. The booking link is in my bio.`;
     make('review',{title:'Kind words from a client',eyebrow:'Kind words',label:'Review',review_id:row.id},caption,[{kind:'quote',review_id:row.id,text:row.comment}],layout('quote',row.comment,[]));
@@ -125,7 +136,18 @@ export function planPosts(request,context) {
     make('general',{title:availability?'Book your next appointment':'A little time for you',eyebrow:'Your booking page',label:'Booking'},'If you have been meaning to book your next treatment, the booking link is in my bio. You can check the current times there, or give me a message x',[],layout('general',context.profile.business_name || 'Your next appointment',['Find a time that suits you']));
   }
   if (request.type==='week') { fill(); show(); if (!offer()) review(); if(!drafts.length) general(); }
-  else if(request.type==='fill_gap') fill(); else if(request.type==='show_work') show();
+  else if(request.type==='thank_you') thanks();
+  else if(request.type==='fill_gap') fill();
+  else if(request.type==='show_work' && request.photo_ids?.length) {
+    // One independent draft per selected photo, in the order the artist chose.
+    // Never substitute a different client’s photo if permission has changed.
+    const selected=request.photo_ids.map(id=>pool.find(photo=>photo.id===id));
+    for (const photo of selected.filter(Boolean)) show(photo);
+    const missed=selected.length-drafts.length;
+    if(missed) notes.push(missed===1?'One photo needs a treatment or permission. Check it in Photos.':
+      missed+' photos need a treatment or permission. Check them in Photos.');
+  }
+  else if(request.type==='show_work') show();
   else if(request.type==='offer') { if(!offer()) notes.push('You have no approved offers running.'); }
   else if(request.type==='review') review(); else if(request.type==='training') training(); else general();
   if(request.type==='week' && context.treatments.length) {
