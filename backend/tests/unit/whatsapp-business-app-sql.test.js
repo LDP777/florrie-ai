@@ -2,6 +2,7 @@ import { it, expect } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
+import { appMessages } from '../../src/services/whatsapp-business-app.js';
 it('keeps Business app mode bound to its session and imports owner replies once without running AI', async () => {
   const db = new PGlite(), owner = '00000000-0000-0000-0000-000000000001', legacy = '00000000-0000-0000-0000-000000000002';
   const scalar = async (s, values = []) => Object.values((await db.query(s, values)).rows[0])[0];
@@ -25,6 +26,25 @@ it('keeps Business app mode bound to its session and imports owner replies once 
     const saved = await ingest(m); expect(saved).toBeTruthy(); expect(await ingest(m)).toBeNull();
     expect((await db.query('SELECT authored_by,ai_handled FROM messages WHERE id=$1', [saved])).rows[0]).toEqual({ authored_by: 'human', ai_handled: true });
     expect(await ingest({ ...m, id: 'unknown-user', recipient: '' })).toBeNull();
+    const timestamp = Math.floor(Date.now() / 1000);
+    const batch = appMessages('history', {
+      metadata: { display_phone_number: '+44 7700 900000' },
+      history: [{ threads: [{ context: { wa_id: m.recipient }, messages: [
+        { id: 'sent', timestamp, type: 'text', text: { body: 'See you then' }, history_context: { from_me: true } },
+        { id: 'received', timestamp, type: 'text', text: { body: 'Thanks' }, to: '447700900000', from: m.recipient, history_context: { from_me: false } },
+        { id: 'conflict', timestamp, type: 'text', text: { body: 'Wrong thread' }, to: '447700900002', history_context: { from_me: true } },
+      ] }] }],
+    });
+    for (const message of batch) {
+      await ingest(message);
+      expect(await ingest(message)).toBeNull();
+    }
+    const imported = await db.query(`SELECT direction, ai_handled, whatsapp_id FROM messages
+      JOIN clients ON clients.id = messages.client_id WHERE external_message_id <> 'wamid1' ORDER BY direction`);
+    expect(imported.rows).toEqual([
+      { direction: 'inbound', ai_handled: true, whatsapp_id: m.recipient },
+      { direction: 'outbound', ai_handled: true, whatsapp_id: m.recipient },
+    ]);
     expect(await scalar('SELECT count(*)::int FROM clients')).toBe(1);
     expect(await scalar('SELECT import_whatsapp_app_message($1,$2,$3,$4)', [legacy, '999', c.connected_at, m])).toBeNull();
     await scalar('SELECT disconnect_embedded_whatsapp($1)', [owner]); expect(await ingest({ ...m, id: 'late' })).toBeNull();

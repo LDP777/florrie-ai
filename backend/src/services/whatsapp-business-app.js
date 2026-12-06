@@ -8,6 +8,33 @@ import logger from '../lib/logger.js';
 const fields = new Set(['history', 'smb_app_state_sync', 'smb_message_echoes']);
 const checked = r => { if (r.error) throw new Error('WhatsApp app storage unavailable'); return r.data; };
 export const hasWhatsAppAppEvent = body => body?.entry?.some(e => e.changes?.some(c => fields.has(c.field))) === true;
+
+// A WhatsApp user ID can contain digits without being a phone number.
+function historyPhone(value) {
+  const digits = String(value ?? '').trim().replace(/^\+/, '').replace(/[ ()-]/g, '');
+  return /^[0-9]{7,15}$/.test(digits) ? digits : '';
+}
+
+function historyParties(own, thread, message) {
+  const to = historyPhone(message.to);
+  const from = historyPhone(message.from);
+  const fromMe = message.history_context?.from_me;
+  // Meta can omit "to" in both directions. Older histories lack from_me.
+  const outbound = typeof fromMe === 'boolean' ? fromMe
+    : !!((own && from === own) || (to && to !== own));
+  const peer = outbound ? to : from;
+  const context = thread.context || {};
+  const hasAccountId = context.user_id || context.logical_id || context.username || message.from_user_id || message.to_user_id;
+  const legacyId = hasAccountId ? '' : thread.id;
+  const threadPhone = historyPhone(context.wa_id || legacyId);
+  const candidate = threadPhone || peer;
+  // An empty recipient flags the import for review. Never create a client
+  // from the salon's own number or file a chat against conflicting numbers.
+  const conflict = threadPhone && peer && threadPhone !== peer;
+  const recipient = conflict || candidate === own ? '' : candidate;
+  return { outbound, recipient };
+}
+
 export function appMessages(field, value) {
   const messages = [];
   const add = (m, recipient, direction, author = 'human') => {
@@ -18,11 +45,11 @@ export function appMessages(field, value) {
     messages.push({ author, id: m.id, recipient: recipient || '', direction, body: String(body).slice(0, 12000), at: at.toISOString() });
   };
   if (field === 'smb_message_echoes') for (const m of value.message_echoes || []) add(m, m.to, 'outbound');
+  const own = historyPhone(value.metadata?.display_phone_number);
   if (field === 'history') for (const batch of value.history || []) for (const thread of batch.threads || []) {
     for (const m of thread.messages || []) {
-      const ownPhone = String(value.metadata?.display_phone_number || '').replace(/[^0-9]/g, '');
-      const outbound = !!m.to || (!!ownPhone && m.from === ownPhone);
-      add(m, m.to || thread.context?.wa_id || thread.id || m.from, outbound ? 'outbound' : 'inbound', m.to ? 'human' : 'unknown');
+      const { outbound, recipient } = historyParties(own, thread, m);
+      add(m, recipient, outbound ? 'outbound' : 'inbound', outbound && m.to ? 'human' : 'unknown');
     }
   }
   return messages;

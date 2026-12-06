@@ -42,3 +42,43 @@ it('distinguishes owner echoes and historical client messages without inventing 
   expect(appMessages('history', { history: [{ threads: [{ id: '447700900001', messages: [one, { ...one, to: '447700900001' }] }] }] }).map(x => x.direction)).toEqual(['inbound', 'outbound']);
   expect(hasWhatsAppAppEvent({ entry: [{ changes: [{ field: 'messages' }, { field: 'smb_message_echoes' }] }] })).toBe(true);
 });
+
+// Meta's v27 history sample can omit "to" in both directions. The thread
+// identifies the client and history_context.from_me identifies the sender.
+const salon = '447700900010', client = '447700900011';
+function history(thread, ...messages) {
+  return appMessages('history', {
+    metadata: { display_phone_number: '+44 7700 900010' },
+    history: [{ threads: [{ ...thread, messages: messages.map((m, i) => ({
+      id: String(i), timestamp: '1794823200', type: 'text', text: { body: 'Hello' }, ...m,
+    })) }] }],
+  });
+}
+it('keeps both sides of a v27 history thread with the client even without a destination number', () => {
+  const result = history({ context: { wa_id: client } },
+    { from: client, history_context: { from_me: true }, type: 'media_placeholder' },
+    { from: client, history_context: { from_me: false } });
+  expect(result).toMatchObject([
+    { direction: 'outbound', recipient: client },
+    { direction: 'inbound', recipient: client },
+  ]);
+});
+it('never treats the salon destination on an incoming message as a client', () => {
+  const result = history({ id: client },
+    { from: client, to: salon, history_context: { from_me: false } },
+    { from: client, to: salon },
+    { from: '+44 7700 900010', to: client });
+  expect(result).toMatchObject([
+    { direction: 'inbound', recipient: client },
+    { direction: 'inbound', recipient: client },
+    { direction: 'outbound', recipient: client },
+  ]);
+});
+it('leaves missing or conflicting phone identities for review instead of attaching a private chat to the wrong client', () => {
+  const result = [
+    ...history({}, { from: salon, history_context: { from_me: true } }),
+    ...history({ context: { wa_id: client } }, { to: '447700900012', history_context: { from_me: true } }),
+    ...history({ id: '1234567890', context: { logical_id: '1234567890' } }, { from_user_id: 'user.example', history_context: { from_me: false } }),
+  ];
+  expect(result.map(m => m.recipient)).toEqual(['', '', '']);
+});
