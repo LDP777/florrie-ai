@@ -1,4 +1,4 @@
-import { PrivateText, PrivateSection, PrivateAmount } from '../contexts/ClientPrivacyContext.jsx';
+import { PrivateText, PrivateSection, PrivateAmount, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { ds, type } from '../lib/designSystem.js';
@@ -29,6 +29,53 @@ function ReadIssue({ state, label, retry }) {
   </div>;
 }
 
+const deliveryLabels = {
+  whatsapp: 'Delivered on WhatsApp', text: 'Delivered by text', accepted: 'Text accepted, delivery unconfirmed',
+  unknown: 'Delivery unconfirmed', failed: 'Phone delivery failed', stopped: 'Stopped', waiting: 'Waiting for a receipt',
+};
+const kinds = { appointment_reminder: 'Appointment', patch_test: 'Patch test', consultation_form: 'Consultation form' };
+const when = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+function ReminderReport({ state, retry }) {
+  const { hidden } = useClientPrivacy();
+  const rows = state.data?.reminders || [];
+  const delivered = rows.filter(r => ['whatsapp','text'].includes(r.status)).length;
+  const counts = [
+    ['failed', 'failed'], ['accepted', 'unconfirmed'], ['waiting', 'waiting'], ['stopped', 'stopped'],
+  ].map(([status,label]) => {
+    const count = rows.filter(r => r.status === status || (status === 'accepted' && r.status === 'unknown')).length;
+    return count ? count + ' ' + label : null;
+  }).filter(Boolean);
+  const check = r => !r.ended && ['failed','unknown','accepted'].includes(r.status);
+  const attention = rows.filter(check).length;
+  return <section aria-label="Reminder delivery" style={{ ...ds.card, marginBottom: 16 }}>
+    <h2 style={type.heading}>Reminder delivery</h2>
+    <ReadIssue state={state} label="reminder delivery" retry={retry} />
+    {!state.loading && !state.error && <>
+      <p style={type.bodySmall}>WhatsApp and text · Last 7 days</p>
+      <p>{rows.length ? delivered + ' of ' + rows.length + ' delivered' : 'No tracked reminders yet'}</p>
+      {counts.length > 0 && <p style={type.bodySmall}>{counts.join(' · ')}</p>}
+      {rows.length > 0 && <details>
+        <summary style={{ cursor:'pointer', paddingBlock:12, color:'var(--accent)', fontWeight:600 }}>
+          {attention ? 'Check ' + attention + (attention === 1 ? ' reminder' : ' reminders') : 'See each reminder'}
+        </summary>
+        <p style={type.bodySmall}>An email may have arrived separately. Check before sending again.</p>
+        {[...rows].sort((a,b) => Number(check(b))-Number(check(a))).map((r,i) =>
+          <div key={i} style={{ borderTop:'1px solid var(--border)', paddingBlock:10 }}>
+            <strong>{kinds[r.kind] || 'Reminder'}</strong>
+            <div style={type.bodySmall}>{deliveryLabels[r.status] || 'Delivery unconfirmed'}</div>
+            {!hidden && (r.appointment_id
+              ? <Link style={{ display:'inline-flex', minHeight:44, alignItems:'center', color:'var(--accent)' }}
+                  to={'/calendar/week?view=day&date=' + r.starts_at.slice(0,10) + '&appt=' + encodeURIComponent(r.appointment_id)}>
+                  {when.format(new Date(r.starts_at))} · Open booking
+                </Link>
+              : <small>Original time {when.format(new Date(r.starts_at))}</small>)}
+          </div>)}
+      </details>}
+      <Button variant="quiet" onClick={retry}>Refresh delivery</Button>
+    </>}
+  </section>;
+}
+
 export default function SMSConfig({ owner }) {
   return owner?.id ? <SMSForOwner key={owner.id} owner={owner} /> : null;
 }
@@ -36,6 +83,7 @@ export default function SMSConfig({ owner }) {
 function SMSForOwner({ owner }) {
   const [tab, setTab] = useState(0);
   const [config, setConfig] = useState(initialRead);
+  const [report, setReport] = useState(initialRead);
   const [usage, setUsage] = useState(initialRead);
   const [prefs, setPrefs] = useState(initialRead);
   const [form, setForm] = useState({ name: '' });
@@ -47,7 +95,7 @@ function SMSForOwner({ owner }) {
   const [deliveryId, setDeliveryId] = useState(null);
   const [checkingDelivery, setCheckingDelivery] = useState(false);
   const mounted = useRef(false);
-  const reads = useRef({ config: 0, usage: 0, prefs: 0 });
+  const reads = useRef({ config: 0, usage: 0, prefs: 0, report: 0 });
   const savePending = useRef(false);
   const testPending = useRef(false);
   const blocked = useRef(false);
@@ -60,13 +108,15 @@ function SMSForOwner({ owner }) {
   async function load(kind) {
     if (blocked.current) return false;
     const revision = ++reads.current[kind];
-    const setter = { config: setConfig, usage: setUsage, prefs: setPrefs }[kind];
+    const setter = { config: setConfig, usage: setUsage, prefs: setPrefs, report: setReport }[kind];
     const current = () => mounted.current && !blocked.current && revision === reads.current[kind];
     setter(previous => ({ ...previous, loading: true, error: null }));
     try {
-      const path = { config: '/api/notifications/sms/config', usage: '/api/whatsapp/status', prefs: '/api/notifications/preferences' }[kind];
+      const path = { report: '/api/notifications/sms/reminders', config: '/api/notifications/sms/config', usage: '/api/whatsapp/status', prefs: '/api/notifications/preferences' }[kind];
       const response = await readAuthenticatedJson({ auth: checkedAuth, url: `${API_BASE}${path}` });
       let data = response;
+      if (kind === 'report' && (!Array.isArray(data?.reminders) || data.reminders.some(row =>
+        typeof row?.starts_at !== 'string' || !Number.isFinite(Date.parse(row.starts_at)) || typeof row.status !== 'string'))) throw new Error('Please try again.');
       if (kind === 'usage') data = monthlyMessageUsage(response);
       if (kind === 'prefs') {
         data = response?.client_reminder_prefs;
@@ -87,13 +137,13 @@ function SMSForOwner({ owner }) {
 
   useEffect(() => {
     mounted.current = true;
-    load('config'); load('usage'); load('prefs');
+    load('config'); load('usage'); load('prefs'); load('report');
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT' || session?.user?.id && session.user.id !== owner.auth_id) {
         blocked.current = true;
         for (const key of Object.keys(reads.current)) reads.current[key]++;
         const unavailable = { data: null, loading: false, error: 'Your account changed. Reopen SMS for your signed-in salon.' };
-        setConfig(unavailable); setUsage(unavailable); setPrefs(unavailable);
+        setConfig(unavailable); setUsage(unavailable); setPrefs(unavailable); setReport(unavailable);
         setForm({ name: '' }); setTestPhone(''); setTestMsg(null); setDeliveryId(null); setSaveMsg(null);
       }
     });
@@ -160,6 +210,7 @@ function SMSForOwner({ owner }) {
 
   return <div style={ds.page}>
     <PageHeader title="SMS" subtitle="Reminders, provided by Florrie" />
+    <ReminderReport state={report} retry={() => load('report')} />
     <div style={{ ...ds.card, marginBottom: 16 }}>
       <ReadIssue state={config} label="SMS setup" retry={() => load('config')} />
       {cfg && <>

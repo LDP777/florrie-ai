@@ -1,3 +1,4 @@
+import { reminderReport } from '../services/reminder-report.js';
 import { Router } from 'express';
 import { supabase } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -326,6 +327,16 @@ router.get('/sms/bird-debug', requireCronKey, async (req, res) => {
   }
 
   return res.json(out);
+});
+
+router.get('/sms/reminders', requireAuth, async (req, res) => {
+  res.set('Cache-Control','private, no-store');
+  try {
+    res.json({ reminders: await reminderReport(supabase, req.beautician.id, new Date(), req.beautician.timezone || undefined) });
+  } catch (error) {
+    logger.warn({ code:error?.code }, 'reminder report unavailable');
+    res.status(503).json({error:'Couldn’t check reminder delivery. Please try again.'});
+  }
 });
 
 router.get('/sms/config', requireAuth, async (req, res) => {

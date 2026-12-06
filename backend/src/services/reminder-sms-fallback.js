@@ -23,14 +23,14 @@ async function change(row, values) {
 }
 
 async function activity(row, outcome, summary) {
-  // Same id for this delivery's updates, so a repeated receipt makes no new alert.
+  // Reuse the delivery ID. Never let an acceptance overwrite an earlier final receipt.
   const { error } = await supabase.from('ai_actions').upsert({
     id: row.id, beautician_id: row.beautician_id, client_id: row.client_id,
     appointment_id: row.appointment_id, action_type: 'reminder_delivery',
     digital_employee: 'calendar', outcome, summary,
     details: { delivery_id: row.id, delivery_status: row.state,
       whatsapp_message_id: row.whatsapp_message_id, sms_message_id: row.sms_message_id },
-  }, { onConflict: 'id' });
+  }, { onConflict: 'id', ignoreDuplicates: row.state === 'sms_sent' });
   if (error) logger.warn({ deliveryId: row.id, code: error.code }, 'Reminder delivery activity could not be saved');
 }
 
@@ -116,9 +116,9 @@ async function attemptSms(row, sendSms) {
     return null;
   }
   const updated = await change(claim, { state: result ? 'sms_sent' : 'sms_failed', sms_message_id: result?.id || null });
-  if (updated) await activity(updated, result?.provider === 'smsworks' ? 'pending' : result ? 'success' : 'failed', result
+  if (updated) await activity(updated, result ? 'pending' : 'failed', result
     ? (result.provider === 'smsworks' ? 'Text reminder accepted. Waiting for delivery confirmation.'
-      : claim.whatsapp_message_id ? 'WhatsApp could not deliver the appointment reminder. Sent it by text instead.' : 'Appointment reminder sent by text.')
+      : claim.whatsapp_message_id ? 'WhatsApp could not deliver the reminder. The text provider accepted it. Delivery is unconfirmed.' : 'The text provider accepted the reminder. Delivery is unconfirmed.')
     : 'The appointment reminder could not be sent by text. Please contact the client.');
   return result ? { channel: 'sms', result } : null;
 }

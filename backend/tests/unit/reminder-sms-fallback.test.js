@@ -99,7 +99,16 @@ describe('WhatsApp reminder to SMS', () => {
     await Promise.all([processReminderSmsFallbacks(sms,['wamid.1']),processReminderSmsFallbacks(sms)]);
     await received('failed'); await processReminderSmsFallbacks(sms);
     expect(sms).toHaveBeenCalledTimes(1); expect((await activities())).toHaveLength(1);
-    expect((await activities())[0].summary).toContain('Sent it by text instead');
+    expect((await activities())[0]).toMatchObject({ outcome:'pending', summary:expect.stringContaining('Delivery is unconfirmed') });
+  });
+  it('cannot overwrite a final carrier receipt with the slower acceptance log', async () => {
+    await sendTrackedReminder(opts());
+    await received('failed');
+    await processReminderSmsFallbacks(async () => {
+      await pg.exec("INSERT INTO ai_actions(id,outcome,summary) SELECT id,'success','Delivered' FROM appointment_reminder_deliveries");
+      return { id:'early', provider:'smsworks' };
+    });
+    expect(await activities()).toMatchObject([{ outcome:'success', summary:'Delivered' }]);
   });
   it('saves a failed receipt that beats the WhatsApp POST response', async () => {
     const result = await sendTrackedReminder(opts({sendWhatsApp: async () => {await received('failed');return {messages:[{id:'wamid.1'}]};}}));

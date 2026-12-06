@@ -9,14 +9,15 @@ export function reminderDb(pg) {
     rpc: (fn, args) => answer(async () => (await pg.query(
       `SELECT * FROM public.${name(fn)}(${Object.keys(args).map((_, i) => `$${i+1}`).join(',')})`, Object.values(args))).rows),
     from(table) {
-      let op = 'select', values, single = false, max = 10000; const filters = [], sorts = [];
+      let op = 'select', values, ignoreDuplicates = false, single = false, max = 10000; const filters = [], sorts = [];
       const run = () => answer(async () => {
         const params = [], bind = v => { params.push(v); return `$${params.length}`; };
         let sql;
         if (op === 'insert' || op === 'upsert') {
           const cols = Object.keys(values);
           sql = `INSERT INTO ${name(table)} (${cols.map(name).join(',')}) VALUES (${cols.map(k => bind(values[k])).join(',')})`;
-          if (op === 'upsert') sql += ` ON CONFLICT(id) DO UPDATE SET ${cols.filter(k => k !== 'id').map(k => `${name(k)}=excluded.${name(k)}`).join(',')}`;
+          if (op === 'upsert' && ignoreDuplicates) sql += ' ON CONFLICT(id) DO NOTHING';
+          else if (op === 'upsert') sql += ` ON CONFLICT(id) DO UPDATE SET ${cols.filter(k => k !== 'id').map(k => `${name(k)}=excluded.${name(k)}`).join(',')}`;
         } else {
           sql = op === 'update' ? `UPDATE ${name(table)} SET ${Object.entries(values).map(([k,v]) => `${name(k)}=${bind(v)}`).join(',')}`
             : op === 'delete' ? `DELETE FROM ${name(table)}` : `SELECT * FROM ${name(table)}`;
@@ -35,7 +36,7 @@ export function reminderDb(pg) {
         return single ? rows[0] || null : rows;
       });
       const q = {
-        select: () => q, insert: v => {op='insert'; values=v;return q;}, upsert: v => {op='upsert';values=v;return q;},
+        select: () => q, insert: v => {op='insert'; values=v;return q;}, upsert: (v,options) => {op='upsert';values=v;ignoreDuplicates=!!options?.ignoreDuplicates;return q;},
         update: v => {op='update';values=v;return q;}, delete: () => {op='delete';return q;},
         eq: (k,v) => {filters.push([k,'=',v]);return q;}, in: (k,v) => {filters.push([k,'IN',v]);return q;},
         lt: (k,v) => {filters.push([k,'<',v]);return q;}, order: k => {sorts.push(k);return q;}, limit: n => {max=n;return q;},

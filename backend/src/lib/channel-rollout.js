@@ -1,3 +1,10 @@
+// Existing Bird connections can keep their current service messages while
+// registration blocks new signups. A test-only Works key never enables them.
+export function serviceSmsConfigured(env = process.env) {
+  if (env.SMS_PROVIDER === 'smsworks') return !!env.SMS_WORKS_JWT && env.SMS_WORKS_LIVE_ENABLED === 'true';
+  return (!env.SMS_PROVIDER || env.SMS_PROVIDER === 'bird') && !!env.BIRD_API_KEY;
+}
+
 // Provider approval is a platform concern. A saved API key is not evidence
 // that a new salon can connect or that a carrier will deliver an SMS.
 export function smsProviderReadiness(env = process.env, ownerId = null) {

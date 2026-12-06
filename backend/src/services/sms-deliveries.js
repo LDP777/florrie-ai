@@ -47,10 +47,13 @@ async function projectReceipt(row, db) {
         : 'Text delivery is still unconfirmed. Please check with the client before sending again.';
     check(await db.from('ai_actions').upsert({ id: reminder.id, beautician_id: row.beautician_id,
       client_id: reminder.client_id, appointment_id: reminder.appointment_id, action_type: 'reminder_delivery',
-      digital_employee: 'calendar', outcome: row.state === 'delivered' ? 'success' : 'failed', summary,
+      digital_employee: 'calendar', outcome: row.state === 'delivered' ? 'success' : row.state === 'unknown' ? 'pending' : 'failed', summary,
       details: { delivery_id: reminder.id, sms_message_id: id, delivery_status: row.state } }, { onConflict: 'id' }));
   }
-  // The send response can beat the caller's thread/diary insert. Try again.
+  // A thread can exist before the sending worker links the reminder. Leave
+  // time for that link so an early receipt also reaches the activity feed.
+  if ((!reminders?.length || !messages?.length) && ['appointment_reminder','consultation_form','patch_test'].includes(row.message_type)
+      && Date.now() - Date.parse(row.created_at) < 15 * 60000) return false;
   return row.message_type === 'connection_test' || !!messages?.length || !!reminders?.length;
 }
 

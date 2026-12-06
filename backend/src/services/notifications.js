@@ -4,6 +4,7 @@
  * Email defaults to ON for all notifications unless the beautician
  * explicitly disables it. SMS and WhatsApp are opt-in.
  */
+import { serviceSmsConfigured } from '../lib/channel-rollout.js';
 import { supabase } from '../config.js';
 import { resolveWhatsAppCredentials, tenantWhatsAppEnabled } from '../lib/whatsapp-connection.js';
 import logger from '../lib/logger.js';
@@ -1444,8 +1445,8 @@ export function pickChannel(client, beauticianPrefs = {}) {
   // (Meta token or Twilio creds), and beautician has a registered number
   if (client?.whatsapp_id && (tenantWhatsAppEnabled() || WA_TOKEN || twilioConfigured()) && beauticianPrefs?.whatsapp_connected) return 'whatsapp';
 
-  // SMS: client has a phone and Bird is configured
-  if (client?.phone && BIRD_API_KEY) return 'sms';
+  // Two-way conversations need a reply-capable sender.
+  if (client?.phone && (!process.env.SMS_PROVIDER || process.env.SMS_PROVIDER === 'bird') && BIRD_API_KEY) return 'sms';
 
   // Email: last resort
   if (client?.email) return 'email';
@@ -1567,7 +1568,7 @@ export async function sendNudge({ client, body, templateName, templateParams, te
   }
 
   // Path 3: SMS — universal fallback for proactive outbound
-  if (!emailOnly && !tracked && client?.phone && BIRD_API_KEY) {
+  if (!emailOnly && !tracked && client?.phone && serviceSmsConfigured()) {
     const result = await sendSMS({ to: client.phone, body, beauticianId, messageType, clientId: client.id, skipThreadLog: true });
     if (result) {
       await logComms(beauticianId, client.id, 'sms', 'outbound', body);
@@ -2068,7 +2069,7 @@ export async function notifyBookingConfirmed(appointmentId) {
         }
       }
       // Fall through to SMS if WhatsApp not available
-      if (!waResult && client.phone && BIRD_API_KEY) {
+      if (!waResult && client.phone && serviceSmsConfigured()) {
         if (await sendSMS({ to: client.phone, body: textMsg, beauticianId: appt.beautician_id, messageType: 'booking_confirmation' })) channels.push('sms');
       }
     } else if ((channel === 'sms' || !hasWhatsApp) && client.phone) {

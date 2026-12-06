@@ -21,7 +21,7 @@ export const MORE_CATEGORIES = [
     { path: '/inbox',          label: 'Inbox',            matIcon: 'forum',                  desc: 'Every client message'         },
     { path: '/outbox',         label: 'Drafts & approvals',           matIcon: 'outbox',                 desc: 'Review messages before they send'    , keywords: 'outbox pending yes no' },
     { path: '/connections', label: 'Message connections', matIcon: 'mail', desc: 'Connect and check Instagram, WhatsApp and email', keywords: 'instagram whatsapp templates gmail outlook hotmail inbox connect setup test' },
-    { path: '/sms',                label: 'SMS',               matIcon: 'sms',             desc: 'Text reminders and replies'     , gate: 'sms' },
+    { path: '/sms',                label: 'SMS',               matIcon: 'sms',             desc: 'Text reminders and replies', keywords: 'delivery receipts failed WhatsApp', gate: 'sms' },
   ] },
   { id: 'services', label: 'Services & sales', desc: 'Treatments, extras and client offers', matIcon: 'spa', items: [
     { path: '/treatments',     label: 'Treatments',      matIcon: 'spa',                  desc: 'Services and prices'           },

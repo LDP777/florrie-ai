@@ -29,6 +29,11 @@ window.fetch=async(url,options={})=>{
  if(fault==='empty') return reply({});
  if(fault) return reply({error:'Synthetic request failure'},fault);
  if(options.headers.Authorization==='Bearer expired-sdk-token') return reply({},401);
+ if(method==='GET'&&path==='/api/notifications/sms/reminders') return reply({reminders:[
+   {kind:'appointment_reminder',starts_at:'2026-10-09T11:00:00Z',status:'whatsapp',ended:true,appointment_id:null},
+   {kind:'appointment_reminder',starts_at:'2026-10-10T11:00:00Z',status:'accepted',ended:true,appointment_id:null},
+   {kind:'patch_test',starts_at:'2026-10-12T12:00:00Z',status:'failed',ended:false,appointment_id:'demo'},
+ ]});
  if(method==='GET'&&path==='/api/notifications/sms/config') return reply(fixture.config);
  if(method==='GET'&&path==='/api/whatsapp/status') return reply({usage:fixture.usage});
  if(method==='GET'&&path==='/api/notifications/preferences') return reply({client_reminder_prefs:fixture.prefs});
@@ -82,6 +87,20 @@ try {
  assert.equal(await page.evaluate(()=>fixture.refreshes),1,'parallel failed GETs share one session refresh');
  assert.equal(await page.evaluate(()=>fixture.requests.some(r=>r.authorization.includes('stale-storage'))),false);
  assert.equal(await page.evaluate(()=>fixture.requests.some(r=>r.path.endsWith('/sms/usage'))),false,'no legacy weekly meter');
+ const delivery = page.getByRole('region',{name:'Reminder delivery'});
+ await delivery.getByText(/1 of 3 delivered/).waitFor();
+ await delivery.getByText('1 failed · 1 unconfirmed').waitFor();
+ await delivery.getByText('Check 1 reminder',{exact:true}).click();
+ assert.equal(await delivery.locator('strong').first().textContent(),'Patch test');
+ assert.equal(await delivery.getByText('Text accepted, delivery unconfirmed').count(),1);
+ assert.equal(await delivery.getByText('Phone delivery failed').count(),1);
+ assert.equal(await delivery.getByRole('link').getAttribute('href'),'/calendar/week?view=day&date=2026-10-12&appt=demo');
+ await page.evaluate(()=>{fixture.faults['GET /api/notifications/sms/reminders']='empty';});
+ await delivery.getByRole('button',{name:'Refresh delivery'}).click();
+ await delivery.getByRole('alert').waitFor();
+ await page.evaluate(()=>{delete fixture.faults['GET /api/notifications/sms/reminders'];});
+ await delivery.getByRole('button',{name:'Retry reminder delivery'}).click();
+ await delivery.getByText(/1 of 3 delivered/).waitFor();
  await page.getByRole('tab',{name:'Message examples',exact:true}).click();
  assert.equal(await page.getByRole('region',{name:'1-hour reminder'}).getByText('Off',{exact:true}).count(),1);
  await page.getByRole('tab',{name:'Settings',exact:true}).click();

@@ -1,7 +1,16 @@
 import { describe, it, expect } from 'vitest';
-import { smsProviderReadiness, instagramSignupAvailability } from '../../src/lib/channel-rollout.js';
+import { serviceSmsConfigured, smsProviderReadiness, instagramSignupAvailability } from '../../src/lib/channel-rollout.js';
 
 describe('provider readiness is separate from saved credentials', () => {
+  it('uses the active service provider without enabling trial or misconfigured sends', () => {
+    const works = { SMS_PROVIDER: 'smsworks', SMS_WORKS_JWT: 'test' };
+    expect(serviceSmsConfigured({ ...works, BIRD_API_KEY: 'old' })).toBe(false);
+    expect(serviceSmsConfigured({ ...works, SMS_WORKS_LIVE_ENABLED: 'true' })).toBe(true);
+    expect(serviceSmsConfigured({ SMS_PROVIDER: 'smsworks', SMS_WORKS_LIVE_ENABLED: 'true' })).toBe(false);
+    expect(serviceSmsConfigured({ SMS_PROVIDER: 'typo', BIRD_API_KEY: 'old' })).toBe(false);
+    expect(serviceSmsConfigured({ BIRD_API_KEY: 'existing' })).toBe(true);
+  });
+
   it('does not promise SMS from a key alone or an approval flag without credentials', () => {
     expect(smsProviderReadiness({ BIRD_API_KEY: 'fake' })).toMatchObject({ available: false, status: 'approval_pending' });
     expect(smsProviderReadiness({ BIRD_SMS_REGISTRATION_APPROVED: 'true' }).available).toBe(false);

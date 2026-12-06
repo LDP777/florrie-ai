@@ -126,20 +126,23 @@ router.get('/stats', requireAuth, async (req, res) => {
  * Keep this pure so it's easy to unit-test later.
  */
 function shape(row) {
+  const delivery = row.action_type === 'reminder_delivery' ? row.details?.delivery_status : null;
+  const accepted = delivery === 'sms_sent';
   return {
     id: row.id,
     type: row.action_type,
     digital_employee: row.digital_employee,
-    summary: row.action_type === 'client_cancellation_fee' && row.details?.result?.reason === 'already_charged'
+    summary: accepted ? 'The text provider accepted this reminder. Delivery is unconfirmed.'
+      : row.action_type === 'client_cancellation_fee' && row.details?.result?.reason === 'already_charged'
       ? 'Cancellation fee already collected. No additional payment was taken.'
       : row.summary || friendlySummary(row),
     created_at: row.created_at,
     client_id: row.client_id,
     appointment_id: row.appointment_id,
     link_to: resolveLink(row),
-    outcome: row.outcome || null,
+    outcome: accepted ? 'pending' : row.outcome || null,
     background_check: row.details?.heartbeat === true,
-    state_label: row.action_type === 'reminder_delivery' && row.details?.delivery_status === 'sms_sent' ? 'Sent by text'
+    state_label: accepted ? 'Delivery unconfirmed' : delivery === 'delivered' ? 'Delivered by text'
       : row.details?.heartbeat ? 'Background check' : row.outcome === 'success' ? 'Completed' : row.outcome === 'failed' ? 'Could not finish' : row.outcome === 'pending' ? 'Not yet confirmed' : row.outcome === 'escalated' ? 'Handed to you' : 'Recorded update',
   };
 }
