@@ -2,6 +2,25 @@
 // Dates are release dates, not commit-author dates. See docs/app-updates.md.
 export const APP_UPDATES = [
   {
+    date: '2026-12-06',
+    changes: [
+      {
+        id: 'milestones-diary',
+        commits: ['b612844ae'],
+        title: 'See your next milestone in the diary',
+        description: 'Open More → Milestones to see how many clients came back and check your personal bests. If a milestone looks likely in the next 30 days, tap the date to open your diary.',
+        to: '/milestones', linkLabel: 'Open Milestones',
+      },
+      {
+        id: 'milestone-cards',
+        commits: ['b612844ae'],
+        title: 'Make a card to celebrate',
+        description: 'Tap Make a card in Milestones to preview a picture you can save or share. It leaves out client details and only shows income if you choose to include it.',
+        to: '/milestones', linkLabel: 'Make a card',
+      },
+    ],
+  },
+  {
     date: '2026-12-05',
     changes: [
       {
