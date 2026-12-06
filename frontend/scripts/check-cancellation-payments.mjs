@@ -32,6 +32,10 @@ async function check(hidden=false,fail=false){
    {appointmentId:'declined',clientName:'Fictional Jamie',startsAt:'2026-11-18T13:00:00Z',payment:{status:'needs_attention',label:'Needs attention',amountCents:1800,message:'The card was declined. Arrange another payment method.'}},
   ];
   window.fetch=async(input,opts={})=>{const u=new URL(typeof input==='string'?input:input.url,location.href);if(!['GET','HEAD','OPTIONS'].includes(opts.method||'GET')){window.__feeWrites.push(u.pathname);return json({},409);}
+   if(u.pathname==='/api/usage/value-receipt')return json({month:'2026-11',total_pence:3000,
+     parts:{online_pence:3000,deposits_protected_pence:600,fees_pence:2400},
+     items:[{appointment_id:'one',client:'Fictional A',reason:'online',amount_pence:3000,deposit_pence:600},
+            {appointment_id:'two',client:'Fictional B',reason:'fee',amount_pence:2400}]});
    if(u.pathname==='/api/appointments/cancellation-payments'){reads++;return fail&&reads===1?json({error:'Fixture unavailable'},503):json({payments});}
    if(u.pathname==='/rest/v1/transactions')return json([{id:'tx',type:'late_cancel_fee',amount_cents:2400,status:'completed',payment_method:'card_online',stripe_payment_intent_id:'pi_fixture',created_at:'2026-11-09T20:20:24Z',appointments:{clients:{first_name:'Fictional Alex'},treatments:{name:'Brow treatment'}}}]);
    return old(input,opts);
@@ -52,6 +56,15 @@ async function check(hidden=false,fail=false){
   assert.deepEqual(await page.evaluate(()=>window.__feeWrites),[]);assert.deepEqual(errors,[]);
   if(output&&!fail)await page.getByRole('region',{name:'Cancellation fees',exact:true}).evaluate(el=>el.scrollIntoView({block:'start'}));
   if(output&&!fail)await page.screenshot({path:join(output,hidden?'cancellation-payments-private.png':'cancellation-payments-mobile.png'),fullPage:true});
+  await page.getByText('When do I charge the card?').click();
+  await page.getByText(/A message asking to cancel/).waitFor();
+  await page.goto(origin+'/value');
+  await page.getByText('fees collected separately',{exact:true}).waitFor();
+  const breakdown=await page.locator('body').innerText();
+  if(hidden)assert.doesNotMatch(breakdown,/Fictional|£30|£24|£6/);
+  else for(const amount of ['£30','£24','£6'])assert.ok(breakdown.includes(amount));
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+  assert.deepEqual(errors,[]);
   groups++;console.log(`✓ Cancellation payment statuses: privacy=${hidden}, recovery=${fail}`);
  }finally{await context.close();}
 }

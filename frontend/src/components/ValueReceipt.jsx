@@ -5,20 +5,6 @@ import { supabase } from '../lib/supabase.js';
 import { API_BASE } from '../lib/config.js';
 import logger from '../lib/logger.js';
 
-/**
- * ValueReceipt
- *
- * The monthly receipt for having Florrie: money her agentic actions helped
- * bring in (gaps she filled, rebooks she nudged into existence) plus deposits
- * protected and the voice stat. Hidden entirely until there's something worth
- * showing, so a fresh account never sees an empty brag.
- *
- * The wording is deliberately measured (Florrie "helped bring in", not a blunt
- * "found") and every figure is backed by a tap-through breakdown at /value that
- * lists the exact appointments counted and how they were attributed, so Ellie
- * can judge the accuracy herself.
- */
-
 async function authedGet(path) {
   const { data: { session } } = await supabase.auth.getSession();
   const res = await fetch(`${API_BASE}${path}`, {
@@ -30,7 +16,7 @@ async function authedGet(path) {
 
 function pounds(pence) {
   const v = (pence || 0) / 100;
-  return v >= 100 ? `£${Math.round(v)}` : `£${v.toFixed(2).replace(/\.00$/, '')}`;
+  return `£${v.toFixed(2).replace(/\.00$/, '')}`;
 }
 
 export default function ValueReceipt() {
@@ -52,19 +38,25 @@ export default function ValueReceipt() {
   if (!receipt) return null;
   const recovered = receipt.total_pence || 0;
   const deposits = receipt.parts?.deposits_protected_pence || 0;
+  const fees = receipt.parts?.fees_pence || 0;
+  const online = receipt.parts?.online_pence || 0;
+  const ai = receipt.parts?.ai_pence || 0;
   const voicePct = voice?.pct;
 
   // Nothing earned yet and no voice data: stay out of the way.
-  if (recovered === 0 && deposits === 0 && voicePct == null) return null;
+  if (recovered === 0 && fees === 0 && deposits === 0 && voicePct == null) return null;
 
   const lines = [];
-  if (receipt.parts?.gap_fill_pence > 0) lines.push(<><PrivateAmount>{pounds(receipt.parts.gap_fill_pence)}</PrivateAmount> from gaps Florrie filled</>);
-  if (receipt.parts?.rebook_pence > 0) lines.push(<><PrivateAmount>{pounds(receipt.parts.rebook_pence)}</PrivateAmount> from rebook nudges</>);
-  if (deposits > 0) lines.push(<><PrivateAmount>{pounds(deposits)}</PrivateAmount> protected by deposits</>);
+  if (online) lines.push(<><PrivateAmount>{pounds(online)}</PrivateAmount> through your booking page</>);
+  if (ai) lines.push(<><PrivateAmount>{pounds(ai)}</PrivateAmount> booked by Florrie</>);
+  if (receipt.parts?.gap_fill_pence > 0) lines.push(<><PrivateAmount>{pounds(receipt.parts.gap_fill_pence)}</PrivateAmount> after offers of a free slot</>);
+  if (receipt.parts?.rebook_pence > 0) lines.push(<><PrivateAmount>{pounds(receipt.parts.rebook_pence)}</PrivateAmount> after rebooking reminders</>);
+  if (deposits > 0) lines.push(<><PrivateAmount>{pounds(deposits)}</PrivateAmount> in deposits included above</>);
+  if (fees) lines.push(<><PrivateAmount>{pounds(fees)}</PrivateAmount> in fees collected separately</>);
   if (voicePct != null && voice.total >= 5) lines.push(`${voicePct}% of her drafts sent without an edit`);
 
   // Tappable only when there's a money story to break down.
-  const tappable = recovered > 0 || deposits > 0;
+  const tappable = fees > 0 || recovered > 0 || deposits > 0;
   const open = () => { if (tappable) navigate('/value'); };
 
   return (
@@ -78,8 +70,8 @@ export default function ValueReceipt() {
       <div style={S.eyebrow}>This month</div>
       <div style={S.headline}>
         {recovered > 0
-          ? <>Florrie helped bring in <span style={S.amount}><PrivateAmount>{pounds(recovered)}</PrivateAmount></span></>
-          : 'Florrie, quietly at work'}
+          ? <>Booking value · <span style={S.amount}><PrivateAmount>{pounds(recovered)}</PrivateAmount></span></>
+          : 'Florrie this month'}
       </div>
       {lines.length > 0 && (
         <div style={S.lines}>

@@ -1,3 +1,4 @@
+import { valueReceipt } from '../services/value-receipt.js';
 /**
  * Usage routes, Day 5 of the 2026-05-28 refactor sprint.
  *
@@ -122,98 +123,30 @@ router.get('/voice', requireAuth, async (req, res) => {
   }
 });
 
-/**
- * GET /api/usage/value-receipt
- * "Florrie found you £X this month": estimated money recovered by agentic
- * actions month to date. Three honest parts:
- *   gap_fill  appointments booked within 48h of a successful gap-fill offer
- *   rebook    appointments booked within 7d of a rebook nudge
- *   deposits  deposits actually collected on this month's bookings
- */
 router.get('/value-receipt', requireAuth, async (req, res) => {
-  const bId = req.beautician.id;
-  const monthStart = new Date();
-  monthStart.setUTCDate(1);
-  monthStart.setUTCHours(0, 0, 0, 0);
-  const monthIso = monthStart.toISOString();
+  const owner = req.beautician.id;
+  const now = new Date();
+  const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  const month = new Date(start).toISOString();
+  const fields = 'id,created_at,starts_at,clients(first_name,last_name),treatments(name),transactions(type,status,amount_cents,stripe_payment_intent_id)';
   try {
-    const [{ data: actions }, { data: appts }, { data: depositRows }] = await Promise.all([
-      supabase.from('ai_actions')
-        .select('action_type, client_id, created_at')
-        .eq('beautician_id', bId)
-        .gte('created_at', monthIso)
-        .or('action_type.like.gap_fill%,action_type.eq.rebook_nudge')
-        .not('client_id', 'is', null),
+    const results = await Promise.all([
       supabase.from('appointments')
-        .select('id, client_id, price_cents, created_at, starts_at, clients(first_name, last_name), treatments(name)')
-        .eq('beautician_id', bId)
-        .gte('created_at', monthIso)
-        .neq('status', 'cancelled'),
+        .select(fields + ',client_id,status,price_cents,booked_via,ai_booked,payment_type,deposit_paid,deposit_status,deposit_cents')
+        .eq('beautician_id', owner).gte('created_at', month).lte('created_at', now.toISOString()),
+      supabase.from('ai_actions').select('action_type,client_id,created_at,outcome')
+        .eq('beautician_id', owner).eq('outcome', 'success')
+        .gte('created_at', new Date(start - 7 * 86400000).toISOString())
+        .or('action_type.like.gap_fill%,action_type.eq.rebook_nudge'),
       supabase.from('appointments')
-        .select('deposit_cents')
-        .eq('beautician_id', bId)
-        .gte('created_at', monthIso)
-        .eq('deposit_paid', true),
+        .select(fields + ',policy_fee_charged_at,policy_fee_amount_cents,policy_fee_payment_intent_id')
+        .eq('beautician_id', owner).gte('policy_fee_charged_at', month).lte('policy_fee_charged_at', now.toISOString()),
     ]);
-
-    // Credit each appointment to at most one Florrie action, and keep an
-    // itemised trail so the breakdown screen can show exactly what was counted
-    // and why. Honest by construction: a booking only counts if it landed
-    // inside the attribution window after a real gap-fill offer or rebook nudge.
-    const credited = new Set();
-    const items = [];
-    let gapFillPence = 0;
-    let rebookPence = 0;
-    for (const action of actions || []) {
-      const isGap = action.action_type.startsWith('gap_fill');
-      const windowMs = (isGap ? 48 : 168) * 3600 * 1000;
-      const t0 = new Date(action.created_at).getTime();
-      for (const appt of appts || []) {
-        if (appt.client_id !== action.client_id || credited.has(appt.id)) continue;
-        const dt = new Date(appt.created_at).getTime() - t0;
-        if (dt >= 0 && dt <= windowMs) {
-          credited.add(appt.id);
-          const pence = appt.price_cents || 0;
-          if (isGap) gapFillPence += pence;
-          else rebookPence += pence;
-          const first = appt.clients?.first_name || '';
-          const lastInit = appt.clients?.last_name ? ' ' + appt.clients.last_name.charAt(0) + '.' : '';
-          items.push({
-            appointment_id: appt.id,
-            reason: isGap ? 'gap_fill' : 'rebook',
-            client: (first ? `${first}${lastInit}` : 'A client'),
-            treatment: appt.treatments?.name || 'Appointment',
-            amount_pence: pence,
-            booked_at: appt.created_at,
-            // starts_at is stored wall-clock; the client renders it with a slice.
-            appt_at: appt.starts_at || null,
-          });
-        }
-      }
-    }
-    items.sort((a, b) => b.amount_pence - a.amount_pence);
-    const depositsPence = (depositRows || []).reduce((sum, r) => sum + (r.deposit_cents || 0), 0);
-    return res.json({
-      month: monthIso.slice(0, 7),
-      // Headline value = money Florrie's actions brought in PLUS deposits she
-      // secured on this month's bookings, per Levi's call.
-      total_pence: gapFillPence + rebookPence + depositsPence,
-      parts: {
-        gap_fill_pence: gapFillPence,
-        rebook_pence: rebookPence,
-        deposits_protected_pence: depositsPence,
-      },
-      counts: {
-        credited_appointments: credited.size,
-        gap_fill: items.filter(i => i.reason === 'gap_fill').length,
-        rebook: items.filter(i => i.reason === 'rebook').length,
-        deposits: (depositRows || []).length,
-      },
-      items,
-    });
+    for (const result of results) if (result.error) throw result.error;
+    return res.json(valueReceipt(month.slice(0,7), ...results.map(r => r.data)));
   } catch (err) {
     logger.warn({ err }, 'value receipt failed');
-    return res.json({ month: monthIso.slice(0, 7), total_pence: 0, parts: { gap_fill_pence: 0, rebook_pence: 0, deposits_protected_pence: 0 }, counts: { credited_appointments: 0 } });
+    return res.status(503).json({ error: 'Could not check booking totals.' });
   }
 });
 

@@ -1,3 +1,4 @@
+import CancellationPayments from '../components/CancellationPayment.jsx';
 import { PrivateAmount, PrivateText } from '../contexts/ClientPrivacyContext.jsx';
 import { useNavigate } from 'react-router-dom';
 import MoreLoadError from '../components/MoreLoadError.jsx';
@@ -127,6 +128,7 @@ export default function CancellationLog() {
       {error && <div style={{ ...S.errorBanner, marginBottom: 16 }}><PrivateText>{error}</PrivateText></div>}
       {loading && <p style={{ textAlign: 'center', color: 'var(--text-muted, #6B5D54)' }}>Loading cancellations...</p>}
 
+      <details><summary>Check fees and when to charge</summary><CancellationPayments /></details>
       {/* Period filter */}
       <div style={S.periodRow}>
         {['7d', '30d', '90d'].map(p => (
@@ -189,7 +191,7 @@ export default function CancellationLog() {
                   </div>
                   <div style={S.logMeta}>
                     {c.reason && <span style={S.reasonTag}>"<PrivateText placeholder="Hidden">{c.reason}</PrivateText>"</span>}
-                    {c.revenue_lost > 0 && <span style={S.lostTag}>-<PrivateAmount>{fmt(c.revenue_lost)}</PrivateAmount></span>}
+                    {c.revenue_lost > 0 && <span style={S.lostTag}>Booking value <PrivateAmount>{fmt(c.revenue_lost)}</PrivateAmount></span>}
                     {c.deposit > 0 && <span style={S.depositTag}>Paid deposit: <PrivateAmount>{fmt(c.deposit)}</PrivateAmount></span>}
                     {c.notice && <span style={S.noticeTag}>{c.notice} notice</span>}
                     <button onClick={() => navigate('/calendar/full')} style={S.rebookBtn}>Open diary</button>
@@ -256,7 +258,7 @@ export default function CancellationLog() {
                 <span style={{ ...S.impactValue, color: 'var(--warning, #79581C)' }}><PrivateAmount>{fmt(filtered.filter(c => c.type === 'late-cancel').reduce((s, c) => s + c.revenue_lost, 0))}</PrivateAmount></span>
               </div>
               <div style={S.impactItem}>
-                <span style={S.impactLabel}>Deposits paid (not refunded)</span>
+                <span style={S.impactLabel}>Recorded deposits</span>
                 <span style={{ ...S.impactValue, color: 'var(--success, #386F52)' }}><PrivateAmount>{fmt(filtered.reduce((s, c) => s + c.deposit, 0))}</PrivateAmount></span>
               </div>
             </div>

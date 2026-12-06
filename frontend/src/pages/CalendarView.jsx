@@ -2083,7 +2083,7 @@ function AppointmentDetail({ appointment, beautician, onClose, onUpdate, onRefre
     }
   }
   async function handleMarkNoShow() {
-    if (!confirm('Mark this appointment as a no-show?')) return;
+    if (!confirm('Mark this appointment as a no-show? This step does not charge the card. Check earlier payments before accepting any fee prompt.')) return;
     setSaving(true);
     try {
       const token = (await supabase.auth.getSession())?.data?.session?.access_token;
@@ -2369,6 +2369,14 @@ function AppointmentDetail({ appointment, beautician, onClose, onUpdate, onRefre
         <div style={styles.detailRow}><span style={styles.detailLabel}>Date</span><span>{String(appointment.starts_at || '').slice(0, 10)}</span></div>
         <div style={styles.detailRow}><span style={styles.detailLabel}>Time</span><span>{formatWallTime(appointment.starts_at)}</span></div>
         <div style={styles.detailRow}><span style={styles.detailLabel}>Status</span><CalendarBookingStatus appointment={appointment} /></div>
+        {appointment.policy_snapshot?.cancellation_notice_hours > 0 && appointment.policy_snapshot?.late_cancel_charge_percent > 0 && (
+          <details style={{ marginBlock: 10, fontSize: 13, lineHeight: 1.5 }}>
+            <summary>Late changes · {appointment.policy_snapshot.cancellation_notice_hours} hours</summary>
+            If the client cancels or moves this visit through their booking link with less than {appointment.policy_snapshot.cancellation_notice_hours} hours to go,
+            Florrie tries to collect up to {appointment.policy_snapshot.late_cancel_charge_percent}% of the price, allowing for earlier payments.
+            A message alone does not charge the card. Check Money → Income → Cancellation fees before taking payment yourself.
+          </details>
+        )}
         {(String(appointment.status).startsWith('cancelled') || (appointment.late_cancel_charged && appointment.status !== 'no_show')) && <CancellationPayments appointmentId={appointment.id} />}
         <div style={styles.detailRow}><span style={styles.detailLabel}>Payment</span><span className="calendar-payment-state">{
           appointment.deposit_status === 'refunded' ? 'Deposit refunded'
@@ -2755,6 +2763,11 @@ function AppointmentDetail({ appointment, beautician, onClose, onUpdate, onRefre
                   charge performs, and it subtracts money that REALLY landed, so
                   this button disappears the moment a card is actually charged
                   and stays put when completion merely assumed she was paid. */}
+              <details style={{ marginBlock: 10, fontSize: 13, lineHeight: 1.5 }}>
+                <summary>Has Florrie already charged this client?</summary>
+                A late change through the booking link can trigger a card payment. A cancellation request by message alone does not.
+                Check Money → Income → Cancellation fees and Stripe before charging. Wait if a payment is pending.
+              </details>
               {appointment.payment_type !== 'full' && collectableCents >= 30 && (
                 <button className="fl-tap" onClick={() => { hapticTap(); handleChargeBalance(); }} disabled={chargingBalance}
                   style={{ ...styles.completeBtn, marginTop: 0, background: 'var(--bg-input, #F4EDE6)', color: COLORS.primary, border: `1.5px solid ${COLORS.outlineVariant}`, fontSize: 13, padding: '10px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>

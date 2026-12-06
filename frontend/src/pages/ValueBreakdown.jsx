@@ -7,16 +7,6 @@ import logger from '../lib/logger.js';
 import Icon, { iconName } from '../components/ui/Icon';
 import PageHeader from '../components/ui/PageHeader.jsx';
 
-/**
- * ValueBreakdown , the "how did Florrie make me that money" screen.
- *
- * Reached by tapping the monthly value receipt on the Hub. It shows the total
- * Florrie helped bring in this month, split into honest parts, then lists every
- * single appointment that was counted , who, what, how much, and WHY it's
- * credited to Florrie , plus a plain note on how the counting works so Ellie can
- * trust (or challenge) the number rather than take a black-box brag on faith.
- */
-
 function pounds(pence) {
   const v = (pence || 0) / 100;
   return `£${v.toFixed(2).replace(/\.00$/, '')}`;
@@ -40,7 +30,10 @@ function apptDateLabel(iso) {
 }
 
 const REASON = {
-  gap_fill: { label: 'Gap filled', note: 'booked soon after Florrie offered an open slot' },
+  online: { label: 'Online', note: 'Booked through your Florrie page' },
+  ai: { label: 'Florrie', note: 'Florrie made the booking' },
+  fee: { label: 'Fee collected', note: 'Shown separately from booking value' },
+  gap_fill: { label: 'After a slot offer', note: 'booked soon after Florrie offered an open slot' },
   rebook: { label: 'Rebook nudge', note: 'booked after Florrie nudged them to rebook' },
 };
 
@@ -94,27 +87,30 @@ export default function ValueBreakdown() {
           <div style={S.heroCard}>
             <div style={S.heroEyebrow}>{monthName(data?.month)}</div>
             <div style={S.heroAmount}><PrivateAmount>{pounds(total)}</PrivateAmount></div>
-            <div style={S.heroSub}>helped in by Florrie this month</div>
+            <div style={S.heroSub}>in bookings made this month</div>
           </div>
 
           <div style={S.partsRow}>
-            {gap > 0 && <Part amount={pounds(gap)} label="gaps filled" />}
+            {data?.parts?.online_pence > 0 && <Part amount={pounds(data.parts.online_pence)} label="booking page" />}
+            {data?.parts?.ai_pence > 0 && <Part amount={pounds(data.parts.ai_pence)} label="booked by Florrie" />}
+            {gap > 0 && <Part amount={pounds(gap)} label="after slot offers" />}
             {rebook > 0 && <Part amount={pounds(rebook)} label="rebook nudges" />}
-            {deposits > 0 && <Part amount={pounds(deposits)} label="deposits protected" />}
+            {deposits > 0 && <Part amount={pounds(deposits)} label="deposits included" />}
+            {data?.parts?.fees_pence > 0 && <Part amount={pounds(data.parts.fees_pence)} label="fees collected separately" />}
           </div>
 
           {items.length > 0 ? (
             <>
-              <div style={S.sectionLabel}>Every booking counted</div>
+              <div style={S.sectionLabel}>Bookings and fees</div>
               <div style={S.list}>
                 {items.map((it) => {
                   const r = REASON[it.reason] || { label: 'Florrie', note: '' };
                   return (
-                    <div key={it.appointment_id} style={S.item}>
+                    <div key={it.reason + it.appointment_id} style={S.item}>
                       <div style={S.itemMain}>
                         <div style={S.itemName}><PrivateText placeholder="Client">{it.client}</PrivateText></div>
                         <div style={S.itemMeta}>
-                          {it.treatment}{it.appt_at ? ` · ${apptDateLabel(it.appt_at)}` : ''}
+                          {it.treatment}{it.deposit_pence > 0 && <> · <PrivateAmount>{pounds(it.deposit_pence)}</PrivateAmount> deposit included</>}{it.appt_at ? ` · ${apptDateLabel(it.appt_at)}` : ''}
                         </div>
                         <div style={S.reasonRow}>
                           <span style={{ ...S.reasonTag, ...(it.reason === 'gap_fill' ? S.tagGap : S.tagRebook) }}>{r.label}</span>
@@ -129,27 +125,25 @@ export default function ValueBreakdown() {
             </>
           ) : (
             <div style={S.muted}>
-              No bookings have been credited to Florrie yet this month. As she fills gaps and
-              nudges rebooks, they'll show up here.
-            </div>
-          )}
-
-          {deposits > 0 && (
-            <div style={S.note}>
-              <strong><PrivateAmount>{pounds(deposits)}</PrivateAmount> protected by deposits.</strong> Deposits taken on this
-              month's bookings , money that would be at risk from no-shows without one on file.
+              No bookings or fees to show this month.
             </div>
           )}
 
           <div style={S.methodology}>
             <div style={S.methodTitle}>How this is counted</div>
             <p style={S.methodText}>
-              A booking is only credited to Florrie when it lands shortly after she did the work:
-              within 48 hours of her offering an open slot (a gap fill), or within 7 days of a
-              rebook nudge she sent. It's an honest estimate, not a guarantee , some of these clients
-              might have booked anyway, and Florrie won't have caught every one she helped. The full
-              value of each appointment is shown, and the headline total also includes the deposits
-              Florrie secured on this month's bookings (listed above).
+              We count each confirmed, in-progress or completed booking once at its full diary price.
+              Some clients still owe a balance. Deposits shown are already included.
+              We leave deposits out of the deposit figure if a refund is recorded on the booking.
+            </p>
+            <p style={S.methodText}>
+              We include bookings made through your page or by Florrie. We also match the first
+              eligible booking within 48 hours of a slot offer or seven days of a rebooking reminder.
+              The timing suggests a link. It cannot tell us whether someone would have booked anyway.
+            </p>
+            <p style={S.methodText}>
+              Late changes and no-shows can bring in fees on older bookings. We show those fees
+              separately by collection date, after recorded refunds.
             </p>
           </div>
         </div>
