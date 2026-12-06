@@ -5,6 +5,48 @@ export const APP_UPDATES = [
     date: '2026-12-06',
     changes: [
       {
+        id: 'brief-visit-record',
+        commits: ['a465471bc'],
+        title: 'Check a visit from Today',
+        description: 'Tap Check visit to see the forms and patch test together. If you have the original test record, add it here and Florrie will check what’s still needed.',
+        to: '/today', linkLabel: 'Open Today',
+      },
+      {
+        id: 'brief-private-reminders',
+        commits: ['a465471bc'],
+        title: 'Review several reminders together',
+        description: 'In Today’s brief, choose the visits, edit each email and tick who to contact. Florrie checks again before sending each person their private booking link.',
+        to: '/today', linkLabel: 'Open Today',
+      },
+      {
+        id: 'brief-unanswered-instagram',
+        commits: ['a465471bc'],
+        title: 'Catch a missed Instagram enquiry',
+        description: 'Today can flag recent booking questions with no reply in the chat. Read the conversation, edit a reply or mark it handled elsewhere.',
+        to: '/today', linkLabel: 'Open Today',
+      },
+      {
+        id: 'brief-cancelled-gaps',
+        commits: ['a465471bc'],
+        title: 'Offer a space after a cancellation',
+        description: 'Openings highlights gaps that overlap a recent cancellation. Tap Choose clients to review the matches and decide who gets an offer.',
+        to: '/today', linkLabel: 'Open Today',
+      },
+      {
+        id: 'brief-month-visits',
+        commits: ['a465471bc'],
+        title: 'See which treatments changed this month',
+        description: 'Under Salon in Today’s brief, tap What changed? to compare visits over the same days last month. Each visit counts once under its main treatment.',
+        to: '/today', linkLabel: 'Open Today',
+      },
+      {
+        id: 'new-artist-setup',
+        commits: ['a465471bc'],
+        title: 'Check your booking page before sharing',
+        description: 'New artists can copy hours across days and set deposits and form requirements during setup. Business setup checks the public page and shows what still needs attention.',
+        to: '/setup', linkLabel: 'Review my setup',
+      },
+      {
         id: 'content-salon-ideas',
         commits: ['9027c9cb1'],
         title: 'Find a post idea from your salon',
