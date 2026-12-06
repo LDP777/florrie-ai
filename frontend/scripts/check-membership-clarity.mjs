@@ -225,7 +225,8 @@ try {
   channels=channelState;
   for(const [label,section] of links){
    await page.goto(`${origin}/setup`);
-   await page.locator('.su-row').filter({hasText:label}).click();
+   await page.getByText('All setup checks',{exact:true}).click();
+   await page.locator('.su-list').getByRole('link').filter({hasText:label}).click();
    assert.equal(new URL(page.url()).pathname+new URL(page.url()).search,section);
   }
  }
