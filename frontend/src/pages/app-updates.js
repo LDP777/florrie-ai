@@ -5,6 +5,34 @@ export const APP_UPDATES = [
     date: '2026-12-06',
     changes: [
       {
+        id: 'content-salon-ideas',
+        commits: ['9027c9cb1'],
+        title: 'Find a post idea from your salon',
+        description: 'In the new Content screen, use the arrows to see ideas from your diary, photos, reviews, offers or Milestones. Tap Make a draft to see the post before anything goes out.',
+        to: '/content', linkLabel: 'See my ideas',
+      },
+      {
+        id: 'content-post-it-myself',
+        commits: ['9027c9cb1'],
+        title: 'Choose to post it yourself',
+        description: 'Tap Post it myself and confirm. Florrie takes the post off the schedule so you can share the image, caption and booking link yourself.',
+        to: '/content', linkLabel: 'Open Content',
+      },
+      {
+        id: 'content-photo-batch',
+        commits: ['9027c9cb1'],
+        title: 'Turn several photos into separate drafts',
+        description: 'Tap Use a photo and choose up to ten. Each photo with a treatment and permission gets its own draft and booking link.',
+        to: '/content', linkLabel: 'Open Content',
+      },
+      {
+        id: 'content-brief-and-check',
+        commits: ['9027c9cb1'],
+        title: 'Tell Florrie how you want the caption to sound',
+        description: 'Include a detail like “keep it short” when you ask for a post. Florrie can use your wording when writing the draft. Tap a preview to check that post first.',
+        to: '/content', linkLabel: 'Ask for a post',
+      },
+      {
         id: 'updates-since-last-visit',
         commits: ['2f43b4046'],
         title: 'See what’s changed since your last visit',
