@@ -84,7 +84,7 @@ try {
   await ctx.close();
   const failed = await context('error');
   await failed.page.goto(`${base}/compliance`);
-  await failed.page.getByText('Unavailable', { exact: true }).waitFor();
+  await failed.page.getByText('Patch tests unavailable', { exact: true }).waitFor();
   await failed.page.getByRole('region', { name: 'Upcoming patch-test checks' }).getByRole('button', { name: 'Try again', exact: true }).waitFor();
   await failed.page.getByRole('region', { name: 'Consultations to review' }).getByRole('button', { name: 'Try again', exact: true }).waitFor();
   assert.equal(await failed.page.getByText('No patch-test checks in this window', { exact: true }).count(), 0);

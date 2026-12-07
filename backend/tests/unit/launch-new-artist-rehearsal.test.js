@@ -291,6 +291,15 @@ it('rechecks the real visit after recording evidence and stops a stale reminder 
     expect((await record({})).status).toBe(201);
     expect((await record({})).status).toBe(409);
     expect(state.rows.patch_tests).toHaveLength(1);
+    // Even a retired form with an outstanding concern must block a reminder.
+    const earlier=randomUUID();
+    state.rows.consultation_responses=[{...own,id:earlier,client_id:client,appointment_id:id,form_id:randomUUID(),status:'completed',
+      answers:[{private:'do not include'}],booking_care:{review_required:true}}];
+    const held=await read();
+    expect(held.approval).toBeUndefined();
+    expect(held.forms).toContainEqual(expect.objectContaining({responseId:earlier,review:true}));
+    expect(JSON.stringify(held)).not.toContain('do not include');
+    state.rows.consultation_responses[0].booking_care.reviewed_at='2026-12-01';
     const after = await read();
     expect(after).toMatchObject({patch:'ready',purpose:'form'});
     expect(JSON.stringify(after)).not.toContain(state.rows.appointments[0].management_token);

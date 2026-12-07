@@ -65,7 +65,7 @@ export async function checkedVisit(db, owner, input, now) {
   const a = await checked(
     db
       .from('appointments')
-      .select(PREPARATION_APPOINTMENT_SELECT)
+      .select(PREPARATION_APPOINTMENT_SELECT + ',confirmation_sent_at')
       .eq('beautician_id', owner.id)
       .eq('client_id', input.client)
       .eq('id', input.id)
@@ -76,7 +76,7 @@ export async function checkedVisit(db, owner, input, now) {
   const hours =
     (Date.parse(salonWallInstant(a.starts_at, owner.timezone || 'Europe/London')) - Number(now)) / hour;
   if (!(hours > 0 && hours <= 7 * 24 + 1)) return null;
-  const prep = await readBookingPreparation(db, a, { now: +now });
+  const prep = await readBookingPreparation(db, a, { now: +now, includeOutstandingReviews: true });
   return { a, hours, prep };
 }
 
@@ -143,7 +143,11 @@ async function care(db, owner, input, now, receipts) {
     patch: prep.patch.state,
     readyAt: prep.patch.ready_at || null,
     zone: owner.timezone || 'Europe/London',
-    forms: prep.forms.map((f) => ({ name: f.name, status: f.status })),
+    canArrange: hours > PATCH_TEST_LEAD_HOURS && ['needed', 'check_record'].includes(prep.patch.state),
+    confirmation: !a.confirmation_sent_at,
+    forms: prep.forms.map((f) => ({
+      name: f.name, status: f.status, review: !!f.review_required, responseId: f.response?.id || null,
+    })),
     tests: treatments
       .filter((t) => t.requires_patch_test)
       .map((t) => {
@@ -166,6 +170,7 @@ async function care(db, owner, input, now, receipts) {
     return {
       ...record,
       tests: [],
+      reviewTest: true,
       ...hold('Check the recorded reaction or failed test in the client record.'),
     };
   const plan = carePlan(prep, hours);
@@ -286,8 +291,8 @@ export function createBriefActions({
     if (already)
       return blocked(
         already.status === 'sent'
-          ? 'Already sent from Today. Delivery is separate.'
-          : 'Already attempted. Check the conversation before contacting them again.',
+          ? 'Florrie already sent this message. Check Inbox before following up.'
+          : 'Florrie tried to send this message. Check the conversation before trying again.',
       );
     if (input.kind === 'care') {
       const since = new Date(+now - 24 * hour).toISOString();

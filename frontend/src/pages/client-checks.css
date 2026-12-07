@@ -1,0 +1,52 @@
+.care-hub__queue {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.care-hub a:focus-visible,
+.care-person button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.care-week,
+.care-person button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--accent);
+}
+.care-week {
+  margin-top: 18px;
+}
+.care-person {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-top: 20px;
+  overflow-wrap: anywhere;
+}
+.care-person h2 {
+  font: 500 27px/1.2 var(--font-display);
+  margin: 0;
+}
+.care-person div button {
+  background: none;
+  border: none;
+  font: 600 14px var(--font-body);
+  padding: 0;
+  cursor: pointer;
+}
+@media (max-width: 650px) {
+  .care-hub__queue {
+    grid-template-columns: 1fr;
+  }
+}
+
+.care-name {
+  font: 500 32px/1.2 var(--font-display);
+  margin: 0;
+  overflow-wrap: anywhere;
+}

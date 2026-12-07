@@ -145,7 +145,7 @@ export default function MorningCatchup({ beautician, brief }) {
           <Row
             icon="eye"
             label="Heads-up"
-            line={<PrivateText placeholder="Private reminder hidden">{brief?.urgent ? brief.urgent+' patch-test '+(brief.urgent===1?'check':'checks')+' due within 72 hours. Open your brief.' :
+            line={<PrivateText placeholder="Private reminder hidden">{brief?.urgent ? brief.urgent+(brief.urgent===1?' appointment needs':' appointments need')+' a check in the next three days.' :
               brief?.count ? 'Open your brief to see what needs you this week.' : headsUpLine(data)}</PrivateText>}
             onClick={!hidden && (brief?.count || data?.suggestionCount > 0) ? goToSuggestions : null}
           />

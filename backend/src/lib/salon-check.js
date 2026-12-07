@@ -44,7 +44,7 @@ async function patchStates(db, b, rows, now, detailed) {
   const treatmentsFor = r => [...new Set([r.treatment_id,...(r.extra_treatment_ids || [])].filter(Boolean))];
   const [clients, treatments, patches] = await Promise.all([
     read('clients',detailed ? 'id,total_visits,last_visit_at,first_name' : 'id,total_visits,last_visit_at','id',ids),
-    read('treatments','id,requires_patch_test','id',[...new Set(pending.flatMap(treatmentsFor))]),
+    read('treatments',detailed ? 'id,name,requires_patch_test' : 'id,requires_patch_test','id',[...new Set(pending.flatMap(treatmentsFor))]),
     read('patch_tests','id,client_id,treatment_id,covered_treatment_ids,parent_appointment_id,appointment_id,status,result,test_date,performed_at','client_id',ids),
   ]);
   const visits = await read('appointments','id,client_id,starts_at,ends_at,status,treatment_id','id',
@@ -65,7 +65,7 @@ async function patchStates(db, b, rows, now, detailed) {
       patches:patches.filter(mine), visits:visits.filter(mine), now:now.getTime() });
     // Missing evidence always needs a human check, including unimported history.
     const state = patch.state === 'needed' ? 'check_record' : patch.state;
-    states.set(r.id, detailed ? {state,name:client.first_name} : state);
+    states.set(r.id, detailed ? {state,name:client.first_name,service:menu.map(t=>t.name).filter(Boolean).join(' + ')} : state);
   }
   return states;
 }
@@ -76,13 +76,20 @@ export async function salonCheck(db, owner, now = new Date(), { detailed = false
   let start;
   try { if (b) start = diaryClock(now, b.timezone); } catch { /* unknown diary window */ }
   const end = start && new Date(start.getTime() + 7 * 86400000);
+  // Only the artist's brief needs the review flags. Do not load answers,
+  // signatures or the rest of booking_care into the diary summary.
+  const formFields = detailed ? 'client_id,status,flag:booking_care->>review_required,reviewed:booking_care->>reviewed_at' : 'status';
   const [visits, costs] = start ? await Promise.all([
-    check(() => db.from('appointments')
-      .select('id,client_id,treatment_id,extra_treatment_ids,starts_at,confirmation_sent_at,consultation_responses(status)')
+    check(() => {
+      const query = db.from('appointments')
+      .select('id,client_id,treatment_id,extra_treatment_ids,starts_at,confirmation_sent_at,consultation_responses(' + formFields + ')')
       .eq('beautician_id', owner).eq('status','confirmed')
-      .eq('consultation_responses.beautician_id', owner).eq('consultation_responses.status','pending')
+      .eq('consultation_responses.beautician_id', owner)
       .gte('starts_at', start.toISOString()).lt('starts_at', end.toISOString())
-      .order('starts_at').limit(501), async ({data}) => {
+      .order('starts_at').limit(501);
+      return detailed ? query.in('consultation_responses.status',['pending','completed'])
+        : query.eq('consultation_responses.status','pending');
+    }, async ({data}) => {
         if (!Array.isArray(data) || data.length > 500) return null;
         const states = new Map();
         // Bound each query, including busy weeks with more than fifty visits.
@@ -91,13 +98,15 @@ export async function salonCheck(db, owner, now = new Date(), { detailed = false
           for (const [id,state] of batch) states.set(id,state);
         }
         return data.flatMap(row => {
-          const forms = row.consultation_responses.length;
+          const responses = row.consultation_responses.filter(f=>!detailed || f.client_id===row.client_id);
+          const forms = responses.filter(f => f.status === 'pending').length;
           const confirmation = !row.confirmation_sent_at;
           if (detailed) {
             const match=states.get(row.id);
             const hours=(Date.parse(salonWallInstant(row.starts_at,b.timezone || 'Europe/London'))-now.getTime())/3600000;
             return [{id:row.id,when:row.starts_at.slice(0,16),forms,confirmation,client:row.client_id,
               canArrange:hours>PATCH_TEST_LEAD_HOURS,within72:hours<=72,
+              service:match?.service || null, reviewForm:responses.some(f=>f.flag==='true' && !f.reviewed),
               patch:match?.state ?? null,name:match?.name || null}];
           }
           return forms || confirmation ? [{ when: row.starts_at.slice(0,16), forms, confirmation, ...(forms ? { client:row.client_id, patch:states.get(row.id) || null } : {}) }] : [];

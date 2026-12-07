@@ -1,0 +1,95 @@
+.cr-record {
+  margin: 12px 0 22px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cr-shortcuts {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cr-shortcuts button {
+  flex: 1 1 122px;
+  gap: 7px;
+  min-height: 46px;
+  padding-inline: 8px;
+}
+.cr-group {
+  margin: 24px 0 0;
+}
+.cr-group h3 {
+  font: 600 14px/1.4 var(--font-body);
+  margin: 0 0 9px;
+}
+.cr-group > div {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 0 16px;
+}
+.cr-record summary {
+  min-height: 46px;
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.cr-record summary::-webkit-details-marker {
+  display: none;
+}
+.cr-form + .cr-form {
+  border-top: 1px solid var(--border-light);
+}
+.cr-form[open] {
+  padding-bottom: 16px;
+}
+.cr-form > summary {
+  padding: 15px 0;
+  justify-content: space-between;
+  line-height: 1.4;
+  font-size: 15px;
+}
+.cr-form > summary small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.cr-form > summary svg {
+  flex: none;
+  color: var(--accent);
+}
+.cr-form[open] > summary svg {
+  transform: rotate(180deg);
+}
+.cr-send {
+  margin: 16px 0;
+}
+.cr-send > summary {
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 600;
+}
+.cr-send[open] > summary svg {
+  transform: rotate(45deg);
+}
+.cr-record summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cr-decision {
+  margin: 16px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-light);
+}
+.cr-decision button {
+  width: 100%;
+  max-width: 100%;
+  white-space: normal;
+}
+.cr-decision p {
+  font-size: 14px;
+  color: var(--text-secondary);
+}

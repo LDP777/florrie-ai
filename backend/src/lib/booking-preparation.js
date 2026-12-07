@@ -72,10 +72,26 @@ function checked(result, label) {
   return result.data || [];
 }
 
-export async function readBookingPreparation(db, appointment, { now = Date.now() } = {}) {
+// A different submission (including one from a retired template) can still
+// need the artist's attention. Keep these out of the client's required forms.
+function outstandingReviews(responses, forms) {
+  return responses.filter(r => ['pending','completed'].includes(r.status) &&
+    r.booking_care?.review_required && !r.booking_care?.reviewed_at &&
+    !forms.some(f => f.response?.id === r.id)).map(r => ({
+      id:r.form_id, name:r.form_snapshot?.name || 'consultation answers', response:r,
+      status:r.status==='completed' ? 'received' : 'pending', review_required:true, available:false,
+    }));
+}
+
+export async function readBookingPreparation(db, appointment, { now = Date.now(), includeOutstandingReviews = false } = {}) {
   if (!appointment?.id || !appointment.beautician_id || !appointment.client_id) throw new Error('Booking details unavailable');
   const ids = [...new Set([appointment.treatment_id, ...(appointment.extra_treatment_ids || [])].filter(Boolean))];
-  if (!ids.length) return { confirmed: ACTIVE.has(appointment.status), patch: { state: 'not_required', required: false, can_complete: true }, forms: [], required: false };
+  if (!ids.length) {
+    const rows = includeOutstandingReviews ? checked(await db.from('consultation_responses')
+      .select('id,form_id,status,booking_care').eq('beautician_id',appointment.beautician_id)
+      .eq('client_id',appointment.client_id).eq('appointment_id',appointment.id), 'consultation records') : [];
+    return { confirmed: ACTIVE.has(appointment.status), patch: { state: 'not_required', required: false, can_complete: true }, forms: outstandingReviews(rows, []), required: false };
+  }
   const [tr, fr, rr, pr, cr, hr] = await Promise.all([
     db.from('treatments').select('id, name, requires_patch_test, requires_consultation, consultation_form_id').eq('beautician_id', appointment.beautician_id).in('id', ids),
     db.from('consultation_forms').select('id, name, is_default, consent_text, consultation_form_fields(*)').eq('beautician_id', appointment.beautician_id).eq('is_active', true),
@@ -110,6 +126,7 @@ export async function readBookingPreparation(db, appointment, { now = Date.now()
       review_required: !!flagged && !response?.booking_care?.reviewed_at, available: !!template || !!response?.form_snapshot,
       response, template };
   });
+  if (includeOutstandingReviews) forms.push(...outstandingReviews(responses, forms));
   const missingTemplate = treatments.some(t => (t.requires_consultation || t.requires_patch_test) && !t.consultation_form_id && !defaultForm);
   return { confirmed: ACTIVE.has(appointment.status), required: forms.length > 0 || patch.required || missingTemplate,
     patch, forms, missing_template: missingTemplate, appointment };

@@ -7,10 +7,10 @@ export function decisionsForVisits(visits) {
   if (!Array.isArray(visits)) return [];
   // One decision per visit. The record also shows any outstanding forms.
   return visits
-    .flatMap(({ id, client, name, when, patch, forms, confirmation, canArrange, within72 }) => {
-      const kind = care.has(patch) ? patch : forms ? 'forms' : confirmation ? 'confirmation' : null;
+    .flatMap(({ id, client, name, when, patch, forms, confirmation, canArrange, within72, service, reviewForm }) => {
+      const kind = care.has(patch) ? patch : (forms || reviewForm) ? 'forms' : confirmation ? 'confirmation' : null;
       if (!kind) return [];
-      return [{ kind, id, when, client, name, forms, confirmation, canArrange, within72, patch }];
+      return [{ kind, id, when, client, name, forms, confirmation, canArrange, within72, patch, service, reviewForm }];
     })
     .sort((a, b) => Number(!!b.within72) - Number(!!a.within72) || Number(!care.has(a.kind)) - Number(!care.has(b.kind)) || a.when.localeCompare(b.when));
 }

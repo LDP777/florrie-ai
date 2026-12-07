@@ -47,6 +47,26 @@ describe('salon check', () => {
     expect((await salonCheck(db,'owner')).visits[0]).toMatchObject({client:'client',patch:'check_record',forms:1});
     for (const table of ['clients','treatments','patch_tests']) expect(db.calls).toContainEqual([table,'eq','beautician_id','owner']);
   });
+  it('keeps a submitted concern separate from pending forms and only reads flags for the right client', async () => {
+    const row={id:'visit',client_id:'client',treatment_id:'brow',starts_at:'2026-12-07T11:00:00Z',confirmation_sent_at:'sent',
+      consultation_responses:[
+        {client_id:'client',status:'completed',flag:'true',reviewed:null},
+        {client_id:'other',status:'pending',flag:'true'},
+      ]};
+    const db=fixture({
+      beauticians:{data:{id:'owner'}},appointments:{data:[row]},
+      clients:{data:[{id:'client',first_name:'Mia'}]},
+      treatments:{data:[{id:'brow',name:'Brow tint',requires_patch_test:false}]},
+      patch_tests:{data:[]},
+    });
+    const read=async()=> (await salonCheck(db,'owner',new Date('2026-12-07T00:00Z'),{detailed:true})).visits[0];
+    expect(await read()).toMatchObject({name:'Mia',service:'Brow tint',forms:0,reviewForm:true});
+    row.consultation_responses[0].reviewed='2026-12-07';
+    expect((await read()).reviewForm).toBe(false);
+    const select=db.calls.find(([table,method])=>table==='appointments' && method==='select')[2];
+    expect(select).toContain('booking_care->>review_required');
+    expect(select).not.toMatch(/answers|signature|token/);
+  });
   it('keeps unknown checks distinct from zero', async () => {
     expect(await salonCheck(fixture({appointments:{error:true},recurring_expenses:{error:true}}),'owner'))
       .toEqual({visits:null,costs:null,reviews:'link'});

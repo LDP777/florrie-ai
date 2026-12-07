@@ -60,7 +60,7 @@ try {
   await page.evaluate(()=>{window.__care.failRecords=false;});
   await page.getByRole('button',{name:'Retry records',exact:true}).click();
   await page.getByText('Brow consultation',{exact:true}).waitFor();
-  await page.getByText(/Link expired/).waitFor();
+  await page.locator('summary').getByText(/Link expired/).waitFor();
   await page.getByText(/Awaiting response/).waitFor();
   await page.locator('summary').filter({hasText:'Brow consultation'}).click();
   await page.getByText('Latex',{exact:true}).waitFor();
@@ -76,9 +76,10 @@ try {
     await page.locator('section[aria-label="Client care records"]').screenshot({path:join(shots,'care-client-record-1280.png')});
     await page.setViewportSize({width:390,height:844});
   }
-  await page.getByLabel('Send a form',{exact:true}).selectOption('waiting');
+  await page.locator('.cr-send > summary').click();
+  await page.getByLabel('Choose a form',{exact:true}).selectOption('waiting');
   assert.equal(await page.getByRole('button',{name:'Already awaiting a response',exact:true}).isDisabled(),true);
-  await page.getByLabel('Send a form',{exact:true}).selectOption('new');
+  await page.getByLabel('Choose a form',{exact:true}).selectOption('new');
   await page.getByRole('button',{name:'Send form by text',exact:true}).click();
   await page.getByRole('button',{name:'Already awaiting a response',exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>window.__care.sends),[{client_id:'care-client',form_id:'new'}]);

@@ -46,6 +46,12 @@ describe('Decisions for this week', () => {
     ]);
     expect(items.map((i) => i.id)).toEqual(['care', 'form']);
   });
+  it('shows a flagged submission even when no forms are pending, once per appointment', () => {
+    const visit={id:'a',when:'2026-12-07T11:00',patch:'ready',forms:0,service:'Brows',reviewForm:true};
+    expect(decisionsForVisits([visit])).toMatchObject([{...visit,kind:'forms'}]);
+    expect(decisionsForVisits([{...visit,patch:'review',confirmation:true}])).toMatchObject([{kind:'review',reviewForm:true}]);
+    expect(decisionsForVisits([{...visit,reviewForm:false}])).toEqual([]);
+  });
   it('finds a due regular, distinguishes a late return and never infers a rhythm from a single visit', () => {
     expect(matches(history([25, 53, 81]))[0].reason).toContain('4 weeks');
     expect(matches(history([60, 88, 116]))[0].overdue).toBe(true);
