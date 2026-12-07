@@ -2,6 +2,25 @@
 // Dates are release dates, not commit-author dates. See docs/app-updates.md.
 export const APP_UPDATES = [
   {
+    date: '2026-12-07',
+    changes: [
+      {
+        id: 'brief-next-visit',
+        commits: ['de89c50'],
+        title: 'See who needs you today',
+        description: 'Your brief puts your checks first and groups anything that can wait under Waiting. Tap a visit to add a patch test, check the appointment or review a reminder before sending.',
+        to: '/today', linkLabel: 'Open Today',
+      },
+      {
+        id: 'read-the-right-form',
+        commits: ['de89c50'],
+        title: 'Go straight to the right form',
+        description: 'Tap Read answers to see what needs your attention. You can mark the answers as reviewed and still open the full client record.',
+        to: '/compliance', linkLabel: 'Open client checks',
+      },
+    ],
+  },
+  {
     date: '2026-12-06',
     changes: [
       {
@@ -29,14 +48,14 @@ export const APP_UPDATES = [
         id: 'brief-visit-record',
         commits: ['a465471bc', '1ac4db853'],
         title: 'Check a visit from Today',
-        description: 'Tap Check visit to see the form, patch test and last tracked phone reminder. Add a test you’ve verified and Florrie checks whether you can send the form.',
+        description: 'Tap a visit in your brief to check a patch test or form. Visit details shows the last tracked phone reminder.',
         to: '/today', linkLabel: 'Open Today',
       },
       {
         id: 'brief-private-reminders',
         commits: ['a465471bc', '1ac4db853'],
         title: 'Review several reminders together',
-        description: 'In Today’s brief, choose the visits, edit each email and tick who to contact. Florrie checks again before sending each person their private booking link.',
+        description: 'In Today’s brief, expand the list and tap Review visits together. Open each name to edit the email and choose who to contact. Florrie checks again before sending each person their private booking link.',
         to: '/today', linkLabel: 'Open Today',
       },
       {
@@ -218,7 +237,7 @@ export const APP_UPDATES = [
       {
         id: 'daily-client-brief',
         title: 'See who needs you this week',
-        description: 'Today shows the next seven days of client checks. Look for the ones due in the next 72 hours. If the brief is hidden, tap the eye to show client details.',
+        description: 'Today shows the next seven days of client checks. If the brief is hidden, tap the eye to show client details.',
         to: '/today', linkLabel: 'See your brief',
         commits: ['73ec6e9'],
       },
