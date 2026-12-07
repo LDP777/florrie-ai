@@ -1197,7 +1197,8 @@ async function averageCompletedPrice(beauticianId) {
       .limit(30);
     if (!data || !data.length) return 3500;
     return Math.round(data.reduce((s, a) => s + (a.price_cents || 0), 0) / data.length);
-  } catch {
+  } catch (err) {
+    logger.warn('averageCompletedPrice query failed, using fallback', err);
     return 3500;
   }
 }
