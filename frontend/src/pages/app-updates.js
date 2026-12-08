@@ -2,6 +2,18 @@
 // Dates are release dates, not commit-author dates. See docs/app-updates.md.
 export const APP_UPDATES = [
   {
+    date: '2026-12-08',
+    changes: [
+      {
+        id: 'compact-florrie-thinks',
+        commits: ['3caf8ea'],
+        title: 'Smaller suggestions on Today',
+        description: 'Tap a row in Florrie thinks to see what you can do. Open the conversation or visit, choose Not now, or tap Why this came up for more detail.',
+        to: '/today', linkLabel: 'Open Today',
+      },
+    ],
+  },
+  {
     date: '2026-12-07',
     changes: [
       {
