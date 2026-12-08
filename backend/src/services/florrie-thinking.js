@@ -6,6 +6,7 @@ import logger from '../lib/logger.js';
 import { getFreeSlots, nowInSalonWall } from '../lib/free-slots.js';
 import { isSocialLead, clientsEverBooked, hasContactIdentity } from '../lib/inbox-space.js';
 import { getGapFillSuggestions } from '../services/gap-fill-engine.js';
+import { visitSuggestion } from '../lib/visit-suggestion.js';
 import { readBookingPreparation } from '../lib/booking-preparation.js';
 import { loadPersonalThoughts } from './personal-thoughts.js';
 import { enrichThoughts } from './thought-reasoner.js';
@@ -106,20 +107,23 @@ async function leadCard(beauticianId, timezone) {
       // Rule 1: no real name or handle, no card. Try the next newest lead.
       if (!person) continue;
 
-      const asked = intentPhrase(row.ai_intent);
+      const enquiry = enquiryLabel(row.ai_intent);
       const when = agoLabel(row.created_at, timezone);
       const impact = await cheapestTreatmentPrice(beauticianId);
       const threadLink = `/inbox?client=${encodeURIComponent(row.client_id)}`;
-      const nextStep = typeof row.ai_response === 'string' && row.ai_response.trim()
-        ? 'Reply ready for your OK.' : 'Needs your reply.';
+      const draft = Boolean(typeof row.ai_response === 'string' && row.ai_response.trim());
+      const nextStep = draft ? 'Reply ready for your OK.' : 'Needs your reply.';
 
       return [{
         id: `lead-${row.id}`,
         type: 'lead',
         icon: '\u{1F4AC}',
         person,
-        summary: `${person} ${asked} ${when}. ${nextStep}`,
-        evidence: { label: `asked ${when}`, link_to: threadLink },
+        headline: draft ? `Review reply to ${person}` : `Reply to ${person}`,
+        detail: `${enquiry} received ${when}.${draft ? ' A draft is ready to review.' : ''}`,
+        // This is the inbound message timestamp. It tells us nothing about a requested slot.
+        summary: `${enquiry} from ${person}, received ${when}. ${nextStep}`,
+        evidence: { label: `Message received ${when}`, link_to: threadLink },
         action_label: 'Review this enquiry',
         priority_band: 0,
         action: { kind: 'thread_draft', client_id: row.client_id, message_id: row.id },
@@ -226,6 +230,7 @@ async function moneyCard(beauticianId, wallNow) {
       type: 'money',
       icon: '\u{1F4B7}',
       person: first,
+      headline: `Check ${first}’s payment`,
       summary: `${first}'s visit from ${dayLabel} needs a payment check. The records do not confirm the remaining ${pounds(cents)} was received.`,
       evidence: { label: `completed ${dayLabel} at ${friendlyTime(String(appt.starts_at).slice(11, 16))}`, link_to: sheetLink },
       action_label: 'Check recorded takings',
@@ -278,23 +283,31 @@ async function patchTestCard(beautician, wallNow) {
       if (!c || !c.first_name || c.archived_at || c.blocked_at) continue;
       if (++checked > 10) break;
 
-      const prep = await readBookingPreparation(bounded, { ...appt, beauticians: beautician });
+      const prep = await readBookingPreparation(bounded, { ...appt, beauticians: beautician }, { includeOutstandingReviews: true });
       const needs = !['not_required', 'ready'].includes(prep.patch?.state) || prep.missing_template || prep.forms?.some(f => f.status !== 'received' || f.review_required);
       if (!needs) continue;
 
       const first = c.first_name.trim();
       const date = String(appt.starts_at).slice(0, 10);
-      const dayLabel = futureDayLabel(date, wallNow);
+      const { day, time, label } = visitStamp(appt.starts_at, wallNow);
       const sheetLink = `/calendar/week?date=${date}&appt=${appt.id}`;
       const daysAway = Math.round((new Date(`${date}T12:00:00Z`).getTime() - wallNow.getTime()) / (24 * 60 * 60 * 1000));
+      const check = visitSuggestion(first, prep);
+      // The single-visit reviewer accepts confirmed visits within a week.
+      // Other bookings still open in the diary, with the full day plan available.
+      const inWeek = Date.parse(appt.starts_at.slice(0, 19) + 'Z') - wallNow.getTime() <= 7 * 86400000;
 
       return [{
         id: `patch-${appt.id}`,
         type: 'patch_test',
         icon: '\u{1FA79}',
         person: first,
-        summary: `${first}'s ${bookingPhrase(dayLabel)} has preparation that needs checking. Let’s check the patch-test timing and consultation together.`,
-        evidence: { label: `booked for ${dayLabel} at ${friendlyTime(String(appt.starts_at).slice(11, 16))}`, link_to: sheetLink },
+        headline: check.headline,
+        time_label: label,
+        visit: inWeek && appt.status === 'confirmed' && !prep.missing_template
+          ? { id: appt.id, client: appt.client_id, reviewForm: check.reviewForm } : null,
+        summary: `${first} is booked for ${day} at ${time}. ${check.detail}`,
+        evidence: { label: [appt.treatments?.name, `${shortDate(date)} at ${time}`].filter(Boolean).join(' · '), link_to: sheetLink },
         action_label: 'Check preparation',
         priority_band: daysAway <= 3 ? 0 : 1,
         action: { kind: 'care_day', date },
@@ -365,6 +378,7 @@ async function gapCard(beauticianId, beautician, wallNow) {
     return [{
       id: `gap-${run.date}-${run.start}`,
       type: 'gap',
+      headline: `Fill ${dayWord.toLowerCase()}’s gap at ${friendlyTime(run.start)}`,
       icon: '\u{1F337}',
       person: match,
       summary,
@@ -415,7 +429,7 @@ async function setPricesCard(beauticianId, wallNow) {
 
     const first = appt.clients.first_name.trim();
     const date = String(appt.starts_at).slice(0, 10);
-    const dayLabel = futureDayLabel(date, wallNow);
+    const { day, time, label } = visitStamp(appt.starts_at, wallNow);
     const sheetLink = `/calendar/week?date=${date}&appt=${appt.id}`;
 
     return [{
@@ -423,8 +437,10 @@ async function setPricesCard(beauticianId, wallNow) {
       type: 'set_price',
       icon: '\u{1F3F7}️',
       person: first,
-      summary: `${first}'s ${bookingPhrase(dayLabel)} has no price set.`,
-      evidence: { label: `booked for ${dayLabel} at ${friendlyTime(String(appt.starts_at).slice(11, 16))}`, link_to: sheetLink },
+      headline: `Add a price for ${first}`,
+      time_label: label,
+      summary: `${first} is booked for ${day} at ${time}. The booking has no price yet.`,
+      evidence: { label: `${shortDate(date)} at ${time}`, link_to: sheetLink },
       action_label: 'Open booking',
       link_to: sheetLink,
       // Best estimate of the untracked money: the treatment's own list price.
@@ -451,6 +467,7 @@ async function lapsedRegularCard(beauticianId, wallNow) {
   const top = candidates[0];
   if (!top) return [];
   return [{ id: `lapsed-${top.id}`, type: 'lapsed_regular', person: top.name, icon: 'heart',
+    headline: `Invite ${top.name} back`,
     summary: `${top.name} has no upcoming booking and was last seen on ${shortDate(top.last)}. Want a warm rebooking draft to review?`,
     evidence: { label: `last in ${shortDate(top.last)}`, link_to: '/clients', link_state: { clientId: top.id } },
     action_label: 'Prepare a rebooking draft', action: { kind: 'commander', task_id: 'reconnect' },
@@ -513,11 +530,11 @@ function personLabel(client) {
   return null;
 }
 
-function intentPhrase(intent) {
-  if (intent === 'price_enquiry') return 'asked about prices';
-  if (intent === 'booking_request') return 'asked to book';
-  if (intent === 'availability_check') return 'asked about availability';
-  return 'asked a question';
+function enquiryLabel(intent) {
+  if (intent === 'price_enquiry') return 'Price enquiry';
+  if (intent === 'booking_request') return 'Booking enquiry';
+  if (intent === 'availability_check') return 'Availability question';
+  return 'Question';
 }
 
 /** "2h ago" for fresh things, then the day and salon-clock time. */
@@ -562,13 +579,15 @@ function durationPhrase(minutes) {
   return `${h} hour ${m} minute`;
 }
 
-/** Weekday word for a wall date: "today", "tomorrow", else "Thursday". */
-function futureDayLabel(dateStr, wallNow) {
-  const today = wallNow.toISOString().slice(0, 10);
-  if (dateStr === today) return 'today';
-  const tomorrow = new Date(wallNow.getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  if (dateStr === tomorrow) return 'tomorrow';
-  return weekdayName(dateStr);
+// Appointment stamps are salon wall times. Keep a future Tuesday distinct from the one after it.
+function visitStamp(startsAt, wallNow) {
+  const date = String(startsAt).slice(0, 10);
+  const time = friendlyTime(String(startsAt).slice(11, 16));
+  if (date === wallNow.toISOString().slice(0, 10)) return { day: 'today', time, label: time };
+  if (date === new Date(+wallNow + 86400000).toISOString().slice(0, 10))
+    return { day: 'tomorrow', time, label: 'Tomorrow' };
+  const day = shortDate(date);
+  return { day, time, label: day };
 }
 
 /** "today", "yesterday", "Tuesday", or "Tue 22 Jul" once it is over a week. */
@@ -579,11 +598,6 @@ function pastDayLabel(dateStr, wallNow) {
   if (dateStr === yesterday) return 'yesterday';
   const days = Math.round((wallNow.getTime() - new Date(`${dateStr}T12:00:00Z`).getTime()) / (24 * 60 * 60 * 1000));
   return days <= 7 ? weekdayName(dateStr) : shortDate(dateStr);
-}
-
-/** "Emily's Thursday booking" reads well; "Emily's today booking" does not. */
-function bookingPhrase(dayLabel) {
-  return (dayLabel === 'today' || dayLabel === 'tomorrow') ? `booking ${dayLabel}` : `${dayLabel} booking`;
 }
 
 function weekdayName(dateStr) {

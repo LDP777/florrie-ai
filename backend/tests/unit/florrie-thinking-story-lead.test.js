@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const fixture = vi.hoisted(() => ({ messages: [], selects: [] }));
+const fixture = vi.hoisted(() => ({ messages: [], appointments: [], selects: [] }));
 function from(table) {
   const filters = [];
   const query = {
@@ -11,7 +11,7 @@ function from(table) {
     not() { return query; }, order() { return query; }, limit() { return query; },
     abortSignal() { return query; }, range() { return query; }, is() { return query; }, lt() { return query; },
     then(resolve, reject) {
-      const rows = table === 'messages' ? fixture.messages : [];
+      const rows = table === 'messages' ? fixture.messages : table === 'appointments' ? fixture.appointments : [];
       const data = rows.filter(row => filters.every(filter => filter(row)));
       return Promise.resolve({ data, count: data.length, error: null }).then(resolve, reject);
     },
@@ -23,12 +23,16 @@ vi.mock('../../src/services/gap-fill-engine.js', () => ({ getGapFillSuggestions:
 vi.mock('../../src/services/personal-thoughts.js', () => ({ loadPersonalThoughts: async () => [] }));
 vi.mock('../../src/services/thought-reasoner.js', () => ({ enrichThoughts: (_owner, cards) => ({ cards, thinking: false }) }));
 vi.mock('../../src/routes/appointments.js', () => ({ clientNeedsPatchTest: async () => false }));
+vi.mock('../../src/lib/booking-preparation.js', () => ({
+  readBookingPreparation: async () => ({ patch: { state: 'ready' }, forms: [{ status: 'received', review_required: true }] }),
+}));
 
 const { getFlorrieThoughts } = await import('../../src/services/florrie-thinking.js');
 const owner = { id: 'fictional-story-salon', timezone: 'Europe/London' };
 
 beforeEach(() => {
   fixture.selects = [];
+  fixture.appointments = [];
   getFlorrieThoughts.invalidate(owner.id);
   fixture.messages = [{
     id: 'story-follow-up', beautician_id: owner.id, client_id: 'fictional-lead',
@@ -45,6 +49,7 @@ describe('Florrie thinks shows what work actually exists', () => {
     expect(result.partial).toBe(false);
     expect(result.cards).toHaveLength(1);
     expect(result.cards[0]).toMatchObject({ type: 'lead', link_to: '/inbox?client=fictional-lead' });
+    expect(result.cards[0].headline).toBe('Reply to Nora');
     expect(result.cards[0].summary).toMatch(/Needs your reply\.$/);
     expect(result.cards[0].summary).not.toContain('Reply ready');
     expect(fixture.selects.find(row => row.table === 'messages').spec).toContain('ai_response');
@@ -54,5 +59,43 @@ describe('Florrie thinks shows what work actually exists', () => {
     fixture.messages[0].ai_response = 'Could you tell me which treatment you mean?';
     const { cards } = await getFlorrieThoughts(owner);
     expect(cards[0].summary).toMatch(/Reply ready for your OK\.$/);
+    expect(cards[0].headline).toBe('Review reply to Nora');
   });
+
+  it('labels an older booking enquiry with the receipt time without inventing a requested slot', async () => {
+    fixture.messages[0].ai_intent = 'booking_request';
+    fixture.messages[0].created_at = new Date(Date.now() - 2 * 86400000).toISOString();
+    fixture.messages[0].clients.instagram_username = 'example_handle';
+    const { cards } = await getFlorrieThoughts(owner);
+    expect(cards[0].headline).toBe('Reply to @example_handle');
+    expect(cards[0].summary).toMatch(/^Booking enquiry from @example_handle, received /);
+    expect(cards[0].detail).toMatch(/^Booking enquiry received /);
+    expect(cards[0].evidence.label).toMatch(/^Message received /);
+    expect(cards[0].summary).not.toContain('asked to book');
+  });
+
+  it.each([['confirmed', 0, true], ['pending', 0, false], ['confirmed', 9, false]])(
+    'shows the salon time and only offers the single visit when eligible (%s, +%i days)',
+    async (status, days, eligible) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date('2026-07-06T07:00:00Z'));
+        const date = days ? '2026-07-15' : '2026-07-06';
+        fixture.messages = [];
+        fixture.appointments = [{
+          id:'appointment', beautician_id:owner.id, client_id:'client', clients:{first_name:'Ada'},
+          starts_at: date + 'T11:00:00+00:00', status, price_cents:0, treatments:{name:'Brow tint',price_cents:2000},
+        }];
+        const {cards} = await getFlorrieThoughts(owner);
+        const care = cards.find(c => c.type === 'patch_test');
+        expect(care.headline).toBe('Read Ada’s answers');
+        expect(care.time_label).toBe(days ? 'Wed 15 Jul' : '11am');
+        expect(care.visit).toEqual(eligible ? {id:'appointment',client:'client',reviewForm:true} : null);
+        expect(cards.find(c => c.type === 'set_price')).toMatchObject({
+          headline:'Add a price for Ada', time_label:care.time_label,
+          link_to:`/calendar/week?date=${date}&appt=appointment`,
+        });
+      } finally { vi.useRealTimers(); }
+    },
+  );
 });

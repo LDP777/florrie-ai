@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import http from 'node:http';
 import { launch } from './lib/browser.mjs';
+import { checkSuggestions, seedSuggestions } from './lib/compact-thoughts.mjs';
 import { fetchStubSource, sessionSeedSource, bundleSupabaseUrl } from './lib/fixtures.mjs';
 const dist = new URL('../dist', import.meta.url).pathname;
 const server = http.createServer((req,res) => {
@@ -12,6 +13,16 @@ const server = http.createServer((req,res) => {
 }).listen(0);
 const browser = await launch(), origin = `http://127.0.0.1:${server.address().port}`;
 try {
+  for (const width of [320,390]) {
+    const context = await browser.newContext({ viewport:{width,height:844}, timezoneId:'Europe/London' });
+    await context.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
+    await context.addInitScript(fetchStubSource() + '\n' + sessionSeedSource(bundleSupabaseUrl(dist)) + '\n;(' + seedSuggestions.toString() + ')();');
+    const page = await context.newPage();
+    await page.goto(origin + '/today');
+    await checkSuggestions(page, page.getByRole('region', { name:'Florrie thinks', exact:true }));
+    await context.close();
+    console.log('PASS compact suggestions at ' + width);
+  }
   for (const [mode,width] of [['confirm',390],['conflict',320],['stale',390],['snooze',1024],['draft',390],['privacy',390],['receipt',390]]) {
     const context = await browser.newContext({ viewport: { width, height: 844 }, timezoneId: 'Europe/London' });
     await context.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
@@ -42,11 +53,13 @@ try {
     await page.goto(`${origin}/today`);
     await page.getByRole('dialog', { name: 'Morning catch-up' }).getByRole('button', { name: 'Got it', exact: true }).click();
     const section = page.getByRole('region', { name: 'Florrie thinks', exact: true });
-    await section.waitFor();
     if (mode === 'privacy') {
+      await page.getByRole('button',{name:'Hide client details',pressed:true}).waitFor();
+      assert.equal(await section.count(),0);
       assert.equal(await section.getByText('Keep your bank holiday?', { exact: true }).count(),0);
-      assert.equal(await section.getByRole('button',{name:'Review the day',exact:true}).isEnabled(),false);
+      assert.equal(await section.getByRole('button',{name:'Review the day',exact:true}).count(),0);
     } else if (mode === 'snooze') {
+      await section.getByRole('button',{name:'Keep your bank holiday?',expanded:false}).click();
       await section.locator('summary').filter({hasText:'Not now'}).click();
       await section.getByRole('button',{name:'Remind me in 4 hours',exact:true}).click();
       await page.waitForFunction(() => window.__thoughtHidden);
@@ -57,6 +70,7 @@ try {
       await page.getByText('73 reminders sent',{exact:true}).waitFor();
       await page.getByText('1 action could not finish',{exact:true}).waitFor();
     } else {
+      await section.getByRole('button',{name:'Keep your bank holiday?',expanded:false}).click();
       await section.getByRole('button',{name:'Review the day',exact:true}).click();
       await section.getByText('Ready for you to review',{exact:true}).waitFor();
       assert.equal((await page.evaluate(() => window.__thoughtWrites.filter(w => w.url.includes('/confirm')))).length,0,'a preview must not apply changes');

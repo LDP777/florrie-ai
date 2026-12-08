@@ -49,8 +49,9 @@ try {
   await page.goto(`http://127.0.0.1:${server.address().port}/insights`);
   await page.getByText('WhatsApp and SMS new-enquiry replies are off.', { exact: false }).waitFor();
   await page.getByText('Some sources could not be checked.', { exact: false }).waitFor();
-  await page.getByText('A client reply is ready for your review.', { exact: true }).waitFor();
   const thoughts = page.getByRole('region', { name: 'Florrie thinks', exact: true });
+  await thoughts.getByRole('button', { name: 'Open thread', expanded: false }).click();
+  await thoughts.getByText('A client reply is ready for your review.', { exact: true }).waitFor();
   await thoughts.locator('summary').filter({ hasText: 'Not now' }).click();
   await thoughts.getByRole('button', { name: 'Remind me in 4 hours', exact: true }).click();
   await thoughts.getByRole('alert').filter({ hasText: 'Could not save your choice' }).waitFor();
