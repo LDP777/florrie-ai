@@ -415,11 +415,12 @@ describe('WhatsApp for new enquiries only', () => {
     expect(storedInbound().escalated).toBe(false);
     expect(bookingWrites()).toEqual([]);
   });
-  it('uses email and alerts the owner when two appointments match', async () => {
+  it('offers verified email lookup and alerts the owner when two appointments match', async () => {
     fixture.intent = 'cancellation';
     fixture.db.appointments = [visit,{...visit,id:'other',management_token:'other-link'}];
     await wa('Please cancel my appointment');
-    expect(fixture.delivered[0]?.body).toContain('confirmation email');
+    expect(fixture.delivered[0]?.body).toContain('email you booked with');
+    expect(fixture.delivered[0]?.body).toContain('/manage');
     expect(fixture.delivered[0]?.body).not.toContain('/manage/');
     expect(storedInbound().escalated).toBe(true);
     expect(bookingWrites()).toEqual([]);

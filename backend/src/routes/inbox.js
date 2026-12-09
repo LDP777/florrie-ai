@@ -8,6 +8,7 @@ import { requireAuth } from '../middleware/auth.js';
 import logger from '../lib/logger.js';
 import { sendOnChannel, shapeMessage } from '../services/messaging.js';
 import { authorshipForSend } from '../lib/idiolect.js';
+import { switchSuggestion } from '../lib/treatment-switch.js';
 import { generateReplySuggestions, replyIsOwed, learnFromCorrection } from '../services/ai-front-desk.js';
 import { isMissingColumnError } from '../lib/junk-classifier.js';
 import { isSocialLead, clientsEverBooked } from '../lib/inbox-space.js';
@@ -881,17 +882,29 @@ router.get('/suggestions/:client_id', requireAuth, requireAiPermission, async (r
       .maybeSingle();
     if (!client) return res.status(404).json({ error: 'client not found' });
 
-    const { data: lastInbound } = await supabase
+    const { data: recent } = await supabase
       .from('messages')
-      .select('content, created_at')
+      .select('content, created_at, channel, escalated_reason')
       .eq('client_id', clientId)
       .eq('beautician_id', req.beautician.id)
       .eq('direction', 'inbound')
       .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+      .limit(2);
+    const lastInbound = recent?.[0];
 
     if (!lastInbound?.content) return res.json({ suggestions: [] });
+
+    // A suggestion only fills the composer's editable draft. It cannot
+    // promise a changed visit or invent a private management URL.
+    const possibleSwitch = recent.some(m => /\b(?:change|switch|swap|replace|amend|instead|booked|appointment|appt|booking|slot)\b/i.test(m.content) ||
+      m.escalated_reason === 'booking_link_stuck');
+    if (possibleSwitch && req.beautician.booking_slug) {
+      const { data: menu, error } = await supabase.from('treatments').select('id,name,price_cents')
+        .eq('beautician_id', req.beautician.id).eq('is_active', true).eq('booking_enabled', true);
+      if (error) return res.json({ suggestions: [] });
+      const change = switchSuggestion(recent, menu || [], req.beautician);
+      if (change) return res.json({ suggestions: [change] });
+    }
 
     const suggestions = await generateReplySuggestions(req.beautician, client, lastInbound.content);
     res.json({ suggestions });

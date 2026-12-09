@@ -14,7 +14,7 @@ export const classificationFormat = {
     intent: { type: 'string', enum: intents },
     confidence: { type: 'number' },
     participation: object({ decision: { type: 'string', enum: decisions }, evidence: { type: 'string' } }),
-    extracted: object({ treatment: optionalDetail, date: optionalDetail, time: optionalDetail }, []),
+    extracted: object({ treatment: optionalDetail, replacement: optionalDetail, date: optionalDetail, time: optionalDetail }, []),
   }),
 };
 
@@ -37,7 +37,7 @@ const result = z.object({
   intent: z.enum(intents),
   confidence: z.number().min(0).max(1),
   participation: z.object({ decision: z.enum(decisions), evidence: z.string().max(500) }).optional(),
-  extracted: z.object({ treatment: detail(200), date: detail(50), time: detail(50) }).nullish(),
+  extracted: z.object({ treatment: detail(200), replacement: detail(200), date: detail(50), time: detail(50) }).nullish(),
 });
 
 export function readClassification(response, passages) {

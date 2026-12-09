@@ -1,0 +1,26 @@
+.booking-change {
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: max(36px, env(safe-area-inset-top)) 20px max(40px, env(safe-area-inset-bottom));
+  color: #332523;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.booking-change h1 { font: 500 clamp(30px, 7vw, 40px)/1.13 var(--font-display, Georgia, serif); letter-spacing: -.025em; margin: 0 0 10px; outline: none; }
+.booking-change p { margin: 0 0 18px; }
+.booking-change .bc-kicker { font-weight: 700; font-size: 14px; color: #873e58; margin-bottom: 9px; }
+.booking-change button { width: 100%; min-height: 48px; margin: 4px 0; white-space: normal; }
+.booking-change input { border: 1px solid #bdaea5; border-radius: 10px; padding: 10px; font: inherit; font-size: 16px; width: 100%; box-sizing: border-box; }
+.booking-change section, .booking-change .bc-card { background: #fffdfa; border: 1px solid #e7dbd1; border-radius: 20px; padding: 18px; margin: 20px 0 16px; }
+.booking-change .bc-option { justify-content: space-between; text-align: left; gap: 12px; padding: 14px 16px; height: auto; }
+.booking-change small { display: block; font-weight: 400; color: #62544e; margin-top: 3px; }
+.booking-change .bc-time { color: #175943; background: #edf5ef; padding: 12px 15px; border-radius: 12px; font-variant-numeric: tabular-nums; }
+.booking-change dl { margin: 0; }
+.booking-change dt { font-size: 13px; color: #695c56; margin-top: 15px; }
+.booking-change dd, .booking-change .bc-total { margin: 2px 0 0; display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.booking-change .bc-total { margin-top: 17px; padding-top: 14px; border-top: 1px solid #e7dbd1; color: #873e58; font-size: 19px; font-weight: 700; }
+.booking-change .bc-note { font-size: 14px; color: #62544e; margin-bottom: 12px; }
+.booking-change .bc-centre { text-align: center; }
+.booking-change [role=alert] { color: #922739; }
+.booking-change dd > :last-child, .booking-change .bc-option > :last-child { flex: none; white-space: nowrap; }
+.booking-change .bc-card dd strong { min-width: 0; }

@@ -45,6 +45,7 @@ import { isReturningVersion, describeSlot, shortMonthAnswer, isWorkingDayQuestio
 import { isPassiveBookingInterest } from '../lib/booking-request.js';
 import { invitationContinuation, treatmentBookingContinuation, bookingChoiceContinuation } from '../lib/booking-continuation.js';
 import { participationDecision, recentFrontDeskReply } from '../lib/conversation-participation.js';
+import { stuckWithLink, treatmentSwitchRequest, treatmentSwitchPlan } from '../lib/treatment-switch.js';
 import { appointmentChangeIntent, planAppointmentChange, selfServiceChangePlan } from '../lib/appointment-message-scenario.js';
 import { isBillable, billabilityEnforced } from '../lib/billable.js';
 import { clientQuestionScenario, questionMissingReply, renderClientHistory } from '../lib/client-question.js';
@@ -324,10 +325,16 @@ export async function processInboundMessage(messageId, beautician, client, messa
     }
 
     const prior = context.conversationReadable && recentFrontDeskReply(participationInput);
+    if (prior?.content?.includes('/manage?change=') && stuckWithLink(messageContent)) {
+      // A second link won't solve a failed verification. Surface the thread
+      // for the artist without sending another claim about the appointment.
+      return await hold('booking_link_stuck');
+    }
     if (prior?.ai_intent === INTENTS.BOOKING_REQUEST && prior.template_name?.startsWith('booking_date/')) {
       context.expectedDateQuestion = prior.template_name;
     }
     let screened = null;
+    let replacement = personal ? null : treatmentSwitchRequest(messageContent, context.treatments);
     if (personal) {
       if (!client?.id || !authorshipAvailable() || !context.conversationReadable || !context.historyReadable ||
           !turn.ids.has(messageId) || context.treatmentsError) return await hold('history_unavailable');
@@ -375,6 +382,8 @@ export async function processInboundMessage(messageId, beautician, client, messa
       if (!evidence || !messageContent.toLowerCase().includes(evidence) || screened.confidence < 0.8 ||
           screened.participation?.decision !== 'service' || screened.intent === 'complaint')
         return await hold('needs_person');
+      replacement = treatmentSwitchRequest(messageContent, context.treatments, screened);
+      if (replacement) screened.intent = 'reschedule';
       // A cancellation must never fall through to the new-booking flow.
       if (!['cancellation','reschedule'].includes(screened.intent) &&
           privateRequest(messageContent, beautician.first_name) === 'cancellation') return await hold('cancellation');
@@ -438,7 +447,7 @@ export async function processInboundMessage(messageId, beautician, client, messa
     let bookingChoice = !questionScenario && context.conversationReadable !== false
       ? bookingChoiceContinuation(participationInput) : null;
     const linkIntent = personal && ['cancellation','reschedule'].includes(screened?.intent) ? screened.intent : null;
-    let changeIntent = linkIntent || (questionScenario?.kind === 'training_enquiry' ? null : appointmentChangeIntent(messageContent));
+    let changeIntent = linkIntent || (replacement ? 'reschedule' : null) || (questionScenario?.kind === 'training_enquiry' ? null : appointmentChangeIntent(messageContent));
     const autonomyOverride = await clientAutonomyOverride(beautician.id, client?.id, client);
     const awaitingFinish = prior?.template_name?.startsWith('booking_finish/');
     if (
@@ -505,9 +514,15 @@ export async function processInboundMessage(messageId, beautician, client, messa
       classification.intent = INTENTS.AVAILABILITY_CHECK;
     }
     let appointmentPlan = null;
-    if (linkIntent && changeIntent) {
+    if (!personal && !replacement && classification.extracted?.replacement) {
+      replacement = treatmentSwitchRequest(messageContent, context.treatments, classification);
+    }
+    if (replacement) {
+      classification.intent = 'reschedule';
+      appointmentPlan = treatmentSwitchPlan(replacement, beautician);
+    } else if (linkIntent && changeIntent) {
       // Refresh after classification. The general diary context stops at 90 days.
-      // Two future matches are enough to require the email fallback.
+      // Multiple matches need the verified booking picker.
       const upcoming = await supabase.from('appointments')
         .select('id,starts_at,status,management_token,policy_snapshot')
         .eq('beautician_id', beautician.id).eq('client_id', client.id)
@@ -1659,7 +1674,7 @@ Intents:
 - booking_request: explicitly asks to start a booking now, or answers an active booking question. Mentioning a booking, future date or treatment is not itself a request.
 - price_enquiry: asking about prices or costs
 - availability_check: asking when the beautician is free
-- reschedule: wants to move an existing appointment, including "I can't make it today", "something has come up" in a booking conversation, or asking for a different time without a question mark. An already-completed change or "thanks for moving it" is not a new request. Familiarity with the client must not change the intent.
+- reschedule: use this when replacing the treatment on an existing visit, even when asking whether the start time stays the same. In that case only, copy the exact NEW service words from the latest message into extracted.replacement. Omit replacement for additions, changes of day or time, new bookings, completed changes and cancellations. Also use reschedule when the client wants to move an existing appointment, including "I can't make it today", "something has come up" in a booking conversation, or asking for a different time without a question mark. An already-completed change or "thanks for moving it" is not a new request. Familiarity with the client must not change the intent.
 - cancellation: wants to cancel an appointment
 - general_question: question about treatments, products, patch tests, etc.
 - booking_lookup: asking about an appointment they ALREADY have — when is it, is it still booked, confirming a date or time back to you ("I have an appointment tomorrow at 6pm correct?", "when am I booked in?", "am I still in for Tuesday?"). NOT wanting to change it and NOT asking when you are free.
@@ -1679,6 +1694,21 @@ Only extract treatment, date and time if explicitly mentioned. Omit missing deta
   // A provider response or parser exception can include private conversation text.
   logger.warn('Unusable front desk classification. Holding for review.');
   return { intent: INTENTS.UNKNOWN, confidence: 0, extracted: {} };
+}
+
+function appointmentReplySummary(plan, { sent, held, scoped, name }) {
+  if (held && scoped && sent) {
+    if (plan.reason === 'treatment_review') return 'Check the requested treatment and timing with your client. Their booking is unchanged.';
+    const action = plan.intent === 'cancellation' ? 'cancel' : 'change a visit';
+    const help = plan.appointmentId ? 'Booking link sent.' : plan.reason === 'booking_recovery'
+      ? 'Sent a link to find their booking.' : 'Asked them to check their confirmation email.';
+    return `Client asked to ${action}. ${help} Check the diary and payment status before charging.`;
+  }
+  if (held) return `${plan.reason === 'short_notice' ? 'Short-notice ' : ''}${plan.intent} from ${name || 'a client'} needs your decision`;
+  if (['treatment_switch_link', 'treatment_picker_link'].includes(plan.reason)) {
+    return 'Sent a treatment change link. The appointment stays the same until the client confirms.';
+  }
+  return `Sent ${name || 'a client'} their booking management link`;
 }
 
 async function handleAppointmentChange({ plan, maySend, beautician, client, messageId, classification, messageContent, replyChannel, turn }) {
@@ -1720,13 +1750,7 @@ async function handleAppointmentChange({ plan, maySend, beautician, client, mess
     beautician_id: beautician.id, client_id: client?.id, message_id: messageId,
     appointment_id: plan.appointmentId, action_type: held ? 'message_escalated' : 'message_replied',
     digital_employee: 'front_desk',
-    summary: turn?.scoped && sent && held
-      ? 'Client asked to ' + (plan.intent === 'cancellation' ? 'cancel' : 'change a visit') +
-        (plan.appointmentId ? '. Booking link sent.' : '. Directed them to their confirmation email.') +
-        ' Check the diary and payment status before charging.'
-      : held
-      ? `${plan.reason === 'short_notice' ? 'Short-notice ' : ''}${plan.intent} from ${client?.first_name || 'a client'} needs your decision`
-      : `Sent ${client?.first_name || 'a client'} their booking management link`,
+    summary: appointmentReplySummary(plan, { sent, held, scoped: turn?.scoped, name: client?.first_name }),
     details: { scenario: plan.reason, acknowledgement_sent: !!sent, booking_changed: false,
       reason: held ? heldReason : reason, channel: replyChannel, suggested_response: heldDraft },
     confidence: classification.confidence, autonomous: !!sent,

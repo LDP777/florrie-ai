@@ -120,6 +120,7 @@ const Hub = lazy(() => import('./pages/Hub.jsx'));
 const More = lazy(() => import('./pages/More.jsx'));
 const Updates = lazy(() => import('./pages/Updates.jsx'));
 const Outbox = lazy(() => import('./pages/Outbox.jsx'));
+const FindBookingPage = lazy(() => import('./pages/FindBookingPage.jsx'));
 const ClientManagePage = lazy(() => import('./pages/ClientManagePage.jsx'));
 // LandingPage.jsx removed , landing.html (in public/) is the single source of truth.
 // All unauthenticated visitors are redirected to /landing.html below.
@@ -287,6 +288,7 @@ function TrialExpiredScreen({ onSignOut, variant = 'trial' }) {
 const PUBLIC_ROUTES = [
   ['/book/:slug', BookingPage],
   ['/book/:slug/confirmed', BookingPage],
+  ['/book/:slug/manage', FindBookingPage],
   ['/book/:slug/manage/:token', ClientManagePage],
   ['/training/:slug', TrainingCatalogue],
   ['/training/:slug/:courseId', TrainingBooking],

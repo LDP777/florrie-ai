@@ -9,6 +9,8 @@ import { validContentToken, recordContentBooking } from '../services/content-boo
 import { salonWallInstant } from '../lib/booking-preparation.js';
 import preparationRouter from './booking-preparation.js';
 import { PATCH_TEST_LEAD_HOURS } from '../lib/patch-test-policy.js';
+import { verifiedBookings } from '../lib/booking-recovery.js';
+import { switchTerms, frequentReplacements, rememberReplacement } from '../lib/treatment-quote.js';
 import { requireBookingIdentity, exactEmailPattern } from '../lib/booking-identity.js';
 import { resolveBookingClient } from '../lib/booking-client.js';
 import { bookingManagementGuard, isCancelledBooking } from '../lib/booking-management-access.js';
@@ -52,6 +54,16 @@ import { readConsultationStatus, hasPriorHistory } from '../lib/consultation-sta
 import { completedVisitReviewLink } from '../lib/review-visit.mjs';
 
 const router = Router();
+router.post('/:slug/manage', requireBookingIdentity, async (req, res) => {
+  try {
+    const result = await verifiedBookings(supabase, req.params.slug, req.bookingIdentity.email);
+    if (!result) return res.status(404).json({ error: 'Check the booking link with your salon.' });
+    res.json(result);
+  } catch {
+    res.status(503).json({ error: 'We couldn’t check your bookings just now. Please try again.' });
+  }
+});
+
 router.use('/:slug/manage/:token', bookingManagementGuard(supabase));
 router.use('/:slug/manage/:token', preparationRouter);
 
@@ -1615,14 +1627,16 @@ router.get('/:slug/manage/:token/treatments', async (req, res) => {
       return res.status(401).json({ error: 'Unauthorized' });
     }
 
-    const { data: treatments } = await supabase
+    const { data: treatments, error: menuError } = await supabase
       .from('treatments')
       .select('id, name, duration_minutes, price_cents, requires_patch_test')
       .eq('beautician_id', appt.beauticians.id)
       .eq('is_active', true)
+      .eq('booking_enabled', true)
       .gt('price_cents', 0)
       .order('sort_order', { ascending: true });
 
+    if (menuError) throw menuError;
     // A treatment needing a patch test she has no evidence of is not a valid
     // swap: it would quietly put her into an appointment she cannot have.
     //
@@ -1642,16 +1656,17 @@ router.get('/:slug/manage/:token/treatments', async (req, res) => {
     // patch-test treatment adds no new requirement. Without this, the exact
     // swap Ellie asked for (lamination -> lamination maintenance) was hidden.
     const alreadyInPatchTestLane = appt.treatments?.requires_patch_test === true;
-    const patchTestOk = hasValidPatchTest || alreadyInPatchTestLane;
+    const patchTestOk = hasValidPatchTest || (alreadyInPatchTestLane && !['unknown', 'adverse'].includes(evidence.kind));
 
+    const eligible = (treatments || []).filter(t => !t.requires_patch_test || patchTestOk);
+    const frequent = await frequentReplacements(supabase, appt.beauticians.id, appt.treatment_id, eligible);
     res.json({
-      current_treatment_id: appt.treatment_id,
+      current_treatment_id: appt.treatment_id, frequent,
       // What is already on the booking, so the page can offer "add" without
       // offering something they have already got. Added alongside the existing
       // fields rather than replacing any, so the swap picker is untouched.
       extra_treatment_ids: Array.isArray(appt.extra_treatment_ids) ? appt.extra_treatment_ids : [],
-      treatments: (treatments || [])
-        .filter(t => !t.requires_patch_test || patchTestOk)
+      treatments: eligible
         .map(t => ({ id: t.id, name: t.name, duration_minutes: t.duration_minutes, price_cents: t.price_cents })),
     });
   } catch (err) {
@@ -1760,7 +1775,12 @@ async function chaseConsultationAfterChange(appt, treatments) {
   }
 }
 
-router.post('/:slug/manage/:token/change-treatment', async (req, res) => {
+// Keep preview on its own URL. A cached client or a rolling deployment
+// must never turn a read-only preview into a change on an older server.
+router.post('/:slug/manage/:token/treatment-quote', (req, res) => switchTreatment(req, res, false));
+router.post('/:slug/manage/:token/change-treatment', (req, res) => switchTreatment(req, res, true));
+
+async function switchTreatment(req, res, commit) {
   try {
     const { treatment_id } = req.body || {};
     if (!treatment_id) return res.status(400).json({ error: 'Please choose a treatment.' });
@@ -1768,56 +1788,50 @@ router.post('/:slug/manage/:token/change-treatment', async (req, res) => {
     const { data: appt } = await supabase
       .from('appointments')
       .select(`
-        id, starts_at, ends_at, status, client_id, treatment_id,
+        id, starts_at, ends_at, status, client_id, treatment_id, updated_at, extra_treatment_ids,
+        package_redemption, client_package_id, policy_snapshot, deposit_status, deposit_amount_cents, payment_type, stripe_payment_intent_id,
         price_cents, discount_cents, discount_meta, deposit_cents, deposit_paid, buffer_minutes, extra_padding_minutes,
         clients(first_name),
-        treatments(requires_patch_test),
-        beauticians(id, booking_slug, business_name, first_name, working_hours, timezone, patch_test_expiry_months)
+        treatments(name, requires_patch_test),
+        beauticians(id, booking_slug, business_name, first_name, working_hours, timezone, booking_policy, patch_test_expiry_months)
       `)
       .eq('management_token', req.params.token)
       .single();
     if (!appt || appt.beauticians?.booking_slug !== req.params.slug) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
-    if (['cancelled', 'completed', 'no_show'].includes(appt.status)) {
-      return res.status(409).json({ error: 'This booking can no longer be changed.' });
-    }
-    if (new Date(`${String(appt.starts_at).slice(0, 19)}Z`) < nowInSalonWall(appt.beauticians.timezone)) {
-      return res.status(409).json({ error: 'This appointment has already passed.' });
-    }
-
-    if (appt.discount_meta?.type === 'voucher') return res.status(409).json({ error: 'This booking uses a gift voucher. Please contact the salon to change its treatment so your voucher credit stays correct.' });
-
     const { data: treat } = await supabase
       .from('treatments')
-      .select('id, name, duration_minutes, price_cents, requires_patch_test, requires_consultation, consultation_form_id')
+      .select('id, name, duration_minutes, buffer_minutes, price_cents, requires_patch_test, requires_consultation, consultation_form_id')
       .eq('id', treatment_id)
       .eq('beautician_id', appt.beauticians.id)
       .eq('is_active', true)
+      .eq('booking_enabled', true)
       .maybeSingle();
     if (!treat) return res.status(400).json({ error: 'That treatment is not available.' });
 
-    // Same rule as the list above: already booked into a patch-test treatment
-    // means swapping to another one adds no new requirement.
-    if (treat.requires_patch_test && appt.treatments?.requires_patch_test !== true) {
+    const { data: payments, error: paymentError } = await supabase.from('transactions')
+      .select('type,status,amount_cents').eq('beautician_id', appt.beauticians.id).eq('appointment_id', appt.id);
+    if (paymentError || !payments) return res.status(503).json({ error: 'We couldn’t check your payments. Please try again.' });
+    let patchSatisfied = false;
+    // Preserve existing pending checks. An adverse or unreadable record always needs the salon.
+    if (treat.requires_patch_test) {
       const evidence = await patchTestEvidence(supabase, appt.beauticians.id, appt.client_id, {
         expiryMonths: appt.beauticians.patch_test_expiry_months || 6,
         asOf: appt.starts_at,
         logger,
       });
-      if (!evidence.ok) {
+      patchSatisfied = evidence.ok;
+      if (['unknown', 'adverse'].includes(evidence.kind)) {
+        return res.status(409).json({ error: 'Please ask the salon to check your patch test before changing treatments.' });
+      }
+      if (!evidence.ok && appt.treatments?.requires_patch_test !== true) {
         return res.status(409).json({ error: 'That treatment needs a patch test first. Please message me and we will sort it.' });
       }
     }
 
-    // Re-end from the SAME start using the new length, in the wall frame.
-    const m = String(appt.starts_at).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
-    if (!m) return res.status(500).json({ error: 'Something went wrong' });
-    const [, yy, mo, dd, hh, mi] = m;
-    const total = (treat.duration_minutes || 0) + (appt.buffer_minutes || 0) + (appt.extra_padding_minutes || 0);
-    const endDate = new Date(Date.UTC(Number(yy), Number(mo) - 1, Number(dd), Number(hh), Number(mi) + total));
-    const pad = (n) => String(n).padStart(2, '0');
-    const newEnds = `${endDate.getUTCFullYear()}-${pad(endDate.getUTCMonth() + 1)}-${pad(endDate.getUTCDate())}T${pad(endDate.getUTCHours())}:${pad(endDate.getUTCMinutes())}:00`;
+    const { quote, endsAt: newEnds, buffer, error: termsError } = switchTerms(appt, treat, payments, patchSatisfied);
+    if (termsError) return res.status(409).json({ error: termsError });
 
     // A longer treatment must not run into the next client, or past closing,
     // or into one of Ellie's blocks.
@@ -1841,48 +1855,47 @@ router.post('/:slug/manage/:token/change-treatment', async (req, res) => {
     if (clash && clash.length) {
       return res.status(409).json({ error: 'That treatment takes longer and would run into the next appointment. Please pick a shorter one, or message me to move your time.' });
     }
-    const blocks = await loadBlocks(appt.beauticians.id, startD, endD);
+    const blocks = await loadBlocks(appt.beauticians.id, startD, endD, { requireComplete: true });
     if (hitsBlock(startD, endD, blocks)) {
       return res.status(409).json({ error: 'That treatment takes longer than the time left in that slot. Please pick a shorter one, or message me.' });
     }
     const dh = wallDayHours(appt.beauticians.working_hours || {}, startD, blocks.dateHours);
-    if (dh) {
-      const [eh, em] = dh.end.split(':').map(Number);
-      const dayEnd = new Date(startD); dayEnd.setUTCHours(eh, em, 0, 0);
-      if (endD > dayEnd) {
-        return res.status(409).json({ error: 'That treatment would run past closing time. Please pick a shorter one, or message me.' });
-      }
+    if (!dh || quote.startsAt.slice(11, 16) < dh.start.slice(0, 5) ||
+        newEnds.slice(0, 10) !== quote.startsAt.slice(0, 10) || newEnds.slice(11, 16) > dh.end.slice(0, 5)) {
+      return res.status(409).json({ error: 'That treatment won’t fit within the salon’s hours. Please choose another or contact the salon.' });
     }
+    if (!commit) return res.json({ quote });
+    const changed = () => res.status(409).json({ error: 'Please check the latest time and price before confirming.', code: 'refresh_quote' });
+    if (req.body.revision !== quote.revision) return changed();
 
-    // THE DEPOSIT IS DELIBERATELY UNTOUCHED. deposit_cents and deposit_paid are
-    // not in this update, so whatever they paid carries straight over and the
-    // remaining balance (price - deposit) recomputes itself.
-    const { error: upErr } = await supabase
-      .from('appointments')
+    // Compare the version we just checked. A second tap or a concurrent
+    // diary edit must not overwrite it or send the consultation twice.
+    const original = appt.treatment_id;
+    const { data: saved, error: upErr } = await supabase.from('appointments')
       .update({
-        treatment_id: treat.id,
-        duration_minutes: treat.duration_minutes,
-        price_cents: treat.price_cents,
-        ends_at: newEnds,
+        treatment_id: treat.id, duration_minutes: treat.duration_minutes,
+        buffer_minutes: buffer, price_cents: treat.price_cents, ends_at: newEnds,
       })
-      .eq('id', appt.id);
-    if (upErr) {
-      logger.error({ err: upErr, appointmentId: appt.id }, 'change-treatment update failed');
-      return res.status(500).json({ error: 'Something went wrong' });
-    }
+      .eq('id', appt.id).eq('beautician_id', appt.beauticians.id)
+      .eq('management_token', req.params.token).eq('status', 'confirmed')
+      .eq('updated_at', appt.updated_at).eq('treatment_id', appt.treatment_id)
+      .select('id');
+    if (upErr?.code === '23P01') return res.status(409).json({ error: 'Another booking now overlaps this treatment. Your appointment hasn’t changed.' });
+    if (upErr) throw upErr;
+    if (!saved?.length) return changed();
+    void rememberReplacement(supabase, appt.beauticians.id, original, treat.id, logger);
 
     // The swap is done and stays done. The form follows it, it does not gate
     // it. See chaseConsultationAfterChange above.
     const chased = await chaseConsultationAfterChange(appt, [treat]);
 
-    const depositPaid = appt.deposit_paid ? (appt.deposit_cents || 0) : 0;
-    const remaining = Math.max(0, treatmentBalanceBeforeDeposit({ ...appt, price_cents: treat.price_cents }) - depositPaid);
+    const { paid: depositPaid, remaining } = quote;
 
     // Tell Ellie: her diary just changed under her.
     const dLabel = new Date(`${String(appt.starts_at).slice(0, 10)}T00:00:00Z`)
       .toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
     pushTeamUpdate(appt.beauticians.id, 'booking_rescheduled',
-      `${appt.clients?.first_name || 'A client'} changed their ${dLabel} booking to ${treat.name}. Deposit stays as paid.`,
+      `${appt.clients?.first_name || 'A client'} changed their ${dLabel} booking to ${treat.name}. Same start at ${quote.startsAt.slice(11, 16)}.`,
       { url: '/calendar/week', clientName: appt.clients?.first_name }
     ).catch(err => logger.error({ err, appointmentId: appt.id }, 'change-treatment push failed'));
 
@@ -1892,13 +1905,13 @@ router.post('/:slug/manage/:token/change-treatment', async (req, res) => {
       depositPaidCents: depositPaid,
       remainingCents: remaining,
       consultationFormSent: chased.sent,
-      message: `Changed to ${treat.name}. Your deposit stays as it is${remaining > 0 ? `, with £${(remaining / 100).toFixed(2)} to pay on the day` : ''}.${chased.sent ? ' I have texted you a quick health form for that one, it takes about two minutes.' : ''}`,
+      message: `Changed to ${treat.name}. Your start time is still ${quote.startsAt.slice(11, 16)}. ${remaining ? `£${(remaining / 100).toFixed(2)} left to pay.` : 'Paid in full.'}${chased.sent ? ' I have texted you a quick health form for that one, it takes about two minutes.' : ''}`,
     });
   } catch (err) {
     logger.error({ err }, 'change-treatment failed');
     res.status(500).json({ error: 'Something went wrong' });
   }
-});
+}
 
 /**
  * POST /api/booking/:slug/manage/:token/add-treatment  { treatment_id }

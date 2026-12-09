@@ -142,6 +142,43 @@ describe('a date before a treatment on Instagram', () => {
       { ...treatments[0], id: 'only-stain', name: 'Hybrid stain' },
     ];
   });
+  it('sends an unlinked Instagram client the requested replacement without exposing a private booking or writing one', async () => {
+    fixture.intent = 'reschedule';
+    fixture.db.clients[0].email = null;
+    fixture.db.treatments.push(
+      { ...treatments[0], id: 'maint-tint', name: 'Brow lamination maintenance - Tint' },
+      { ...treatments[0], id: 'maint-hybrid', name: 'Brow lamination maintenance - Hybrid dye' },
+    );
+    const result = await receive('Hey lovely hope you’re well. I realised I booked for lamination next Friday but only need the maintenance & hybrid - is it ok to change this? Would the start time still be the same? Xx', salon);
+    expect(result).toMatchObject({ handled: true, escalated: false, scenario: 'treatment_switch_link' });
+    expect(fixture.delivered).toHaveLength(1);
+    const sent = JSON.stringify(fixture.delivered);
+    expect(sent).toContain('/book/fictional-salon/manage?change=maint-hybrid');
+    expect(sent).toMatch(/start time stays the same if/i);
+    expect(sent).toMatch(/until you confirm/i);
+    expect(sent).not.toMatch(/cancel|manage\/|maint-tint|checkout|confirmation email/i);
+    expect(bookingWrites()).toEqual([]);
+  });
+
+  it('hands a failed link to the artist instead of looping or starting a second booking', async () => {
+    fixture.db.messages.push(row('out', 'Use https://florrie.ai/book/studio/manage?change=choose', {
+      direction: 'outbound', authored_by: 'ai', digital_employee: 'front_desk', ai_handled: true,
+      send_status: 'sent', created_at: new Date(Date.now() - 60000).toISOString(),
+    }));
+    const result = await receive('I can’t get the code to work xx', salon);
+    expect(result.escalated).toBe(true);
+    expect(fixture.delivered).toEqual([]);
+    expect(bookingWrites()).toEqual([]);
+    expect(fixture.db.messages.at(-1).escalated_reason).toBe('booking_link_stuck');
+  });
+
+  it('keeps a treatment switch quiet when the artist has reserved the thread', async () => {
+    fixture.override = 'just_me';
+    await receive('Can I change my treatment to brow lamination?', salon);
+    expect(fixture.delivered).toEqual([]);
+    expect(bookingWrites()).toEqual([]);
+  });
+
   it('answers the actual date question first, remembers a service-only answer and offers January only after clarification', async () => {
     const first = await receive(ask, salon);
     expect(first.handled).toBe(true);

@@ -100,6 +100,10 @@ function Overview({ data, onAccounts, onSection, onDay }) {
     <div className="founder-grid">
       <Panel title="A view of activity" eyebrow="Across the selected period" className="founder-span-8" action={<Button variant="quiet" onClick={() => onSection('Activity')}>Explore activity <span aria-hidden="true">↗</span></Button>}><Trend daily={data.daily} onDay={onDay} /><p className="founder-caption">{ACTIVITY_NOTE}</p></Panel>
       <Panel title="Getting started" eyebrow="Current setup" className="founder-span-4"><div className="founder-onboarding">{data.onboarding?.length ? <>{data.onboarding.slice(0, 3).map(item => <SetupCheck key={item.key} item={item} onAccounts={onAccounts} />)}{data.onboarding.length > 3 && <details className="founder-setup-more"><summary>Show {data.onboarding.length - 3} more setup checks</summary><div className="founder-onboarding">{data.onboarding.slice(3).map(item => <SetupCheck key={item.key} item={item} onAccounts={onAccounts} />)}</div></details>}</> : <Empty title="Setup data unavailable">Source coverage lists what we could check.</Empty>}</div></Panel>
+      {data.operations?.replySignals?.[0]?.current > 0 && <Panel title="Replies to review" eyebrow="Most frequent pattern" className="founder-span-12"
+        action={<Button variant="quiet" onClick={() => onSection('Operations')}>See patterns <span aria-hidden="true">→</span></Button>}>
+        <p>{data.operations.replySignals[0].label} · {formatCount(data.operations.replySignals[0].current)} {data.operations.replySignals[0].current === 1 ? 'chat' : 'chats'}</p>
+      </Panel>}
       <Panel title="Worth a closer look" eyebrow="Operations" className="founder-span-12" action={<Button variant="quiet" onClick={() => onSection('Operations')}>View operations <span aria-hidden="true">↗</span></Button>}><IssueList issues={data.operations?.issues} onAccounts={onAccounts} /></Panel>
     </div>
   </>;
@@ -131,6 +135,15 @@ function Operations({ data, onAccounts }) {
   const operations = data.operations || {};
   return <div className="founder-grid">
     <Panel title="Needs attention" className="founder-span-12"><IssueList issues={operations.issues} onAccounts={onAccounts} /></Panel>
+    <Panel title="Where replies need a look" eyebrow="Inbox" className="founder-span-12">
+      {operations.replySignals == null ? <p>Reply patterns are unavailable.</p> : operations.replySignals.length ? <>
+        <p className="founder-caption">Each row counts chats once per period. A handover means the client replied within a day and Florrie asked the artist to step in. Some handovers are the right call.</p>
+        <ul className="founder-queues">{operations.replySignals.map(row => <li key={row.key}>
+          <div><h3>{row.label}</h3><p>{row.hint}</p></div>
+          <div><strong>{formatCount(row.current)}</strong><p>{formatCount(row.previous)} previously</p></div>
+        </li>)}</ul>
+      </> : <p>No matching conversations in either period.</p>}
+    </Panel>
     <Panel title="Scheduled jobs" eyebrow="Current operational status" className="founder-span-8">{operations.jobs?.length ? <div className="founder-table-scroll"><table><thead><tr><th scope="col">Job</th><th scope="col">Status</th><th scope="col">Last success, UTC</th><th scope="col">Consecutive failures</th></tr></thead><tbody>{operations.jobs.map(job => <tr key={job.key}><th scope="row">{job.label}<small>Last started: {formatDate(job.last_started_at, { time: true })}</small></th><td><Status value={job.status} /></td><td>{formatDate(job.last_success_at, { time: true })}</td><td>{formatCount(job.consecutive_failures)}</td></tr>)}</tbody></table></div> : <Empty title="Job status unavailable">We could not establish the current state of scheduled jobs.</Empty>}</Panel>
     <Panel title="Work queues" className="founder-span-4">{operations.queues?.length ? <ul className="founder-queues">{operations.queues.map(queue => <li key={queue.key}><div><h3>{queue.label}</h3><Status value={queue.status} /></div><strong>{formatCount(queue.count)}</strong><small>Oldest: {formatDate(queue.oldest_at, { time: true })}</small></li>)}</ul> : <Empty title="Queue data unavailable">Source coverage explains which queues we could check.</Empty>}</Panel>
   </div>;

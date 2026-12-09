@@ -1,4 +1,5 @@
 // Keep channel selection independent of the broad legacy reply switch.
+import { treatmentSwitchRequest } from './treatment-switch.js';
 import { cancellationNoticeHours, isWithinCancellationWindow } from './booking-policy.js';
 
 /** Direct appointment requests are service work, irrespective of visit count. */
@@ -15,6 +16,7 @@ export function appointmentChangeIntent(message, classification = null) {
   if (!text || (ALREADY_DONE.test(text) && !REQUEST.test(text))) return null;
   if (/\b(?:don't|do not|no need to|not to)\s+(?:cancel|move|change|reschedule)\b/i.test(text)) return null;
   if (/\b(?:course|training|enrol|enroll|order|subscription|house|flat|furniture)\b/i.test(text)) return null;
+  if (treatmentSwitchRequest(text)) return 'reschedule';
   const asksToChange = CHANGE.test(text) && (BOOKING.test(text) || /\breschedule\b/i.test(text));
   if (!asksToChange && !CANNOT_ATTEND.test(text) && !ALTERNATIVE.test(text) && !MOVE_REQUEST.test(text)) {
     // The classifier has the transcript for requests phrased indirectly.
@@ -90,6 +92,11 @@ export function selfServiceChangePlan({ intent, context, beautician, now = Date.
   const email = 'You can also find the link under “Manage booking & preparation” in your confirmation email.';
   const terms = 'Your booking stays in place until you confirm there. The cancellation policy still applies and you’ll see any fee before you confirm.';
   if (!a?.management_token || !beautician.booking_slug || a.status !== 'confirmed') {
+    if (beautician.booking_slug) {
+      const url = 'https://florrie.ai/book/' + encodeURIComponent(beautician.booking_slug) + '/manage';
+      return { intent, appointmentId: null, needsOwner: true, reason: 'booking_recovery',
+        reply: `To ${action}, use the email you booked with to find your appointment here\n${url}\n\n${terms} If you can’t find your booking, reply with the date and time.` };
+    }
     return { intent, appointmentId: null, needsOwner: true, reason: 'manage_link_unavailable',
       reply: 'To ' + action + ', open the confirmation email for that appointment and tap the link to manage your booking. ' + terms + ' If you can’t find the email, reply with your appointment date and time.' };
   }

@@ -259,13 +259,13 @@ const TINT = {
   id: 't_tint', beautician_id: 'b1', name: 'Brow tint', duration_minutes: 45,
   buffer_minutes: 0, price_cents: 2000, deposit_cents: 0, deposit_percent: null,
   requires_patch_test: false, requires_consultation: true, consultation_form_id: 'f_brow',
-  is_active: true,
+  is_active: true, booking_enabled: true,
 };
 const WAX = {
   id: 't_wax', beautician_id: 'b1', name: 'Lip wax', duration_minutes: 15,
   buffer_minutes: 0, price_cents: 900, deposit_cents: 0, deposit_percent: null,
   requires_patch_test: false, requires_consultation: false, consultation_form_id: null,
-  is_active: true,
+  is_active: true, booking_enabled: true,
 };
 // A second consultation treatment with its OWN form, so "any completed form
 // ever" cannot pass for a consultation.
@@ -273,7 +273,7 @@ const LASH = {
   id: 't_lash', beautician_id: 'b1', name: 'Lash lift', duration_minutes: 60,
   buffer_minutes: 0, price_cents: 4500, deposit_cents: 0, deposit_percent: null,
   requires_patch_test: false, requires_consultation: true, consultation_form_id: 'f_lash',
-  is_active: true,
+  is_active: true, booking_enabled: true,
 };
 
 const FIELD_ALLERGIES = 'fld_allergies';
@@ -676,7 +676,7 @@ describe('answers given at booking are filed, for everybody who is asked', () =>
 describe('swapping or adding a treatment from the confirmation link', () => {
   function seedBooking(clientId, treatmentId) {
     db.appointments.push({
-      id: 'a_manage', beautician_id: 'b1', client_id: clientId, management_token: 'mt_manage',
+      id: 'a_manage', updated_at: NOW_UTC, beautician_id: 'b1', client_id: clientId, management_token: 'mt_manage',
       status: 'confirmed', treatment_id: treatmentId, extra_treatment_ids: [],
       starts_at: THE_THIRD, ends_at: '2026-09-03T11:15:00', duration_minutes: 15,
       buffer_minutes: 0, extra_padding_minutes: 0, price_cents: 900,
@@ -690,13 +690,70 @@ describe('swapping or adding a treatment from the confirmation link', () => {
     });
   }
 
+  function change(endpoint, revision, treatment_id = 't_tint') {
+    return run(bookingRouter, 'post', '/:slug/manage/:token/' + endpoint, {
+      params: { slug: 'ellindigo', token: 'mt_manage' }, body: { treatment_id, revision },
+    });
+  }
+  async function confirmTint() {
+    const preview = await change('treatment-quote');
+    expect(preview.body).toHaveProperty('quote.revision');
+    return change('change-treatment', preview.body.quote.revision);
+  }
+
+  it('quotes the same start, keeps the deposit, and commits exactly once after review', async () => {
+    seed('regularOrdinaryTreatment');
+    seedBooking('c_wax', 't_wax');
+    const a = db.appointments[0];
+    Object.assign(a, { price_cents: 4500, deposit_cents: 900, deposit_amount_cents: 900, deposit_paid: true, deposit_status: 'paid' });
+    const t = db.treatments.find(t => t.id === 't_tint');
+    db.treatments[db.treatments.indexOf(t)] = { ...t, price_cents: 3500, buffer_minutes: 5 };
+    const before = structuredClone(a);
+    const preview = await change('treatment-quote');
+    expect(preview.body.quote).toMatchObject({ startsAt: THE_THIRD, finishesAt: '2026-09-03T11:45:00', price: 3500, paid: 900, remaining: 2600 });
+    expect(a).toEqual(before);
+    expect(formsTexted()).toHaveLength(0);
+    expect((await change('change-treatment')).status).toBe(409);
+    const revision = preview.body.quote.revision;
+    expect((await change('change-treatment', revision)).status).toBe(200);
+    expect(a).toMatchObject({ starts_at: THE_THIRD, ends_at: '2026-09-03T11:50:00', price_cents: 3500, deposit_cents: 900, deposit_paid: true, treatment_id: 't_tint' });
+    expect((await change('change-treatment', revision)).status).toBe(409);
+    expect(formsTexted()).toHaveLength(1);
+  });
+
+  it('rechecks the quote, salon scope, open hours, diary and payments before writing', async () => {
+    seed('regularOrdinaryTreatment');
+    seedBooking('c_wax', 't_wax');
+    const a = db.appointments[0];
+    const revision = (await change('treatment-quote')).body.quote.revision;
+    for (const edit of [
+      { updated_at: THE_THIRD }, { deposit_paid: true, deposit_cents: 500 },
+      { extra_treatment_ids: ['extra'] }, { status: 'cancelled' }, { payment_type: 'full' },
+      { discount_meta: { type: 'voucher' } }, { beauticians: { ...a.beauticians, working_hours: {} } },
+    ]) {
+      db.appointments[0] = { ...a, ...edit };
+      expect((await change('change-treatment', revision)).status).toBe(409);
+    }
+    db.appointments[0] = a;
+    db.appointments.push({ ...a, id: 'other', management_token: 'other', starts_at: '2026-09-03T11:20:00', ends_at: '2026-09-03T12:00:00' });
+    expect((await change('change-treatment', revision)).status).toBe(409);
+    db.appointments.pop();
+    for (const edit of [{ booking_enabled: false }, { beautician_id: 'someone-else' }, { price_cents: 3100 }]) {
+      const index = db.treatments.findIndex(t => t.id === 't_tint');
+      const old = db.treatments[index];
+      db.treatments[index] = { ...old, ...edit };
+      expect((await change('change-treatment', revision)).status).toBeGreaterThanOrEqual(400);
+      db.treatments[index] = old;
+    }
+    expect(a.treatment_id).toBe('t_wax');
+    expect(formsTexted()).toHaveLength(0);
+  });
+
   it('swapping a wax for a tint sends the form and lets the swap through', async () => {
     seed('regularOrdinaryTreatment');
     seedBooking('c_wax', 't_wax');
 
-    const out = await run(bookingRouter, 'post', '/:slug/manage/:token/change-treatment', {
-      params: { slug: 'ellindigo', token: 'mt_manage' }, body: { treatment_id: 't_tint' },
-    });
+    const out = await confirmTint();
 
     expect(out.status).toBe(200);
     expect(out.body.success).toBe(true);
@@ -723,9 +780,7 @@ describe('swapping or adding a treatment from the confirmation link', () => {
     seed('importedRegularWithForm');
     seedBooking('c_done', 't_wax');
 
-    const out = await run(bookingRouter, 'post', '/:slug/manage/:token/change-treatment', {
-      params: { slug: 'ellindigo', token: 'mt_manage' }, body: { treatment_id: 't_tint' },
-    });
+    const out = await confirmTint();
 
     expect(out.status).toBe(200);
     expect(formsTexted()).toHaveLength(0);
@@ -740,9 +795,7 @@ describe('swapping or adding a treatment from the confirmation link', () => {
     });
     seedBooking('c_wax', 't_wax');
 
-    await run(bookingRouter, 'post', '/:slug/manage/:token/change-treatment', {
-      params: { slug: 'ellindigo', token: 'mt_manage' }, body: { treatment_id: 't_tint' },
-    });
+    await confirmTint();
 
     expect(formsTexted()).toHaveLength(0);
   });

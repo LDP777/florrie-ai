@@ -120,6 +120,19 @@ describe('verified read-only Stripe revenue',()=>{
 });
 
 describe('founder service contract and source completeness',()=>{
+  it('shows ranked reply patterns without returning any raw fields and distinguishes unavailable from zero', async () => {
+    let signals = { booking_link: { current: 3, previous: 0, content: 'PRIVATE' }, delivery: { current: 5, previous: 1 } };
+    const db = { rpc: vi.fn(async name => name === 'founder_reply_signals' ? { data: signals } : { data: rawSnapshot() }) };
+    const svc = createFounderAnalyticsService({ db, now: () => now });
+    const report = await svc.snapshot({ includeInternal: true });
+    expect(db.rpc).toHaveBeenCalledWith('founder_reply_signals', expect.objectContaining({ p_include_internal: true, p_start: report.range.start_at, p_end: report.range.end_at }));
+    expect(report.operations.replySignals.map(r => r.key)).toEqual(['delivery', 'booking_link']);
+    expect(JSON.stringify(report)).not.toContain('PRIVATE');
+    signals = {};
+    expect((await svc.snapshot()).operations.replySignals).toEqual([]);
+    signals = null;
+    expect((await svc.snapshot()).operations.replySignals).toBeNull();
+  });
   it('normalizes genuine empty aggregate sources but never leaks internal billing references',async()=>{
     const raw=rawSnapshot();const db={rpc:vi.fn(async()=>({data:raw}))};const svc=createFounderAnalyticsService({db,now:()=>now});
     const result=await svc.snapshot();expect(result.accounts.total).toBe(1);expect(result.metrics.every(m=>m.value===0&&m.previous===0)).toBe(true);

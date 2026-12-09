@@ -43,7 +43,7 @@ function uncertain(error) {
     || (!error?.status && /network|fetch|transport/i.test(String(error?.message || '')));
 }
 
-export default function BookingEmailVerification({ onVerified, recoveryHelp }) {
+export default function BookingEmailVerification({ onVerified, recoveryHelp, findingBooking = false }) {
   const [pending, setPending] = useState(readPending);
   const [email, setEmail] = useState(() => pending?.email || '');
   const [verified, setVerified] = useState(false);
@@ -201,14 +201,14 @@ export default function BookingEmailVerification({ onVerified, recoveryHelp }) {
   return <section aria-label="Verify booking email" style={{ padding: 16, border: '1px solid #E8E4DF', borderRadius: 12, marginBottom: 16 }}>
     {verified ? <><p role="status">Email verified: {email}</p><Button variant="quiet" disabled={busy} onClick={changeEmail}>Use another email</Button></> : <>
       <label style={{ display: 'block' }}>Email for your booking<input type="email" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} disabled={busy || !!pending} onChange={event => { generation.current++; addressIntent.current = normaliseEmail(event.target.value); setEmail(event.target.value); setError(''); }} style={{ display: 'block', width: '100%', boxSizing: 'border-box', minHeight: 44, margin: '8px 0' }} /></label>
-      <p style={{ fontSize: 13 }}>Verify your email to book and access your saved details or package sessions.</p>
+      {!findingBooking && <p style={{ fontSize: 13 }}>Verify your email to book and access your saved details or package sessions.</p>}
       {pending && <>
         <p role="status">{requestState === 'accepted' ? 'Code requested. ' : requestState === 'requesting' ? 'Requesting your code. ' : ''}Check the inbox and junk or spam folder for {pending.email}. If you have a code, enter it here. If you requested more than one, use the latest email.</p>
         <p style={{ fontSize: 13 }}>Search your email for “Florrie” or “Confirm Your Signup”. The booking code is inside that email.</p>
         <label>Verification code<input inputMode="numeric" autoComplete="one-time-code" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 8))} style={{ display: 'block', minHeight: 44, margin: '8px 0' }} /></label>
         <Button disabled={busy || code.trim().length < 6} onClick={verify}>{busy && requestState !== 'requesting' ? 'Please wait…' : 'Verify email'}</Button>
       </>}
-      <Button variant="secondary" disabled={busy || cooldown > 0 || !validEmail(email)} onClick={requestCode}>{cooldown ? `Request another code in ${cooldown}s` : pending ? 'Resend code' : 'Get verification code'}</Button>
+      <Button variant={findingBooking && !pending ? "primary" : "secondary"} disabled={busy || cooldown > 0 || !validEmail(email)} onClick={requestCode}>{cooldown ? `Request another code in ${cooldown}s` : pending ? 'Resend code' : 'Get verification code'}</Button>
       {pending && <Button variant="quiet" disabled={busy} onClick={changeEmail}>Change email address</Button>}
       {recoveryHelp}
     </>}

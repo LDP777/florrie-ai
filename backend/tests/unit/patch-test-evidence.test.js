@@ -434,10 +434,10 @@ function seed() {
   });
   db.treatments.push(
     { id: LAMINATION, beautician_id: BIZ, name: 'Brow lamination', duration_minutes: 60,
-      buffer_minutes: 0, price_cents: 4000, category: 'Brows', is_active: true,
+      buffer_minutes: 0, price_cents: 4000, category: 'Brows', is_active: true, booking_enabled: true,
       requires_patch_test: true, sort_order: 1 },
     { id: WAX, beautician_id: BIZ, name: 'Brow wax', duration_minutes: 15,
-      buffer_minutes: 0, price_cents: 1200, category: 'Brows', is_active: true,
+      buffer_minutes: 0, price_cents: 1200, category: 'Brows', is_active: true, booking_enabled: true,
       requires_patch_test: false, sort_order: 2 },
   );
 }
@@ -947,10 +947,11 @@ describe('the swap and add lists were hiding treatments from everybody', () => {
   it('and change-treatment agrees with the list it was offered from', async () => {
     seedPriorVisit(LAMINATION);
     seedTheBookingSheMoved(WAX);
-    const res = await run(bookingRouter, 'post', '/:slug/manage/:token/change-treatment', {
+    const res = await run(bookingRouter, 'post', '/:slug/manage/:token/treatment-quote', {
       params: { slug: SLUG, token: TOKEN }, body: { treatment_id: LAMINATION },
     });
-    expect(res.status).not.toBe(409);
+    expect(res.status).toBe(200);
+    expect(res.body.quote.treatmentId).toBe(LAMINATION);
   });
 });
 

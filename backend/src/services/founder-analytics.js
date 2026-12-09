@@ -213,9 +213,33 @@ export function createFounderAnalyticsService({ db, stripe = null, now = () => n
     }).finally(()=>revenueReads.delete(key));
     revenueReads.set(key,pending);return pending;
   }
+  // Only fixed labels and aggregate counts reach the founder. Missing RPC
+  // coverage must never look like a clean run or break the rest of the page.
+  async function replySignals(ctx) {
+    const labels = {
+      booking_link: ['Clients needed help finding a booking', 'Check whether clients can find the right appointment using their booking email.'],
+      delivery: ['Replies failed or delivery was uncertain', 'Check channel delivery before retrying a message.'],
+      booking_follow_up: ['Booking questions handed over after a reply', 'Check where a second question needed the artist to finish the booking.'],
+      other_follow_up: ['Other questions handed over after a reply', 'Check whether the first answer left something unclear or the client needed an artist.'],
+      artist_edit: ['Artists edited a draft before sending', 'Look for repeated corrections to wording or salon information.'],
+    };
+    try {
+      const raw = await rpc('founder_reply_signals', {
+        p_start: ctx.range.start_at, p_end: ctx.range.end_at, p_now: ctx.generated, p_include_internal: ctx.internal,
+      });
+      if (Array.isArray(raw) || Object.keys(raw).some(k => !Object.hasOwn(labels, k))) return null;
+      return Object.entries(labels).map(([key, [label, hint]]) => {
+        const { current, previous } = raw[key] ?? { current: 0, previous: 0 };
+        if (![current, previous].every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error('Invalid counts');
+        return { key, label, hint, current, previous };
+      }).filter(row => row.current || row.previous).sort((a,b) => b.current - a.current);
+    } catch { return null; }
+  }
   async function snapshot(options={}) {
     const ctx=context(options);const raw=await rpc('founder_analytics_snapshot',params(ctx));const result=presentation(raw,ctx);
-    result.revenue=await revenue(raw,ctx);
+    const [billing, signals] = await Promise.all([revenue(raw,ctx), replySignals(ctx)]);
+    result.revenue = billing;
+    result.operations.replySignals = signals;
     result.coverage.push({key:'platform_revenue',label:'Florrie subscription revenue',status:result.revenue.status,detail:result.revenue.reason});
     return result;
   }

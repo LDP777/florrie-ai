@@ -13,7 +13,7 @@ vi.mock('../../src/config.js', () => {
       select() { return builder; }, eq(key, value) { filters.push([key, value]); return builder; },
       ilike(key, value) { query.emailPattern = value; filters.push([key, value.replace(/\\([\\%_])/g, '$1').toLowerCase()]); return builder; },
       gt(key,value) { query.greaterThan = [key,value]; ranges.push([key,value]); return builder; }, gte() { return builder; }, lte() { return builder; },
-      in() { return builder; }, not() { return builder; }, neq() { return builder; }, order() { return builder; }, limit() { return builder; },
+      in(key,values) { query.allowed = [key,values]; return builder; }, not() { return builder; }, neq() { return builder; }, order() { return builder; }, limit() { return builder; },
       maybeSingle() { const r = result(); return Promise.resolve({ data: r.data[0] || null, error: r.error }); },
       single() { return builder.maybeSingle(); },
       insert() { state.writes++; throw new Error('Unexpected mutation'); }, update() { state.writes++; throw new Error('Unexpected mutation'); },
@@ -45,13 +45,34 @@ beforeEach(() => {
 });
 
 describe('public booking proof boundary', () => {
-  for (const endpoint of ['lookup-client', 'check-packages', 'check-member', 'book']) {
+  for (const endpoint of ['lookup-client', 'check-packages', 'check-member', 'book', 'manage']) {
     it(`${endpoint} rejects invented email/phone/package claims before reading records`, async () => {
       const result = await request(`/api/booking/test/${endpoint}`, { email: 'victim@example.com', phone: '000000002', client_package_id: 'victim-package' });
       expect(result.status).toBe(401); expect(state.queries).toHaveLength(0); expect(state.writes).toBe(0);
       expect(JSON.stringify(result.body)).not.toContain('victim');
     });
   }
+  it('recovers only the verified mailbox’s upcoming visits in this salon, without a client search or automatic write', async () => {
+    state.user = { id: 'public-auth', email: 'Own_er@Example.com', email_confirmed_at: new Date().toISOString() };
+    const a = { beautician_id: 'salon', client_email: 'own_er@example.com', starts_at: '2090-12-18T14:00:00Z',
+      clients: { beautician_id: 'salon', email: 'own_er@example.com' }, treatments: { name: 'Brow tint' }, management_token: 'own-token' };
+    state.rows.appointments = [a, { ...a, beautician_id: 'other', management_token: 'foreign' },
+      { ...a, clients: { ...a.clients, email: 'another@example.com' }, management_token: 'stale' },
+      { ...a, clients: { ...a.clients, deleted_at: '2026-01-01' }, management_token: 'deleted' },
+      { ...a, clients: { ...a.clients, beautician_id: 'other' }, management_token: 'wrong-salon' },
+      { ...a, client_email: 'ownxer@example.com', management_token: 'wildcard' }];
+    const result = await request('/api/booking/test/manage', { email: 'victim@example.com', client_id: 'victim-client' }, 'verified');
+    expect(result.status).toBe(200);
+    expect(result.body.bookings).toEqual([{ token: 'own-token', startsAt: a.starts_at, treatment: 'Brow tint' }]);
+    expect(state.queries.find(q => q.table === 'appointments')).toMatchObject({
+      emailPattern: 'own\\_er@example.com', allowed: ['status', ['confirmed','pending']],
+    });
+    expect(state.writes).toBe(0);
+    state.errors.appointments = { message: 'secret' };
+    const failed = await request('/api/booking/test/manage', {}, 'verified');
+    expect(failed.status).toBe(503);
+    expect(JSON.stringify(failed.body)).not.toContain('secret');
+  });
   it('unconfirmed or invalid sessions cannot reveal membership or package data', async () => {
     state.user = { id: 'public-auth', email: 'owner@example.com' };
     expect((await request('/api/booking/test/check-packages', { phone: '000000002' }, 'unconfirmed')).status).toBe(401);

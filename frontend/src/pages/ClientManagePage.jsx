@@ -4,7 +4,8 @@ import BookingPreparation from '../components/BookingPreparation.jsx';
 import { PATCH_TEST_LEAD_HOURS } from '../lib/patch-test-policy.js';
 import { cancellationNoticeHours, policyFeePercent } from '../lib/booking-policy.js';
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import TreatmentSwitch from '../components/TreatmentSwitch.jsx';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { API_BASE } from '../lib/config.js';
 import Icon, { iconName } from '../components/ui/Icon';
 import Money from '../components/ui/Money';
@@ -64,47 +65,9 @@ export default function ClientManagePage() {
   const [cancelConfirm, setCancelConfirm] = useState(false);
   const [cancelResult, setCancelResult] = useState(null);
 
-  // Change treatment. The deposit deliberately does NOT move: whatever they
-  // paid carries over, and the balance (price minus deposit) recomputes itself.
-  const [showTreatments, setShowTreatments] = useState(false);
+  const [params, setParams] = useSearchParams();
   const [treatmentList, setTreatmentList] = useState(null);
-  const [treatmentSaving, setTreatmentSaving] = useState(false);
-  const [treatmentError, setTreatmentError] = useState(null);
   const [treatmentResult, setTreatmentResult] = useState(null);
-  async function openTreatments() {
-    setShowTreatments(true);
-    setTreatmentError(null);
-    if (treatmentList) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/booking/${slug}/manage/${token}/treatments`);
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || 'Could not load treatments');
-      setTreatmentList(d.treatments || []);
-    } catch (err) {
-      setTreatmentError(err.message);
-      setTreatmentList([]);
-    }
-  }
-  async function changeTreatment(treatmentId) {
-    setTreatmentSaving(true);
-    setTreatmentError(null);
-    try {
-      const res = await fetch(`${API_BASE}/api/booking/${slug}/manage/${token}/change-treatment`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ treatment_id: treatmentId }),
-      });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || 'Could not change your treatment');
-      setTreatmentResult(d.message);
-      setShowTreatments(false);
-      await load();
-    } catch (err) {
-      setTreatmentError(err.message);
-    } finally {
-      setTreatmentSaving(false);
-    }
-  }
 
   // Add a treatment, rather than swap one.
   //
@@ -595,6 +558,16 @@ export default function ClientManagePage() {
     frameless: true,
   };
 
+  if (params.has('change') && !data.readOnly && !isPast && !isCompleted) {
+    return <TreatmentSwitch key={token + params.get('change')} base={API_BASE + '/api/booking/' + slug + '/manage/' + token}
+      requested={params.get('change')} appointment={appointment} onClose={() => {
+        setParams({}, { replace: true });
+        setTreatmentList(null);
+        setTreatmentResult(null);
+        load();
+      }} />;
+  }
+
   return (
     <div style={S.page}>
       {/* Header */}
@@ -812,7 +785,7 @@ export default function ClientManagePage() {
               )}
               {/* ADD comes first, because adding is what people message
                   about. Lucy did; so did the two before her. */}
-              {!showAdd && !showTreatments && (
+              {!showAdd && (
                 <Button variant="secondary" onClick={openAdd} style={{ ...S.keepBtn, width: '100%', marginBottom: 8 }}>
                   Add another treatment
                 </Button>
@@ -845,39 +818,10 @@ export default function ClientManagePage() {
                   </Button>
                 </div>
               )}
-              {!showTreatments ? (
-                !showAdd && (
-                  <button onClick={openTreatments} style={{ ...S.keepBtn, width: '100%' }}>
-                    Change my treatment
-                  </button>
-                )
-              ) : (
-                <div style={{ border: `1px solid ${brand}33`, borderRadius: 10, padding: 12, background: brandLight }}>
-                  <p style={{ fontSize: 13, fontWeight: 700, color: '#2D1B1B', margin: '0 0 4px' }}>
-                    Pick a different treatment
-                  </p>
-                  <p style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--text-secondary)', margin: '0 0 10px' }}>
-                    Your deposit stays exactly as it is. You'll just pay the difference on the day.
-                  </p>
-                  {treatmentList === null && (
-                    <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: 0 }}>Loading…</p>
-                  )}
-                  {treatmentList?.length === 0 && (
-                    <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: 0 }}>
-                      No other treatments available to swap to. Message me and I'll sort it.
-                    </p>
-                  )}
-                  {(treatmentList || []).filter(t => t.id !== appointment.treatment?.id).map(t => (
-                    <TreatmentOption key={t.id} treatment={t} onPick={changeTreatment} busy={treatmentSaving} />
-                  ))}
-                  {treatmentError && (
-                    <p style={{ fontSize: 13, color: 'var(--danger)', margin: '8px 0 0', lineHeight: 1.45 }}>{treatmentError}</p>
-                  )}
-                  <button onClick={() => { setShowTreatments(false); setTreatmentError(null); }} disabled={treatmentSaving}
-                    style={{ ...S.keepBtn, width: '100%', marginTop: 6 }}>
-                    Keep {appointment.treatment?.name}
-                  </button>
-                </div>
+              {!showAdd && (
+                <Button variant="secondary" onClick={() => setParams({ change: 'choose' })} style={{ ...S.keepBtn, width: '100%' }}>
+                  Change my treatment
+                </Button>
               )}
             </div>
           )}

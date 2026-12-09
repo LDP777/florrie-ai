@@ -18,7 +18,7 @@
     "test:e2e": "playwright test",
     "check:founder": "node --test src/lib/founder-dashboard.test.mjs && node scripts/check-founder-dashboard.mjs && node scripts/check-salon-invite-login.mjs",
     "test:e2e:booking": "playwright test --project=booking",
-    "check:booking:self-service": "node scripts/check-client-policy.mjs && node scripts/check-booking-self-service.mjs && node scripts/check-cancellation-payments.mjs",
+    "check:booking:self-service": "node scripts/check-client-policy.mjs && node scripts/check-booking-self-service.mjs && node scripts/check-treatment-switch.mjs && node scripts/check-cancellation-payments.mjs",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:debug": "playwright test --debug",
     "cap:sync": "node scripts/sync-native.cjs",
