@@ -145,7 +145,7 @@ function ThoughtRow({ card, expanded, toggle, busy, choose, prepare, open, revie
                       View the source <Icon name="arrow-up-right" size={13} />
                     </button>
                   )}
-                  {care && (
+                  {care && !card.dayPlanInBrief && (
                     <button
                       type="button"
                       className="fl-thoughts-link"
@@ -171,28 +171,14 @@ export default function SuggestionCards({ showEmpty = false }) {
   return <Suggestions showEmpty={showEmpty} />;
 }
 
-function Suggestions({ showEmpty }) {
-  const [expanded, setExpanded] = useState(null);
-  const [visit, setVisit] = useState(null);
-  const headingRef = useRef(null);
-  const navigate = useNavigate();
+export function useThoughtFeed({ today = false, enabled = true } = {}) {
+  const polls = useRef(0),
+    generation = useRef(0);
   const [state, setState] = useState({ status: 'loading', cards: [] });
   const [revision, setRevision] = useState({ n: 0, fresh: false });
-  const [busy, setBusy] = useState(null),
-    [failure, setFailure] = useState(null);
-  const [prepared, setPrepared] = useState(null),
-    [completed, setCompleted] = useState(null);
-  const alive = useRef(true),
-    polls = useRef(0),
-    resultRef = useRef(null);
   const refresh = (fresh = true) => setRevision((v) => ({ n: v.n + 1, fresh }));
   useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-  useEffect(() => {
+    if (!enabled) return;
     let timer;
     const visible = () => {
       if (document.visibilityState === 'visible') {
@@ -214,16 +200,24 @@ function Suggestions({ showEmpty }) {
         window.removeEventListener(event, visible);
       document.removeEventListener('visibilitychange', visible);
     };
-  }, []);
+  }, [enabled]);
   useEffect(() => {
+    if (!enabled) {
+      setState({ status: 'loading', cards: [] });
+      return;
+    }
+    const read = ++generation.current;
     let cancelled = false,
       timer;
-    api(`/api/florrie-thinks${revision.fresh ? '?fresh=1' : ''}`)
+    const params = new URLSearchParams();
+    if (today) params.set('surface', 'today');
+    if (revision.fresh) params.set('fresh', '1');
+    api('/api/florrie-thinks' + (params.size ? '?' + params : ''))
       .then((json) => {
-        if (cancelled) return;
+        if (cancelled || read !== generation.current) return;
         setState({
           status: 'ready',
-          cards: json.cards || [],
+          cards: Array.isArray(json.cards) ? json.cards : [],
           partial: json.partial,
           checked: json.checked_at,
           thinking: json.thinking,
@@ -231,13 +225,55 @@ function Suggestions({ showEmpty }) {
         if (json.thinking && polls.current++ < 20) timer = setTimeout(() => refresh(false), 3000);
       })
       .catch(() => {
-        if (!cancelled) setState((s) => ({ ...s, status: 'error' }));
+        if (!cancelled && read === generation.current)
+          setState((s) => (today ? { cards: [], status: 'error' } : { ...s, status: 'error' }));
       });
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [revision]);
+  }, [revision, enabled, today]);
+  function remove(id) {
+    generation.current++;
+    setState((s) => ({ ...s, cards: s.cards.filter((c) => c.id !== id) }));
+    refresh();
+  }
+  return { state, refresh, remove };
+}
+
+function Suggestions({ showEmpty }) {
+  const feed = useThoughtFeed();
+  return <ThoughtControls feed={feed} showEmpty={showEmpty} heading="Priorities and ideas" />;
+}
+
+// Both surfaces use exactly the same checked previews, dismissals and confirmations.
+// A brief supplies its own layout and can reuse just the action for a matched record.
+export function ThoughtControls({
+  feed,
+  showEmpty = false,
+  children,
+  onChange,
+  quiet = false,
+  heading = 'Florrie thinks',
+}) {
+  const { state, refresh, remove } = feed;
+  const [expanded, setExpanded] = useState(null);
+  const [visit, setVisit] = useState(null);
+  const headingRef = useRef(null),
+    triggerRef = useRef(null);
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(null),
+    [failure, setFailure] = useState(null);
+  const [prepared, setPrepared] = useState(null),
+    [completed, setCompleted] = useState(null);
+  const alive = useRef(true),
+    resultRef = useRef(null);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (!prepared && !completed) return;
     resultRef.current?.focus({ preventScroll: true });
@@ -262,7 +298,7 @@ function Suggestions({ showEmpty }) {
         choice,
       });
       if (!alive.current) return;
-      setState((s) => ({ ...s, cards: s.cards.filter((c) => c.id !== card.id) }));
+      remove(card.id);
       if (prepared?.id === card.id) setPrepared(null);
     } catch (e) {
       if (alive.current) setFailure(e.message || 'Could not save your choice. Please try again.');
@@ -314,6 +350,7 @@ function Suggestions({ showEmpty }) {
       setCompleted(result);
       setPrepared(null);
       refresh();
+      onChange?.();
       window.dispatchEvent(new Event('florrie:refresh-counts'));
     } catch (e) {
       if (alive.current)
@@ -329,6 +366,7 @@ function Suggestions({ showEmpty }) {
     if (busy) return;
     setFailure(null);
     setPrepared(null);
+    triggerRef.current = button;
     setExpanded(expanded === id ? null : id);
     // Make room for the floating controls when switching away from a tall row.
     requestAnimationFrame(() => {
@@ -338,12 +376,162 @@ function Suggestions({ showEmpty }) {
   const closePreview = () => {
     setPrepared(null);
     setFailure(null);
-    headingRef.current?.querySelector('[aria-expanded="true"]')?.focus({ preventScroll: true });
+    (triggerRef.current?.isConnected
+      ? triggerRef.current
+      : headingRef.current?.querySelector('[aria-expanded="true"]')
+    )?.focus({ preventScroll: true });
   };
+  const preview = (card) =>
+    prepared?.id === card.id && (
+      <div ref={resultRef} className="fl-thought-prepared" tabIndex={-1}>
+        <div className="fl-thoughts-heading">
+          <span className="fl-thought-kicker">Ready for you to review</span>
+          <button
+            className="fl-thought-close"
+            aria-label="Close suggestion preview"
+            disabled={!!busy}
+            onClick={closePreview}
+          >
+            <Icon name="x" size={20} />
+          </button>
+        </div>
+        {prepared.title && prepared.title !== headline(card) && <h4>{prepared.title}</h4>}
+        {prepared.kind === 'protect_time' && (
+          <>
+            <p>{prepared.preview}</p>
+            {prepared.confirmation_token && (
+              <Button disabled={!!busy} onClick={confirm}>
+                {busy === 'confirm'
+                  ? 'Confirming…'
+                  : prepared.start_time
+                    ? 'Protect this time'
+                    : 'Keep this day off'}
+              </Button>
+            )}
+            <button className="fl-thoughts-link" onClick={() => open(prepared.link_to)}>
+              Check the diary
+            </button>
+          </>
+        )}
+        {prepared.kind === 'task' && (
+          <PreparedTask task={prepared.task} onAsk={(prompt) => open('/voice', { prompt })} />
+        )}
+        {prepared.kind === 'drafts' && (
+          <>
+            {prepared.note && <p>{prepared.note}</p>}
+            {prepared.drafts.map((d) => (
+              <div className="fl-thought-draft" key={d.client_id}>
+                <span className="fl-thought-kicker">{d.client_name} · Draft, not sent</span>
+                <p>{d.text}</p>
+                <Button
+                  variant="secondary"
+                  onClick={() =>
+                    open(`/inbox?client=${encodeURIComponent(d.client_id)}`, {
+                      preparedDraft: { clientId: d.client_id, text: d.text },
+                    })
+                  }
+                >
+                  Review in the conversation
+                </Button>
+              </div>
+            ))}
+            <p className="fl-thoughts-meta">
+              Check the wording and the client’s contact preferences before sending.
+            </p>
+          </>
+        )}
+        {prepared.kind === 'source' && <p>{prepared.summary}</p>}
+        {prepared.kind !== 'protect_time' && prepared.link_to && (
+          <button className="fl-thoughts-link" onClick={() => open(prepared.link_to, prepared.link_state)}>
+            View the original record
+          </button>
+        )}
+      </div>
+    );
+  const row = (card) => (
+    <ThoughtRow
+      key={card.id}
+      card={card}
+      expanded={expanded === card.id}
+      failure={failure}
+      toggle={(e) => toggle(card.id, e.currentTarget)}
+      busy={busy}
+      choose={choose}
+      prepare={prepare}
+      open={open}
+      reviewVisit={setVisit}
+    >
+      {preview(card)}
+    </ThoughtRow>
+  );
+  const receipt = completed && (
+    <div className="fl-thought-prepared" ref={resultRef} tabIndex={-1}>
+      <p role="status">{completed.message}</p>
+      <Button variant="secondary" onClick={() => open(completed.link_to)}>
+        See it in my calendar
+      </Button>
+      <button className="fl-thoughts-link" onClick={() => setCompleted(null)}>
+        Done
+      </button>
+    </div>
+  );
+  const visitSheet = visit && (
+    <Suspense fallback={<p role="status">Checking this visit…</p>}>
+      <BriefReview
+        items={visit}
+        onClose={() => setVisit(null)}
+        onChange={() => {
+          refresh();
+          onChange?.();
+        }}
+      />
+    </Suspense>
+  );
+  function run(card) {
+    if (busy) return;
+    setExpanded(card.id);
+    prepare(card);
+  }
+  const errorFor = (card) =>
+    expanded === card.id && failure ? (
+      <p role="alert" className="fl-thought-error">
+        {failure}
+      </p>
+    ) : null;
+  function plan(card) {
+    return (
+      <div className="db-plan">
+        <button
+          type="button"
+          className="fl-thoughts-link"
+          disabled={!!busy}
+          onClick={(event) => {
+            triggerRef.current = event.currentTarget;
+            prepared?.id === card.id ? closePreview() : run(card);
+          }}
+          aria-expanded={prepared?.id === card.id}
+        >
+          <Icon name="sparkles" size={14} />
+          {busy === card.id ? 'Checking…' : card.planLabel}
+        </button>
+        {errorFor(card)}
+        {prepared?.id === card.id && card.type === 'busy_day' && <p>{card.summary}</p>}
+        {preview(card)}
+      </div>
+    );
+  }
+  if (children)
+    return (
+      <>
+        {children({ row, plan, run, busy, receipt, errorFor })}
+        {visitSheet}
+      </>
+    );
+  if (quiet && !state.cards.length && !completed && !failure) return null;
   if (state.status === 'loading')
     return (
       <section className="fl-thoughts" aria-busy="true">
-        <h2>Florrie thinks</h2>
+        <h2>{heading}</h2>
         <p className="fl-thoughts-meta">Checking your day…</p>
       </section>
     );
@@ -357,11 +545,11 @@ function Suggestions({ showEmpty }) {
   )
     return null;
   return (
-    <section className="fl-thoughts" aria-label="Florrie thinks" ref={headingRef}>
+    <section className="fl-thoughts" aria-label={heading} ref={headingRef}>
       <div className="fl-thoughts-heading">
         <h2>
           <Icon name="sparkles" size={18} />
-          Florrie thinks
+          {heading}
         </h2>
         {state.checked && (
           <span className="fl-thoughts-meta">
@@ -370,7 +558,7 @@ function Suggestions({ showEmpty }) {
           </span>
         )}
       </div>
-      {(state.partial || state.status === 'error') && (
+      {!quiet && (state.partial || state.status === 'error') && (
         <p role="status" className="fl-thoughts-meta">
           Some suggestions are unavailable.{' '}
           <button className="fl-thoughts-link" onClick={() => refresh()}>
@@ -381,104 +569,9 @@ function Suggestions({ showEmpty }) {
       {!state.cards.length && !completed && !state.partial && state.status === 'ready' && (
         <p className="fl-thoughts-meta">No new suggestions from the records checked.</p>
       )}
-      {completed && (
-        <div className="fl-thought-prepared" ref={resultRef} tabIndex={-1}>
-          <p role="status">{completed.message}</p>
-          <Button variant="secondary" onClick={() => open(completed.link_to)}>
-            See it in my calendar
-          </Button>
-          <button className="fl-thoughts-link" onClick={() => setCompleted(null)}>
-            Done
-          </button>
-        </div>
-      )}
-      <div className="fl-thoughts-list">
-        {state.cards.map((card) => (
-          <ThoughtRow
-            key={card.id}
-            card={card}
-            expanded={expanded === card.id}
-            failure={failure}
-            toggle={(e) => toggle(card.id, e.currentTarget)}
-            busy={busy}
-            choose={choose}
-            prepare={prepare}
-            open={open}
-            reviewVisit={setVisit}
-          >
-            {prepared?.id === card.id && (
-              <div ref={resultRef} className="fl-thought-prepared" tabIndex={-1}>
-                <div className="fl-thoughts-heading">
-                  <span className="fl-thought-kicker">Ready for you to review</span>
-                  <button
-                    className="fl-thought-close"
-                    aria-label="Close suggestion preview"
-                    disabled={!!busy}
-                    onClick={closePreview}
-                  >
-                    <Icon name="x" size={20} />
-                  </button>
-                </div>
-                {prepared.title && prepared.title !== headline(card) && <h4>{prepared.title}</h4>}
-                {prepared.kind === 'protect_time' && (
-                  <>
-                    <p>{prepared.preview}</p>
-                    {prepared.confirmation_token && (
-                      <Button disabled={!!busy} onClick={confirm}>
-                        {busy === 'confirm'
-                          ? 'Confirming…'
-                          : prepared.start_time
-                            ? 'Protect this time'
-                            : 'Keep this day off'}
-                      </Button>
-                    )}
-                    <button className="fl-thoughts-link" onClick={() => open(prepared.link_to)}>
-                      Check the diary
-                    </button>
-                  </>
-                )}
-                {prepared.kind === 'task' && (
-                  <PreparedTask task={prepared.task} onAsk={(prompt) => open('/voice', { prompt })} />
-                )}
-                {prepared.kind === 'drafts' && (
-                  <>
-                    {prepared.note && <p>{prepared.note}</p>}
-                    {prepared.drafts.map((d) => (
-                      <div className="fl-thought-draft" key={d.client_id}>
-                        <span className="fl-thought-kicker">{d.client_name} · Draft, not sent</span>
-                        <p>{d.text}</p>
-                        <Button
-                          variant="secondary"
-                          onClick={() =>
-                            open(`/inbox?client=${encodeURIComponent(d.client_id)}`, {
-                              preparedDraft: { clientId: d.client_id, text: d.text },
-                            })
-                          }
-                        >
-                          Review in the conversation
-                        </Button>
-                      </div>
-                    ))}
-                    <p className="fl-thoughts-meta">
-                      Check the wording and the client’s contact preferences before sending.
-                    </p>
-                  </>
-                )}
-                {prepared.kind === 'source' && <p>{prepared.summary}</p>}
-                {prepared.kind !== 'protect_time' && prepared.link_to && (
-                  <button
-                    className="fl-thoughts-link"
-                    onClick={() => open(prepared.link_to, prepared.link_state)}
-                  >
-                    View the original record
-                  </button>
-                )}
-              </div>
-            )}
-          </ThoughtRow>
-        ))}
-      </div>
-      {state.thinking && (
+      {receipt}
+      <div className="fl-thoughts-list">{state.cards.map(row)}</div>
+      {!quiet && state.thinking && (
         <p className="fl-thoughts-meta" role="status">
           Checking for more ideas…
         </p>
@@ -488,11 +581,7 @@ function Suggestions({ showEmpty }) {
           {failure}
         </p>
       )}
-      {visit && (
-        <Suspense fallback={<p role="status">Checking this visit…</p>}>
-          <BriefReview items={visit} onClose={() => setVisit(null)} onChange={() => refresh()} />
-        </Suspense>
-      )}
+      {visitSheet}
     </section>
   );
 }

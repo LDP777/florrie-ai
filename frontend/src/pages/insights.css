@@ -26,11 +26,11 @@
 .brief-section-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:25px 0 16px}
 .brief-section-heading h2{font-size:19px;letter-spacing:-.45px;font-weight:600;line-height:1.25;margin:0}
 .brief-section-heading>span{font-size:11px;color:var(--text-muted)}
-.brief-panel>section:has(article){margin-bottom:0!important}
-.brief-panel>section:has(article)>div:first-child{display:none!important}
-.brief-panel>section:has(article)>div:last-child{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));overflow:visible!important;gap:12px!important}
-.brief-panel>section:has(article) article{min-width:0!important;width:auto!important;flex:none!important;background:var(--surface)!important;box-shadow:var(--fl-card-shadow),var(--fl-card-ring);padding:18px!important;border-radius:20px!important}
-.brief-panel>section:has(article) article>p{font-size:14px!important;line-height:1.6!important;color:var(--text)!important}
+.brief-panel>section:not(.fl-thoughts):has(article){margin-bottom:0!important}
+.brief-panel>section:not(.fl-thoughts):has(article)>div:first-child{display:none!important}
+.brief-panel>section:not(.fl-thoughts):has(article)>div:last-child{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));overflow:visible!important;gap:12px!important}
+.brief-panel>section:not(.fl-thoughts):has(article) article{min-width:0!important;width:auto!important;flex:none!important;background:var(--surface)!important;box-shadow:var(--fl-card-shadow),var(--fl-card-ring);padding:18px!important;border-radius:20px!important}
+.brief-panel>section:not(.fl-thoughts):has(article) article>p{font-size:14px!important;line-height:1.6!important;color:var(--text)!important}
 .brief-talk.fl-btn{width:100%;justify-content:flex-start;gap:12px;margin:12px 0 4px;min-height:54px;padding:10px 16px;border-radius:18px;white-space:normal;text-align:left;background:var(--accent-light);border-color:transparent}
 .brief-talk>svg:last-child{margin-left:auto}
 .insight-story{background:var(--surface);border-radius:20px;box-shadow:var(--fl-card-shadow),var(--fl-card-ring);padding:20px;margin-bottom:14px}
@@ -61,5 +61,7 @@
 .insights-page button:focus-visible,.insights-page summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .brief-panel .agent-network{box-shadow:none;background:transparent;border:0;border-radius:0}
 .brief-panel .agent-network__heading{padding:0}.brief-panel .agent-network__intro{margin-left:0!important;margin-right:0!important}
-@media(max-width:600px){.insights-page{padding:18px 18px 110px}.brief-hero{grid-template-columns:90px minmax(0,1fr);padding:24px 18px 12px;gap:12px}.brief-hero__orb .fl-orb{transform:scale(.85)}.brief-hero__copy h2{font-size:29px}.brief-hero__copy p{font-size:12px}.brief-hero__copy .insights-eyebrow{font-size:9px}.brief-team-dots>span:nth-child(n+4){display:none}.brief-section-heading>span{max-width:100px;text-align:right}.brief-learning{gap:14px}.brief-learning h2{font-size:21px}.brief-panel>section:has(article)>div:last-child{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.insights-page{padding:18px 18px 110px}.brief-hero{grid-template-columns:90px minmax(0,1fr);padding:24px 18px 12px;gap:12px}.brief-hero__orb .fl-orb{transform:scale(.85)}.brief-hero__copy h2{font-size:29px}.brief-hero__copy p{font-size:12px}.brief-hero__copy .insights-eyebrow{font-size:9px}.brief-team-dots>span:nth-child(n+4){display:none}.brief-section-heading>span{max-width:100px;text-align:right}.brief-learning{gap:14px}.brief-learning h2{font-size:21px}.brief-panel>section:not(.fl-thoughts):has(article)>div:last-child{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:350px){.insights-page{padding-left:14px;padding-right:14px}.brief-hero{padding:20px 14px 12px;grid-template-columns:70px minmax(0,1fr);gap:8px}.brief-hero__orb .fl-orb{transform:scale(.7)}.brief-hero__copy h2{font-size:26px}.brief-metrics>div,.brief-metrics>button{padding:4px 8px}.brief-metrics span{font-size:11px}.brief-metrics strong{font-size:27px}.brief-metrics strong.is-unavailable{font-size:11px}.brief-learning{flex-direction:column;align-items:flex-start}}
+
+.brief-panel > .fl-thoughts { margin: 20px 0 0; }

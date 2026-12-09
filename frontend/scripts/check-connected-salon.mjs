@@ -269,7 +269,7 @@ try {
     const sends=await page.evaluate(()=>calls.filter(c=>c[0].endsWith('/brief/send')).map(c=>JSON.parse(c[1])));
     assert.deepEqual(sends,[...single,{id:'other',client:'second',kind:'care',text:'Only this edited reminder',approval:'fixture'}]);
     await dialog.getByLabel('Close',{exact:true}).click();
-    await brief.getByRole('button',{name:'Instagram',exact:true}).click();
+    await brief.getByRole('button',{name:'Replies',exact:true}).click();
     await button('Review reply').click();
     await dialog.getByText('Send Instagram reply').waitFor();
     await shot('reply',dialog);
@@ -339,10 +339,10 @@ try {
     });
     await go('/today');
     await brief.getByRole('button', { name: /Salon/ }).click();
-    await brief.getByText('What changed?').click();
+    await brief.getByText('Compare monthly visits').click();
     await brief.getByText('2 → 5').waitFor();
     await shot('trend');
-    await brief.getByRole('button',{name:/See all 2/}).click();
+    assert.equal(await brief.getByRole('button',{name:/See all 2/}).count(),0,'a comparison is not a second job');
     await button('Check receipts').click();
     await page.getByText('Stripe reference ending example1',{exact:true}).waitFor();
     await page.getByText('Payments for deleted bookings (1)').click();

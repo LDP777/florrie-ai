@@ -6,7 +6,9 @@ import { API_BASE } from '../lib/config.js';
 import { readAuthenticatedJson } from '../lib/authenticated-json.js';
 import { scheduleContentHandoff } from '../lib/content-navigation.js';
 import Icon from './ui/Icon.jsx';
-import { visitTime as stamp, appointmentPath, taskFor, sortTasks } from '../lib/brief-care.js';
+import { visitTime as stamp, appointmentPath, taskFor } from '../lib/brief-care.js';
+import { composeToday } from '../lib/today-focus.js';
+import { ThoughtControls, useThoughtFeed } from './SuggestionCards.jsx';
 import './daily-brief.css';
 
 const BriefReview = lazy(() => import('./BriefReview.jsx'));
@@ -14,7 +16,7 @@ const GapOffer = lazy(() => import('./GapOffer.jsx'));
 const labels = {
   setupReviews: 'Ask for Google reviews after visits',
 };
-function Item({ item, onOffer, onReview, onDismiss, onOpenings }) {
+function Item({ item, onOffer, onReview, onDismiss, onOpenings, controls, comparing }) {
   const go = useNavigate();
   const { kind, name, when, client, gap, matches, count } = item;
   const button = (text, path, state) => (
@@ -29,6 +31,26 @@ function Item({ item, onOffer, onReview, onDismiss, onOpenings }) {
     case 'trend': {
       const diff = item.current - item.previous;
       const days = item.days === 1 ? 'Day 1' : 'Days 1–' + item.days;
+      const changes = (
+        <>
+          {item.changes.length ? (
+            item.changes.map((c, i) => (
+              <div key={i}>
+                <span>{c.name}</span>
+                <b>
+                  {c.previous} → {c.current}
+                </b>
+              </div>
+            ))
+          ) : (
+            <p>The treatment counts are the same.</p>
+          )}
+          <small>
+            Confirmed, in progress and completed visits by diary date. Each counts once under its main
+            treatment. Up to three changes shown.
+          </small>
+        </>
+      );
       return (
         <article className="db-trend">
           <strong>
@@ -43,25 +65,14 @@ function Item({ item, onOffer, onReview, onDismiss, onOpenings }) {
           <p>
             {days} · {item.current} visits against {item.previous}
           </p>
-          <details>
-            <summary>What changed?</summary>
-            {item.changes.length ? (
-              item.changes.map((c, i) => (
-                <div key={i}>
-                  <span>{c.name}</span>
-                  <b>
-                    {c.previous} → {c.current}
-                  </b>
-                </div>
-              ))
-            ) : (
-              <p>The treatment counts are the same.</p>
-            )}
-            <small>
-              Confirmed, in progress and completed visits by diary date. Each counts once under its main
-              treatment. Up to three changes shown.
-            </small>
-          </details>
+          {comparing ? (
+            <div className="db-changes">{changes}</div>
+          ) : (
+            <details>
+              <summary>What changed?</summary>
+              {changes}
+            </details>
+          )}
           {onOpenings && (
             <div className="db-actions">
               <button type="button" onClick={onOpenings}>
@@ -80,7 +91,18 @@ function Item({ item, onOffer, onReview, onDismiss, onOpenings }) {
           <button type="button" onClick={() => onReview([item])}>
             Review reply
           </button>
-          {button('Open chat', '/inbox?client=' + encodeURIComponent(client))}
+          {item.draft ? (
+            <>
+              <button type="button" disabled={!!controls.busy} onClick={() => controls.run(item.draft)}>
+                {controls.busy === item.draft.id ? 'Checking…' : 'Open chat'}
+              </button>
+              {controls.errorFor(item.draft)}
+              {controls.errorFor(item.draft) &&
+                button('Go straight to Inbox', '/inbox?client=' + encodeURIComponent(client))}
+            </>
+          ) : (
+            button('Open chat', '/inbox?client=' + encodeURIComponent(client))
+          )}
           <button type="button" onClick={() => onDismiss(item.id)}>
             Handled elsewhere
           </button>
@@ -191,20 +213,19 @@ function Item({ item, onOffer, onReview, onDismiss, onOpenings }) {
   );
 }
 
-// Unmount the whole view, including open offers, as soon as privacy is on.
-export default function DailyBrief({ owner, onSummary }) {
+// Standalone Voice keeps its brief. On Today both columns read one owner-scoped snapshot.
+export default function DailyBrief({ owner }) {
   const { hidden } = useClientPrivacy();
-  return !owner || hidden ? null : <Brief key={owner} owner={owner} onSummary={onSummary} />;
+  return !owner || hidden ? null : <StandaloneBrief key={owner} owner={owner} />;
+}
+function StandaloneBrief({ owner }) {
+  const source = useBriefFeed(owner, true);
+  return <Brief source={source} focus={composeToday(source.data, source.dismissed, [], true)} />;
 }
 
-function Brief({ owner, onSummary }) {
+function useBriefFeed(owner, enabled) {
   const [data, setData] = useState({}),
     [refresh, setRefresh] = useState(0),
-    [group, setGroup] = useState(null),
-    [expanded, setExpanded] = useState(false),
-    [offer, setOffer] = useState(null),
-    [review, setReview] = useState(null),
-    [batch, setBatch] = useState(0),
     [dismissed, setDismissed] = useState(() => {
       try {
         return JSON.parse(sessionStorage.getItem('brief-done-' + owner)) || [];
@@ -218,25 +239,28 @@ function Brief({ owner, onSummary }) {
       sessionStorage.setItem('brief-done-' + owner, JSON.stringify(ids.slice(-80)));
     } catch {}
   };
-  const pick = (label) => {
-    setGroup(label);
-    setExpanded(false);
-    setBatch(0);
-  };
   const reload = () => setRefresh((n) => n + 1);
-  const go = useNavigate();
   useEffect(() => {
+    if (!enabled) return;
     const check = () => {
       if (document.visibilityState === 'visible') reload();
     };
     document.addEventListener('visibilitychange', check);
+    window.addEventListener('florrie:refresh-counts', check);
+    window.addEventListener('online', check);
     const interval = setInterval(check, 300000);
     return () => {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('florrie:refresh-counts', check);
+      window.removeEventListener('online', check);
     };
-  }, []);
+  }, [enabled]);
   useEffect(() => {
+    if (!enabled) {
+      setData({});
+      return;
+    }
     let current = true;
     for (const path of ['brief', 'openings', 'opportunities']) {
       const field = path === 'brief' ? 'actions' : path === 'opportunities' ? 'enquiries' : 'openings';
@@ -250,29 +274,72 @@ function Brief({ owner, onSummary }) {
     return () => {
       current = false;
     };
-  }, [refresh]);
+  }, [refresh, enabled]);
+  return { data, dismissed, dismiss, reload };
+}
+
+export function TodayFocus({ owner, onSummary, children }) {
+  const { hidden } = useClientPrivacy();
+  const enabled = !!owner && !hidden;
+  const source = useBriefFeed(owner, enabled);
+  const feed = useThoughtFeed({ today: true, enabled });
+  const focus = composeToday(source.data, source.dismissed, feed.state.cards);
+  const { count, urgent } = focus;
+  const ideas = focus.ideas.length;
   useEffect(() => {
-    if (!onSummary || !data.brief) return;
-    const unanswered = (data.opportunities?.enquiries || []).filter((x) => !dismissed.includes(x.id));
-    const urgent = data.brief.actions.filter(
-      (x) => x.within72 && (x.reviewForm || ['check_record', 'review', 'timing_review'].includes(x.kind)),
-    ).length;
-    onSummary({ owner, urgent, count: data.brief.actions.length + unanswered.length });
+    onSummary(enabled ? { owner, count, urgent, ideas } : null);
     return () => onSummary(null);
-  }, [owner, onSummary, data.brief, data.opportunities, dismissed]);
+  }, [owner, enabled, count, urgent, ideas, onSummary]);
+  if (!enabled) return children(null, null);
+  const reload = () => {
+    source.reload();
+    feed.refresh();
+  };
+  const thoughtIssue = feed.state.partial || feed.state.status === 'error';
+  const ideaFeed = { ...feed, state: { ...feed.state, cards: focus.ideas } };
+  return children(
+    <ThoughtControls feed={feed} onChange={source.reload}>
+      {(controls) => (
+        <Brief
+          source={{ ...source, reload, thoughtIssue, checking: feed.state.status === 'loading' }}
+          focus={focus}
+          controls={controls}
+        />
+      )}
+    </ThoughtControls>,
+    <ThoughtControls feed={ideaFeed} onChange={source.reload} quiet />,
+  );
+}
+
+function Brief({ source, focus, controls }) {
+  const { data, dismissed, dismiss, reload } = source;
+  const go = useNavigate();
+  const [group, setGroup] = useState(null),
+    [expanded, setExpanded] = useState(false),
+    [offer, setOffer] = useState(null),
+    [review, setReview] = useState(null),
+    [batch, setBatch] = useState(0);
+  const pick = (label) => {
+    setGroup(label);
+    setExpanded(false);
+    setBatch(0);
+  };
   const missing = [
+    ...(source.thoughtIssue ? ['some suggestions'] : []),
     ...(data.brief?.missing || []),
     ...(data.opportunities?.missing || []),
     ...(data.opportunities === null ? ['Instagram and monthly visits'] : []),
     ...(data.brief === null ? ['client checks and requests'] : []),
     ...(data.openings === null ? ['diary openings'] : []),
   ];
-  const busy = data.brief === undefined || data.openings === undefined || data.opportunities === undefined;
-  const decisions = data.brief?.actions || [];
-  const salon = new Set(['receipts', 'costs', 'setupReviews', 'reviews']);
-  const enquiries = (data.opportunities?.enquiries || []).filter((x) => !dismissed.includes(x.id));
-  const trend = data.opportunities?.trend;
-  const clients = sortTasks(decisions.filter((x) => !salon.has(x.kind)));
+  const busy =
+    source.checking ||
+    data.brief === undefined ||
+    data.openings === undefined ||
+    data.opportunities === undefined;
+  const { clients, groups, replies, compare } = focus;
+  const inbox = controls ? 'Replies' : 'Instagram';
+  const enquiries = replies.filter((x) => x.kind === 'enquiry');
   const care = clients.filter(
     (x) =>
       x.client &&
@@ -281,19 +348,14 @@ function Brief({ owner, onSummary }) {
       ['forms', 'check_record'].includes(x.kind) &&
       !['waiting', 'booked', 'review', 'timing_review'].includes(x.patch),
   );
-  const groups = [
-    ['Clients', clients],
-    ['Instagram', enquiries],
-    ['Openings', data.openings?.openings || []],
-    ['Salon', [...(trend ? [trend] : []), ...decisions.filter((x) => salon.has(x.kind))]],
-  ].filter(([label, items]) => items.length || label === 'Salon');
   const [selected, actions] = groups.find(([label]) => label === group) || groups[0];
   const isClients = selected === 'Clients';
+  const groupByWait = isClients && clients.some((x) => taskFor(x).waiting);
   const collapsed = isClients ? 2 : 1;
 
   const visible = actions.slice(0, expanded ? actions.length : collapsed);
 
-  const candidates = selected === 'Clients' ? care : selected === 'Instagram' ? enquiries : [];
+  const candidates = selected === 'Clients' ? care : selected === inbox ? enquiries : [];
   const start = batch >= candidates.length ? 0 : batch;
   const reviewable = candidates.slice(start, start + 8);
   return (
@@ -328,12 +390,13 @@ function Brief({ owner, onSummary }) {
           type="button"
           onClick={() => {
             dismiss([]);
-            pick('Instagram');
+            pick(inbox);
           }}
         >
           Show handled enquiries
         </button>
       )}
+      {controls?.receipt}
       {!actions.length && (
         <p role="status">
           {busy
@@ -345,16 +408,27 @@ function Brief({ owner, onSummary }) {
       )}
       {visible.map((item, i) => (
         <Fragment key={item.id || item.thread || selected + i}>
-          {isClients && (i === 0 || taskFor(item).waiting !== taskFor(visible[i - 1]).waiting) && (
+          {groupByWait && (i === 0 || taskFor(item).waiting !== taskFor(visible[i - 1]).waiting) && (
             <h3 className="db-section">{taskFor(item).waiting ? 'Waiting' : 'For you'}</h3>
           )}
-          <Item
-            item={item}
-            onOffer={setOffer}
-            onReview={setReview}
-            onDismiss={(id) => dismiss([...dismissed, id])}
-            onOpenings={data.openings?.openings?.length ? () => pick('Openings') : null}
-          />
+          {item.kind === 'thought' ? (
+            <div className="db-extra">{controls.row(item.card)}</div>
+          ) : (
+            <Item
+              controls={controls}
+              item={item}
+              onOffer={setOffer}
+              onReview={setReview}
+              onDismiss={(id) => dismiss([...dismissed, id])}
+              onOpenings={data.openings?.openings?.length ? () => pick('Openings') : null}
+            />
+          )}
+          {item.plan && controls.plan(item.plan)}
+          {item.alternatives?.map((card) => (
+            <div key={card.id} className="db-extra db-alternative">
+              {controls.row(card)}
+            </div>
+          ))}
         </Fragment>
       ))}
       {candidates.length > 1 && (!isClients || expanded || actions.length <= collapsed) && (
@@ -371,6 +445,16 @@ function Brief({ owner, onSummary }) {
             </button>
           )}
         </div>
+      )}
+      {controls && selected === 'Salon' && compare && (
+        <details className="db-comparison">
+          <summary>Compare monthly visits</summary>
+          <Item
+            item={compare}
+            comparing
+            onOpenings={groups.some(([label]) => label === 'Openings') ? () => pick('Openings') : null}
+          />
+        </details>
       )}
       {!!missing.length && (
         <p role="status">

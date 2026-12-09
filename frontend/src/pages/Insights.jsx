@@ -65,7 +65,6 @@ export default function Insights() {
         <div className="brief-view-tabs fl-liquid-tabs" role="tablist" aria-label="Brief views"><LiquidIndicator index={VIEWS.findIndex(item => item.id === view)} count={VIEWS.length} />{VIEWS.map(item => <button type="button" role="tab" aria-selected={view === item.id} tabIndex={view === item.id ? 0 : -1} onKeyDown={moveView} aria-controls={`brief-panel-${item.id}`} key={item.id} onClick={() => setView(item.id)}>{item.label}</button>)}</div>
         <section id={`brief-panel-${view}`} className="brief-panel" role="tabpanel" aria-label={VIEWS.find(item => item.id === view).label}>
           {view === 'overview' && <>
-            <div className="brief-section-heading"><h2>Your next move</h2><span>Picked from your business</span></div>
             <SuggestionCards key={beautician?.id} showEmpty />
             <Button className="brief-talk" variant="secondary" onClick={() => ask('Read my Florrie brief and help me choose what to focus on next. Explain the evidence and anything you could not check.')}><FlorrieOrb size={22} /><span>Talk it through with Florrie</span><Icon name="arrow-right" size={16} /></Button>
             <div className="brief-section-heading"><h2>Worth a closer look</h2><Icon name="chart" size={19} /></div>

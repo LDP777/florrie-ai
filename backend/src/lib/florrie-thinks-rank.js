@@ -2,7 +2,7 @@
  * Ranking and expiry for the "Florrie thinks" cards, kept pure so it can be
  * unit tested without a database. The feed's contract is deliberately small:
  *
- *   - Florrie thinks, she does not nag: at most MAX_CARDS surface per fetch.
+ *   - Florrie thinks, she does not nag: at most MAX_CARDS ideas on screen.
  *   - Client care and waiting enquiries first, then urgency, evidence-checked
  *     consideration, and finally estimated money.
  *   - Nothing stale ever renders: every card carries its own expires_at and

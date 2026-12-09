@@ -13,11 +13,7 @@ import Icon, { iconName } from './ui/Icon';
  * Tap "Got it" sets the flag and dismisses. Any subsequent app visit today
  * is silent.
  *
- * Pulls:
- *   - Yesterday's revenue / no-shows from /api/money/pulse (or the activity feed)
- *   - Today's appointments from /api/appointments
- *   - Suggestion count from /api/florrie-thinks (the grounded feed)
- *   - Heads-up from the suggestion stream (first high-priority)
+ * The heads-up uses the same decisions shown below, including handled replies.
  */
 
 function getToken() {
@@ -99,7 +95,6 @@ export default function MorningCatchup({ beautician, brief }) {
         yesterdayNoShows: null,
         todayCount: null,
         firstAppt: null,
-        headsUp: null,
       });
     });
   }, [beautician?.id]);
@@ -146,8 +141,8 @@ export default function MorningCatchup({ beautician, brief }) {
             icon="eye"
             label="Heads-up"
             line={<PrivateText placeholder="Private reminder hidden">{brief?.urgent ? brief.urgent+(brief.urgent===1?' appointment needs':' appointments need')+' a check in the next three days.' :
-              brief?.count ? 'Open your brief to see what needs you this week.' : headsUpLine(data)}</PrivateText>}
-            onClick={!hidden && (brief?.count || data?.suggestionCount > 0) ? goToSuggestions : null}
+              brief?.count ? 'Open your brief to see what needs you this week.' : headsUpLine(brief)}</PrivateText>}
+            onClick={!hidden && (brief?.count || brief?.ideas > 0) ? goToSuggestions : null}
           />
         </div>
 
@@ -187,18 +182,10 @@ async function loadData(beautician) {
   const today = wallDay(now);
   const yesterday = wallDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
 
-  // /api/money/pulse sat in this list bound to `pulseRes` and was never read.
-  // The docblock above still promises yesterday's revenue from it; that has
-  // not been true for some time, and the brief renders without it.
-  const [apptRes, suggRes] = await Promise.all([
-    fetch(
-      `${API_BASE}/api/appointments?from=${dayFrom(today)}&to=${dayTo(today)}&per_page=100`,
-      { headers: h }
-    ).catch(() => null),
-    // Same source as the cards below, so the brief's count can never disagree
-    // with what actually renders.
-    fetch(`${API_BASE}/api/florrie-thinks`, { headers: h }).catch(() => null),
-  ]);
+  const apptRes = await fetch(
+    `${API_BASE}/api/appointments?from=${dayFrom(today)}&to=${dayTo(today)}&per_page=100`,
+    { headers: h }
+  ).catch(() => null);
 
   let todayCount = null, firstAppt = null;
   if (apptRes?.ok) {
@@ -242,26 +229,11 @@ async function loadData(beautician) {
     }
   } catch {}
 
-  let headsUp = null;
-  let suggestionCount = 0;
-  if (suggRes?.ok) {
-    const sj = await suggRes.json();
-    const list = sj.cards || [];
-    suggestionCount = list.length;
-    // Don't echo the first suggestion verbatim - the cards below carry the
-    // detail. The brief just previews how many things need a look.
-    if (list.length) headsUp = list.length === 1
-      ? '1 thing worth a look below.'
-      : `${list.length} things worth a look below.`;
-  }
-
   return {
     yesterdayRevenue,
     yesterdayNoShows,
     todayCount,
     firstAppt,
-    headsUp,
-    suggestionCount,
   };
 }
 
@@ -291,9 +263,9 @@ function todayLine(d) {
   return `${d.todayCount} booked${time ? `, first at ${time}` : ''}.`;
 }
 
-function headsUpLine(d) {
-  if (!d) return 'Loading...';
-  if (d.headsUp) return d.headsUp;
+function headsUpLine(brief) {
+  if (brief?.ideas === 1) return 'Florrie has an idea for you.';
+  if (brief?.ideas > 1) return `Florrie has ${brief.ideas} ideas for you.`;
   return 'Your diary and checks are on Today.';
 }
 

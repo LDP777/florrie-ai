@@ -1,11 +1,10 @@
-import DailyBrief from '../components/DailyBrief.jsx';
+import { TodayFocus } from '../components/DailyBrief.jsx';
 import TodayAgentNetwork from '../components/AgentNetwork.jsx';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useBeautician } from '../lib/supabase.js';
 import { API_BASE } from '../lib/config.js';
 import ActivityFeed from '../components/ActivityFeed.jsx';
-import SuggestionCards from '../components/SuggestionCards.jsx';
 import MorningCatchup from '../components/MorningCatchup.jsx';
 import UsagePanel from '../components/UsagePanel.jsx';
 import ValueReceipt from '../components/ValueReceipt.jsx';
@@ -146,23 +145,27 @@ export default function Hub() {
 
       {activeTab === 'day' && (
         <>
-          <div className="today-layout">
-            <div className="today-main">
-              <TodaySummary key={`day-${beautician?.id}`} beautician={beautician} onNav={navigate} />
-              <DailyBrief owner={beautician?.id} onSummary={setSummary} />
-              <ApprovalCard key={`decisions-${beautician?.id}`} beauticianId={beautician?.id} onNav={navigate} />
-              {beautician?.id && <ActivityFeed key={beautician.id} limit={50} compact />}
-            </div>
-            <aside className="today-support" aria-label="Suggestions and business overview">
-              <div id="florrie-suggestions"><SuggestionCards key={beautician?.id} /></div>
-              <ValueReceipt />
-              <details className="today-card today-disclosure today-setup">
-                <summary><span>Setup & message usage</span><Icon name="chevron-down" size={16} /></summary>
-                <SetupNudge />
-                <UsagePanel />
-              </details>
-            </aside>
-          </div>
+          <TodayFocus key={beautician?.id} owner={beautician?.id} onSummary={setSummary}>
+            {(brief, ideas) => (
+              <div className="today-layout">
+                <div className="today-main">
+                  <TodaySummary key={`day-${beautician?.id}`} beautician={beautician} onNav={navigate} />
+                  {brief}
+                  <ApprovalCard key={`decisions-${beautician?.id}`} beauticianId={beautician?.id} onNav={navigate} />
+                  {beautician?.id && <ActivityFeed key={beautician.id} limit={50} compact />}
+                </div>
+                <aside className="today-support" aria-label="Suggestions and business overview">
+                  <div id="florrie-suggestions">{ideas}</div>
+                  <ValueReceipt />
+                  <details className="today-card today-disclosure today-setup">
+                    <summary><span>Setup & message usage</span><Icon name="chevron-down" size={16} /></summary>
+                    <SetupNudge />
+                    <UsagePanel />
+                  </details>
+                </aside>
+              </div>
+            )}
+          </TodayFocus>
           {beautician?.id && <TodayAgentNetwork key={beautician.id} beauticianId={beautician.id} />}
           <MilestoneWatcher />
 

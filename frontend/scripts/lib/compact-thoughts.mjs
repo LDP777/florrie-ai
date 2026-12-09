@@ -69,6 +69,8 @@ export function seedSuggestions() {
     const url = String(input).split('?')[0],
       body = options.body && typeof options.body === 'string' ? JSON.parse(options.body) : {};
     if (options.method === 'POST') window.thoughtCalls.push({ url, body });
+    if (url.endsWith('/agents/brief'))
+      return json({ activity: {}, learning: {}, permissions: {}, agents: [], insights: [] });
     if (url.endsWith('/florrie-thinks'))
       return json({ cards: window.demoThoughts, checked_at: '2026-12-08T08:15:00Z' });
     if (url.endsWith('/florrie-thinks/prepare')) {
@@ -125,9 +127,10 @@ export async function checkSuggestions(page, section) {
     );
   await lead.waitFor();
   await page.evaluate(() => document.fonts.ready);
+  if (process.env.VISUAL_OUTPUT_DIR) await section.screenshot({path:process.env.VISUAL_OUTPUT_DIR+'/compact-'+page.viewportSize().width+'.png'});
   assert.ok(
     (await section.boundingBox()).height < 260,
-    'three suggestions should fit in a small part of Today',
+    'three suggestions should stay compact',
   );
   for (const row of [lead, care, price]) {
     assert.equal(await row.getAttribute('aria-expanded'), 'false');

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const fixture = vi.hoisted(() => ({ messages: [], appointments: [], selects: [] }));
+const fixture = vi.hoisted(() => ({ messages: [], appointments: [], selects: [], personal: [] }));
 function from(table) {
   const filters = [];
   const query = {
@@ -20,7 +20,7 @@ function from(table) {
 }
 vi.mock('../../src/config.js', () => ({ supabase: { from } }));
 vi.mock('../../src/services/gap-fill-engine.js', () => ({ getGapFillSuggestions: async () => [] }));
-vi.mock('../../src/services/personal-thoughts.js', () => ({ loadPersonalThoughts: async () => [] }));
+vi.mock('../../src/services/personal-thoughts.js', () => ({ loadPersonalThoughts: async () => fixture.personal }));
 vi.mock('../../src/services/thought-reasoner.js', () => ({ enrichThoughts: (_owner, cards) => ({ cards, thinking: false }) }));
 vi.mock('../../src/routes/appointments.js', () => ({ clientNeedsPatchTest: async () => false }));
 vi.mock('../../src/lib/booking-preparation.js', () => ({
@@ -32,6 +32,7 @@ const owner = { id: 'fictional-story-salon', timezone: 'Europe/London' };
 
 beforeEach(() => {
   fixture.selects = [];
+  fixture.personal = [];
   fixture.appointments = [];
   getFlorrieThoughts.invalidate(owner.id);
   fixture.messages = [{
@@ -98,4 +99,32 @@ describe('Florrie thinks shows what work actually exists', () => {
       } finally { vi.useRealTimers(); }
     },
   );
+});
+
+
+describe('Today receives candidates before the display limit', () => {
+  it('keeps the installed three-card feed, with no second source read or expired ideas on Today', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      fixture.personal = ['holiday', 'break', 'regular', 'busy'].map((id, i) => ({
+        id, type: 'personal_rhythm', urgency: 40 - i, priority_band: 2,
+        expires_frame: 'utc', expires_at: new Date(Date.now() + (i === 0 ? 500 : 60000)).toISOString(),
+      }));
+      const legacy = await getFlorrieThoughts(owner);
+      expect(legacy.count).toBe(3);
+      expect(legacy).not.toHaveProperty('surface');
+      const reads = fixture.selects.length;
+      const today = await getFlorrieThoughts(owner, { today: true });
+      expect(today.surface).toBe('today');
+      expect(today.cards.map(c => c.id)).toEqual(['lead-story-follow-up', 'holiday', 'break', 'regular', 'busy']);
+      vi.setSystemTime(Date.now() + 1000);
+      const later = await getFlorrieThoughts(owner, { today: true });
+      expect(later.count).toBe(4);
+      expect(later.cards.some(c => c.id === 'holiday')).toBe(false);
+      expect(fixture.selects.length).toBe(reads);
+      expect((await getFlorrieThoughts(owner)).count).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -56,11 +56,18 @@ export async function readThoughtCandidates(beautician) {
   return { cards, count: cards.length, checked_at: new Date().toISOString(), partial: dismissalUnavailable || results.some(r => r.status === 'rejected') };
 }
 
-async function buildFlorrieThoughts(beautician) {
+async function buildFlorrieThoughts(beautician, { today = false } = {}) {
   const result = await cachedCandidates(beautician);
-  const reasoned = enrichThoughts(beautician, result.cards);
-  const cards = rankCards(reasoned.cards);
-  return { ...result, cards, count: cards.length, thinking: reasoned.thinking };
+  // A cached read can cross an expiry boundary while a screen is open.
+  const live = dropExpired(result.cards, {
+    nowUtcMs: Date.now(), nowWallMs: nowInSalonWall(beautician.timezone || 'Europe/London').getTime(),
+  });
+  const reasoned = enrichThoughts(beautician, live);
+  // Today joins the bounded set of candidates to the brief before limiting ideas.
+  // Keep the three-card contract for installed apps, Voice and Insights.
+  const cards = rankCards(reasoned.cards, today ? { max: live.length } : undefined);
+  const feed = { ...result, cards, count: cards.length, thinking: reasoned.thinking };
+  return today ? { ...feed, surface: 'today' } : feed;
 }
 
 // ============================================================
@@ -300,6 +307,7 @@ async function patchTestCard(beautician, wallNow) {
       return [{
         id: `patch-${appt.id}`,
         type: 'patch_test',
+        appointment_id: appt.id,
         icon: '\u{1FA79}',
         person: first,
         headline: check.headline,
@@ -378,6 +386,7 @@ async function gapCard(beauticianId, beautician, wallNow) {
     return [{
       id: `gap-${run.date}-${run.start}`,
       type: 'gap',
+      slot: { date: run.date, start: run.start, end: run.end },
       headline: `Fill ${dayWord.toLowerCase()}’s gap at ${friendlyTime(run.start)}`,
       icon: '\u{1F337}',
       person: match,

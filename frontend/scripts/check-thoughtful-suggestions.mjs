@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import http from 'node:http';
 import { launch } from './lib/browser.mjs';
+import { checkTodayFocus } from './lib/today-focus.mjs';
 import { checkSuggestions, seedSuggestions } from './lib/compact-thoughts.mjs';
 import { fetchStubSource, sessionSeedSource, bundleSupabaseUrl } from './lib/fixtures.mjs';
 const dist = new URL('../dist', import.meta.url).pathname;
@@ -11,17 +12,21 @@ const server = http.createServer((req,res) => {
   let file = join(dist, req.url.split('?')[0]); if (!existsSync(file) || !extname(file)) file = join(dist,'index.html');
   res.setHeader('content-type', ({ '.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml' })[extname(file)] || 'application/octet-stream'); res.end(readFileSync(file));
 }).listen(0);
-const browser = await launch(), origin = `http://127.0.0.1:${server.address().port}`;
+const browser = process.env.BRIEF_WEBKIT === '1'
+  ? await (await import('@playwright/test')).webkit.launch()
+  : await launch();
+const origin = `http://127.0.0.1:${server.address().port}`;
 try {
   for (const width of [320,390]) {
     const context = await browser.newContext({ viewport:{width,height:844}, timezoneId:'Europe/London' });
     await context.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
     await context.addInitScript(fetchStubSource() + '\n' + sessionSeedSource(bundleSupabaseUrl(dist)) + '\n;(' + seedSuggestions.toString() + ')();');
     const page = await context.newPage();
-    await page.goto(origin + '/today');
-    await checkSuggestions(page, page.getByRole('region', { name:'Florrie thinks', exact:true }));
+    await page.goto(origin + '/insights');
+    await checkSuggestions(page, page.getByRole('region', { name:'Priorities and ideas', exact:true }));
     await context.close();
     console.log('PASS compact suggestions at ' + width);
+    await checkTodayFocus({browser, origin, width, seed:fetchStubSource()+'\n'+sessionSeedSource(bundleSupabaseUrl(dist))});
   }
   for (const [mode,width] of [['confirm',390],['conflict',320],['stale',390],['snooze',1024],['draft',390],['privacy',390],['receipt',390]]) {
     const context = await browser.newContext({ viewport: { width, height: 844 }, timezoneId: 'Europe/London' });

@@ -153,7 +153,7 @@
   margin: 2px 0 6px;
   border-bottom: 1px solid var(--border-light);
 }
-.daily-brief .db-trend details > div {
+.daily-brief .db-trend :is(details, .db-changes) > div {
   display: flex;
   gap: 12px;
   justify-content: space-between;
@@ -505,4 +505,41 @@
 }
 .br-batch-item[open] > summary svg {
   transform: rotate(180deg);
+}
+
+.daily-brief .db-extra {
+  border-top: 1px solid var(--border-light);
+}
+.daily-brief .db-alternative {
+  margin: 0 0 8px;
+}
+.daily-brief .db-plan > button,
+.daily-brief .db-comparison > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.daily-brief .db-comparison > summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin: -3px 4px 0;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.daily-brief .db-comparison[open] > summary::after {
+  transform: rotate(225deg);
+}
+.daily-brief .db-comparison {
+  padding: 4px 0;
+}
+.daily-brief .db-comparison p {
+  margin: 4px 0;
+  color: var(--text-secondary);
 }

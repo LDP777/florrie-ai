@@ -9,7 +9,7 @@ const actions = createThoughtActions({ db: supabase, candidates: readThoughtCand
 router.get('/',requireAuth,async(req,res)=>{
  res.set('Cache-Control', 'no-store');
  if (req.query.fresh === '1') getFlorrieThoughts.invalidate(req.beautician.id);
- try {res.json(await getFlorrieThoughts(req.beautician));}
+ try {res.json(await getFlorrieThoughts(req.beautician, { today: req.query.surface === 'today' }));}
  catch {res.status(503).json({error:'Could not check your priorities. Try again.'});}
 });
 router.post('/prepare', requireAuth, async (req, res) => {
