@@ -2,6 +2,25 @@
 // Dates are release dates, not commit-author dates. See docs/app-updates.md.
 export const APP_UPDATES = [
   {
+    date: '2026-12-09',
+    changes: [
+      {
+        id: 'your-week-with-florrie',
+        commits: ['4066081'],
+        title: 'See what Florrie did this week',
+        description: 'Open Your week in More to see bookings, payments and replies. Check earlier weeks or share the highlights without names or prices.',
+        to: '/week-review', linkLabel: 'See your week',
+      },
+      {
+        id: 'help-with-held-chats',
+        commits: ['4066081'],
+        title: 'Help someone book from Inbox',
+        description: 'If a booking code hasn’t arrived, tap Help book in the chat to open your diary. On everyday handovers, Mark handled clears that request without sending a reply.',
+        to: '/inbox', linkLabel: 'Open Inbox',
+      },
+    ],
+  },
+  {
     date: '2026-12-08',
     changes: [
       {

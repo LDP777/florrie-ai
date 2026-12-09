@@ -19,7 +19,7 @@ const existingDestinations = [
   '/promos', '/cancellations', '/content', '/campaigns', '/rebook', '/team', '/rota',
   '/staff-performance', '/locations', '/insights',
 ];
-const expectedDestinations = [...existingDestinations.filter(path => !['/whatsapp', '/whatsapp/templates', '/staff-performance'].includes(path)), '/connections', '/updates', '/salon', '/milestones'];
+const expectedDestinations = [...existingDestinations.filter(path => !['/whatsapp', '/whatsapp/templates', '/staff-performance'].includes(path)), '/connections', '/updates', '/salon', '/milestones', '/week-review'];
 
 test('More consolidates connections and retains the routes for existing users', () => {
   const cataloguePaths = paths(getVisibleCategories());
