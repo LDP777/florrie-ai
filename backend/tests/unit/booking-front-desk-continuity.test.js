@@ -66,7 +66,15 @@ vi.mock('stripe', () => ({ default: class {
   } } };
 } }));
 vi.mock('../../src/lib/knowledge.js', () => ({ retrieveKnowledge: async () => [], renderKnowledgeBlock: () => '', arrivalNoteFrom: () => '', writtenNotesFrom: () => '' }));
-vi.mock('../../src/lib/free-slots.js', () => ({ getFreeSlots: async () => fixture.slots, nowInSalonWall: () => new Date('2026-10-01T11:00:00Z') }));
+vi.mock('../../src/lib/free-slots.js', async importOriginal => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    getFreeSlots: (...args) => fixture.realDiary ? real.getFreeSlots(...args) : Promise.resolve(fixture.slots),
+    bookingDayStatuses: (...args) => fixture.realDiary ? real.bookingDayStatuses(...args) : Promise.resolve(['working']),
+    nowInSalonWall: (...args) => fixture.realDiary ? real.nowInSalonWall(...args) : new Date('2026-10-01T11:00:00Z'),
+  };
+});
 vi.mock('../../src/lib/schema-probe.js', () => ({ hasColumn: async () => true }));
 vi.mock('../../src/lib/inbound-budget.js', () => ({ inboundBudget: () => ({ allowed: true }) }));
 vi.mock('../../src/lib/outbound-guard.js', () => ({ clientAutonomyOverride: async () => fixture.override, guardedSend: async ({ send }) => { if (send) await send(); return { decision: 'allow', sent: true }; }, classifyTier: () => 'service' }));
@@ -108,11 +116,100 @@ beforeEach(() => {
   __setAuthorshipAvailable(true);
   fixture.db = { clients: [{ ...client }], treatments: structuredClone(treatments), messages: [], booking_conversations: [] };
   fixture.writes = []; fixture.delivered = []; fixture.confirmed = []; fixture.modelCalls = []; fixture.reads = [];
-  fixture.checkouts = null; fixture.interpretation = null; fixture.onInterpret = null;
+  fixture.realDiary = false; fixture.checkouts = null; fixture.interpretation = null; fixture.onInterpret = null;
   fixture.override = 'florrie'; fixture.intent = 'general_question';
   fixture.slots = ['14:00', '16:30', '17:30'].map(time => ({ date: '2026-10-05', time, iso: `2026-10-05T${time}:00.000Z` }));
 });
 afterEach(() => { __setAuthorshipAvailable(false); vi.useRealTimers(); });
+
+describe('a date before a treatment on Instagram', () => {
+  const salon = { ...owner, instagram_page_token: 'fixture', instagram_dm_mode: 'ai',
+    autonomy: { instagram_enquiries: true, whatsapp_enquiries: 'off' }, confidence_threshold: 0.8,
+    stripe_account_id: 'acct_salon', stripe_onboarding_complete: true,
+    working_hours: { sun: null, wed: { start: '11:00', end: '18:00' } }, booking_policy: { max_advance_days: 60 } };
+  const ask = 'Hiya, do you have any availability on the 27th xx';
+  beforeEach(() => {
+    vi.setSystemTime(new Date('2026-12-09T17:49:00Z'));
+    fixture.realDiary = true;
+    fixture.db.beauticians = [salon];
+    fixture.checkouts = [];
+    fixture.url = 'https://checkout.stripe.com/c/pay/cs_test_date';
+    fixture.override = null;
+    fixture.intent = 'availability_check';
+    fixture.db.treatments = [
+      { ...treatments[0], id: 'tint', name: 'Brow Lamination & tint' },
+      { ...treatments[0], id: 'stain', name: 'Brow Lamination & Hybrid stain', duration_minutes: 60, deposit_percent: 20, requires_patch_test: true },
+      { ...treatments[0], id: 'only-stain', name: 'Hybrid stain' },
+    ];
+  });
+  it('answers the actual date question first, remembers a service-only answer and offers January only after clarification', async () => {
+    const first = await receive(ask, salon);
+    expect(first.handled).toBe(true);
+    expect(first.response).toMatch(/not working on Sunday 27 December.*working on Wednesday 27 January.*which date/i);
+    expect(first.response).not.toMatch(/treatment|book in for|available at/i);
+    expect(fixture.db.messages.at(-1).template_name).toMatch(/^booking_date\//);
+    expect(fixture.db.ai_actions.at(-1).details.booking_step).toBe('awaiting_date');
+    vi.setSystemTime(Date.now() + 2000);
+    const service = await receive('For a brow lam and hybrid stain xx', salon);
+    expect(service.response).toMatch(/27 December.*27 January/);
+    vi.setSystemTime(Date.now() + 2000);
+    const jan = await receive('January please xx', salon);
+    expect(jan.response).toMatch(/27 January/i);
+    expect(jan.response).toMatch(/Brow Lamination & Hybrid stain/i);
+    const state = fixture.db.booking_conversations[0];
+    expect(state.step).toBe('awaiting_pick');
+    expect(state.offered.map(s => s.date)).toEqual(Array(state.offered.length).fill('2027-01-27'));
+    expect(fixture.delivered).toHaveLength(3);
+    expect(fixture.writes.some(w => w.table === 'appointments')).toBe(false);
+    expect(fixture.checkouts).toEqual([]);
+    vi.setSystemTime(Date.now() + 2000);
+    await receive('27th at 11am please xx', salon);
+    expect(fixture.db.appointments).toMatchObject([{ treatment_id: 'stain', starts_at: '2027-01-27T11:00:00.000Z', status: 'pending' }]);
+    expect(fixture.checkouts).toHaveLength(1);
+    expect(fixture.delivered.at(-1).text).toContain(fixture.url);
+  });
+  it('understands the month first and checks the day again before asking for a treatment', async () => {
+    await receive(ask, salon);
+    vi.setSystemTime(Date.now() + 2000);
+    expect((await receive('Jan xx', salon)).response).toMatch(/working on Wednesday 27 January.*what would you like to book/i);
+    vi.setSystemTime(Date.now() + 2000);
+    expect((await receive('Brow lam and hybrid stain please', salon)).response).toMatch(/27 January/);
+  });
+  it('will not attach a short month to a different or expired question', async () => {
+    await receive(ask, salon);
+    fixture.db.booking_conversations[0].expires_at = '2026-12-09T17:00:00Z';
+    vi.setSystemTime(Date.now() + 2000);
+    await receive('January', salon);
+    expect(fixture.delivered).toHaveLength(1);
+    expect(fixture.writes.some(w => w.table === 'appointments')).toBe(false);
+  });
+  it('can take the month and service together without relying on the next model label', async () => {
+    await receive(ask, salon);
+    vi.setSystemTime(Date.now() + 2000);
+    fixture.intent = 'general_question';
+    const result = await receive('January for a brow lam and hybrid stain xx', salon);
+    expect(result.response).toMatch(/27 January/);
+    expect(fixture.db.booking_conversations[0]).toMatchObject({ step: 'awaiting_pick', treatment_id: 'stain' });
+    expect(fixture.checkouts).toEqual([]);
+  });
+  it('answers a plain working-day question from the diary even when classified as general', async () => {
+    fixture.intent = 'general_question';
+    const result = await receive('Are you working on the 27th? xx', salon);
+    expect(result.response).toMatch(/not working on Sunday 27 December.*working on Wednesday 27 January/i);
+  });
+  it.each(['paused', 'owner', 'failed'])('leaves the reply alone after a %s interruption', async kind => {
+    await receive(ask, salon);
+    vi.setSystemTime(Date.now() + 2000);
+    if (kind === 'owner') fixture.db.messages.push(row('human', 'I’ll help you with that', {
+      created_at: new Date().toISOString(), direction: 'outbound', authored_by: 'human', send_status: 'sent',
+    }));
+    if (kind === 'failed') fixture.db.messages.at(-1).send_status = 'failed';
+    vi.setSystemTime(Date.now() + 2000);
+    await receive('January', kind === 'paused' ? { ...salon, client_reminder_prefs: { paused: true } } : salon);
+    expect(fixture.delivered).toHaveLength(1);
+    expect(fixture.checkouts).toEqual([]);
+  });
+});
 
 describe('the front desk finishes the treatment question it actually asked', () => {
   it('continues an actual two-choice question when the client says the second one', async () => {

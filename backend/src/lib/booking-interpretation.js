@@ -5,6 +5,14 @@ import { z } from 'zod';
 // Tie an answer to the exact menu that was sent, even across channels,
 // concurrent turns or a previous offer whose delivery failed.
 export function offerKey(state) {
+  const question = state.offered?.[0]?.booking_preferences?.dateQuestion;
+  if (question) {
+    // A date question has no selectable slots. Bind the reply to this exact
+    // question, including any treatment already supplied, across channels.
+    return 'booking_date/' + createHash('sha256')
+      .update(JSON.stringify([state.treatment_id, state.extra_treatment_ids || [], question.dates, state.expires_at && Date.parse(state.expires_at)]))
+      .digest('hex').slice(0, 32);
+  }
   const choices = (state.offered || []).map((s) => [s.date, s.time, s.iso]);
   const prefix = state.offered?.[0]?.booking_preferences?.awaitingFinish
     ? 'booking_finish/'

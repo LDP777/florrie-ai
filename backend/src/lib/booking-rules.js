@@ -488,8 +488,8 @@ const MONTH_PATTERN = Object.keys(MONTH_NUMBERS).sort((a, b) => b.length - a.len
 function calendarMentions(text) {
   const body = String(text || '').toLowerCase().replace(/([a-z])(?=\d)/g, '$1 ');
   const end = '(?=\\b|at(?=\\s*\\d))';
-  const dayMonth = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(${MONTH_PATTERN})(?:\\s+(\\d{4}))?${end}`, 'g');
-  const monthDay = new RegExp(`\\b(${MONTH_PATTERN})\\s*(\\d{1,2})(?:st|nd|rd|th)?(?:\\s+(\\d{4}))?${end}`, 'g');
+  const dayMonth = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:(?:of|in)\\s+)?(${MONTH_PATTERN})(?:\\s+(\\d{4}))?${end}`, 'g');
+  const monthDay = new RegExp(`\\b(${MONTH_PATTERN}),?\\s*(?:the\\s+)?(\\d{1,2})(?![.:]\\d|\\s*(?:am|pm)\\b)(?:st|nd|rd|th)?(?:\\s+(\\d{4}))?${end}`, 'g');
   const mentions = [];
   let remainder = body.replace(dayMonth, (raw, day, month, year) => {
     mentions.push({ day: Number(day), month: MONTH_NUMBERS[month], year: year ? Number(year) : null });
@@ -502,7 +502,62 @@ function calendarMentions(text) {
   return { mentions, remainder };
 }
 
-export function dayPreferenceFrom(text, fromWall, horizonDays = 14) {
+const namedMonth = new RegExp('\\b(' + MONTH_PATTERN + ')\\b', 'gi');
+const namedWeekday = new RegExp('\\b(' + Object.keys(DAY_WORDS).join('|') + ')\\b', 'gi');
+
+// Keep this narrow. "Are you working on my refund?" and other questions
+// that happen to mention a date must stay out of the booking conversation.
+export function isWorkingDayQuestion(message) {
+  const text = String(message || '').toLowerCase().replace(/[,.!?]/g, ' ').trim();
+  const match = /^(?:(?:hi|hiya|hey|hello)(?:\s+lovely)?\s+)?(?:are you (?:working|open)|will you be (?:working|open)|is the salon open)\s+(?:on\s+)?(.+)$/.exec(text);
+  if (!match) return false;
+  const date = match[1].replace(/\s+(?:please\s+)?x+$/, '').trim();
+  return !date.replace(namedWeekday, '').replace(namedMonth, '')
+    .replace(/\b(?:the|of|this|next|month|today|tomorrow|please|20\d\d|\d{1,2}(?:st|nd|rd|th)?)\b|\s/g, '')
+    && (!!date.match(namedWeekday) || /\b(?:today|tomorrow|\d{1,2}(?:st|nd|rd|th)?)\b/.test(date))
+    && !/^(?:the\s+)?\d{1,2}$/.test(date);
+}
+
+// A bare day can mean two different months. Keep that distinction for a
+// new enquiry, but never reinterpret the position of an existing offer.
+export function otherMonthForDay(text, date) {
+  const body = String(text || '').toLowerCase();
+  if (body.match(/\b\d{1,2}(?:st|nd|rd|th)\b/g)?.length !== 1
+      || body.match(namedMonth) || body.match(namedWeekday)
+      || /\b(?:today|tomorrow|this|next|week|month|20\d\d)\b/.test(body)) return null;
+  const next = new Date(date + 'T00:00:00Z');
+  const day = next.getUTCDate();
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  return next.getUTCDate() === day ? next.toISOString().slice(0, 10) : null;
+}
+
+// Only a named month can choose between two possible dates. In particular
+// "yes", a treatment name and a clock time never choose the later one.
+export function monthAnswer(text, dates) {
+  const body = String(text || '').toLowerCase();
+  const months = body.match(namedMonth) || [];
+  if (months.length !== 1 || /\b(?:not|except|never|can't|cannot|don't|or|20\d\d)\b/.test(body)) return null;
+  const matches = dates.filter(date => Number(date.slice(5, 7)) === MONTH_NUMBERS[months[0]] + 1);
+  if (months[0] === 'may' && /\bmay (?:i|we|you|be|have|need)\b/.test(body)) return null;
+  return matches.length === 1 ? matches[0] : null;
+}
+
+export function shortMonthAnswer(text) {
+  const body = String(text || '').toLowerCase().replace(/[,.!?]/g, ' ').trim();
+  return body.match(namedMonth)?.length === 1
+    && !/\b(?:may i|i may)\b/.test(body)
+    && !body.replace(namedMonth, '').replace(/\b(?:i|meant|mean|in|for|yes|yeah|sorry|please|pls|thanks|lovely|instead|the|one|x+)\b|\s/g, '');
+}
+
+export function withoutSingleMonth(message) {
+  const body = String(message || '').toLowerCase();
+  if (body.match(namedMonth)?.length !== 1) return '';
+  return body.replace(namedMonth, '').replace(/^[\s,!]+/, '');
+}
+
+// Successive 31sts can be 61 days apart. A fortnight silently lost dates
+// later this month and allowed an unrelated time to be offered instead.
+export function dayPreferenceFrom(text, fromWall, horizonDays = 62, contextDates = []) {
   const body = String(text || '').toLowerCase();
   if (!fromWall) return null;
   const today = new Date(Date.UTC(fromWall.getUTCFullYear(), fromWall.getUTCMonth(), fromWall.getUTCDate()));
@@ -524,13 +579,27 @@ export function dayPreferenceFrom(text, fromWall, horizonDays = 14) {
 
   // A numbered calendar date is more specific than an accompanying weekday.
   // "Wednesday the 23rd" must not also include this Wednesday the 16th.
-  for (const m of body.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)\b/g)) {
+  const ordinals = [...body.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)\b(?!\s+(?:one|option|slot|time)\b)/g)];
+  const weekdays = body.match(namedWeekday) || [];
+  const monthOffset = /\bnext month\b/.test(body) ? 1 : /\bthis month\b/.test(body) ? 0 : null;
+  for (const m of ordinals) {
     const dom = Number(m[1]);
-    if (dom < 1 || dom > 31) continue;
+    if (dom < 1 || dom > 31) return [];
+    // After "27 January at 11 or 2", "27th at 11" refers to the offer.
+    // Never let today's nearer 27th move that answer into a different month.
+    if (ordinals.length === 1 && !weekdays.length && !body.match(namedMonth) && !/\b(?:this|next|today|tomorrow)\b/.test(body)) {
+      const matching = [...new Set(contextDates.filter(date => Number(date?.slice(8)) === dom))];
+      if (matching.length) return matching.sort();
+    }
+    let found = false;
     for (let i = 0; i <= horizonDays; i++) {
       const d = new Date(today); d.setUTCDate(d.getUTCDate() + i);
-      if (d.getUTCDate() === dom) { push(d); break; }
+      if (d.getUTCDate() !== dom) continue;
+      if (monthOffset !== null && d.getUTCMonth() !== (today.getUTCMonth() + monthOffset) % 12) continue;
+      if (ordinals.length === 1 && weekdays.length === 1 && d.getUTCDay() !== DAY_WORDS[weekdays[0]]) continue;
+      push(d); found = true; break;
     }
+    if (!found) return [];
   }
   if (dates.size) return Array.from(dates).sort();
 
@@ -780,7 +849,7 @@ export function matchSlotChoice(text, offered, { fromWall = null } = {}) {
 
   let pool = list;
 
-  const days = dayPreferenceFrom(body, fromWall);
+  const days = dayPreferenceFrom(body, fromWall, undefined, list.map(s => s.date));
   if (days && !days.length) return { unclear: true, invalidDate: true };
   if (days?.length) {
     const byDay = pool.filter(s => days.includes(s.date));
@@ -908,7 +977,7 @@ export function looksLikeABookingOpening(text, treatments = []) {
   // A secondary claim about a patch test does not erase an explicit treatment
   // booking request. It never supplies evidence that the patch requirement is met.
   if (withoutPatchClaim !== body) return hasExplicitBookingRequest(withoutPatchClaim) && Boolean(matchTreatment(withoutPatchClaim, treatments)?.treatment);
-  if (hasExplicitBookingRequest(body)) return true;
+  if (hasExplicitBookingRequest(body) || isWorkingDayQuestion(body)) return true;
 
   // No booking words, but she named something on the menu: "oh and waxing".
   // matchTreatment already knows how to read her list, so the naming rule lives

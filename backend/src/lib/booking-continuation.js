@@ -1,4 +1,4 @@
-import { acceptsSingleOffer, dayPreferenceFrom, timeCandidates, hasNamedTreatmentDetail, looksLikeABookingOpening, matchTreatments } from './booking-rules.js';
+import { acceptsSingleOffer, dayPreferenceFrom, timeCandidates, hasNamedTreatmentDetail, looksLikeABookingOpening, matchTreatments, shortMonthAnswer, withoutSingleMonth } from './booking-rules.js';
 import { hasExplicitBookingRequest, isPassiveBookingInterest, declinesBookingNow } from './booking-request.js';
 import { salonWallNow, clientQuestionScenario } from './client-question.js';
 import { appointmentChangeIntent } from './appointment-message-scenario.js';
@@ -26,6 +26,10 @@ export function bookingChoiceContinuation(input) {
   if (needsOtherHandling(input.message, input.ownerName)) return null;
   const question = recentFrontDeskReply(input);
   if (question?.ai_intent !== 'booking_request') return null;
+  if (question.template_name?.startsWith('booking_date/') && (shortMonthAnswer(input.message)
+    || isTreatmentAnswer(withoutSingleMonth(input.message), input.treatments || []))) {
+    return { questionMessageId: question.id };
+  }
   if (!isShortServiceAnswer(input.message) && !positiveChoice(input.message)
     && !isTreatmentAnswer(input.message, input.treatments || [])) return null;
   return { questionMessageId: question.id };

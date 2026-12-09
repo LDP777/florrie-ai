@@ -41,7 +41,7 @@ import { patchTestEvidence, patchTestStance } from '../lib/patch-test-status.js'
 import { inboundBudget } from '../lib/inbound-budget.js';
 import { isTrainingEnquiry, renderCoursesBlock } from '../lib/training-enquiry.js';
 import { hasColumn } from '../lib/schema-probe.js';
-import { isReturningVersion, describeSlot } from '../lib/booking-rules.js';
+import { isReturningVersion, describeSlot, shortMonthAnswer, isWorkingDayQuestion } from '../lib/booking-rules.js';
 import { isPassiveBookingInterest } from '../lib/booking-request.js';
 import { invitationContinuation, treatmentBookingContinuation, bookingChoiceContinuation } from '../lib/booking-continuation.js';
 import { participationDecision, recentFrontDeskReply } from '../lib/conversation-participation.js';
@@ -323,6 +323,10 @@ export async function processInboundMessage(messageId, beautician, client, messa
       return await recordQuietMessage({ beautician, messageId, decision: earlyParticipation });
     }
 
+    const prior = context.conversationReadable && recentFrontDeskReply(participationInput);
+    if (prior?.ai_intent === INTENTS.BOOKING_REQUEST && prior.template_name?.startsWith('booking_date/')) {
+      context.expectedDateQuestion = prior.template_name;
+    }
     let screened = null;
     if (personal) {
       if (!client?.id || !authorshipAvailable() || !context.conversationReadable || !context.historyReadable ||
@@ -358,7 +362,11 @@ export async function processInboundMessage(messageId, beautician, client, messa
         return await direct(response);
       }
       // Screen mixed requests before interpreting any slot choice.
-      screened = await classifyIntent(messageContent, { ...context, screenExceptions: true }, beautician.id);
+      // A bare "January please" has meaning only after our delivered question.
+      // The engine checks the live question key again before acting.
+      screened = context.expectedDateQuestion && shortMonthAnswer(messageContent)
+        ? { intent: INTENTS.BOOKING_REQUEST, confidence: 1, extracted: {}, participation: { decision: 'service', evidence: messageContent } }
+        : await classifyIntent(messageContent, { ...context, screenExceptions: true }, beautician.id);
       if (screened.participation?.decision === 'social') {
         const social = participationDecision({ ...participationInput, classification: screened });
         if (social.action === 'quiet') return await recordQuietMessage({ beautician, messageId, decision: social });
@@ -432,7 +440,6 @@ export async function processInboundMessage(messageId, beautician, client, messa
     const linkIntent = personal && ['cancellation','reschedule'].includes(screened?.intent) ? screened.intent : null;
     let changeIntent = linkIntent || (questionScenario?.kind === 'training_enquiry' ? null : appointmentChangeIntent(messageContent));
     const autonomyOverride = await clientAutonomyOverride(beautician.id, client?.id, client);
-    const prior = context.conversationReadable && recentFrontDeskReply(participationInput);
     const awaitingFinish = prior?.template_name?.startsWith('booking_finish/');
     if (
       prior?.ai_intent === INTENTS.BOOKING_REQUEST &&
@@ -494,6 +501,9 @@ export async function processInboundMessage(messageId, beautician, client, messa
         : (context.bookingContinuation || bookingChoice || context.invitation)
           ? { intent: INTENTS.BOOKING_REQUEST, confidence: 1, extracted: {} }
         : screened || await classifyIntent(messageContent, context, beautician.id);
+    if (!questionScenario && classification.intent === INTENTS.GENERAL_QUESTION && isWorkingDayQuestion(messageContent)) {
+      classification.intent = INTENTS.AVAILABILITY_CHECK;
+    }
     let appointmentPlan = null;
     if (linkIntent && changeIntent) {
       // Refresh after classification. The general diary context stops at 90 days.
@@ -2567,7 +2577,7 @@ async function sendResponse(beautician, client, responseText, classification, me
     const sent = await sendTrackedInstagram({
       db: supabase, send: sendInstagramDM, owner: beautician, client, body: responseText,
       fields: { ai_confidence: 1, ...(offerKey ? { template_name: offerKey } : {}),
-        ...(['awaiting_treatment','awaiting_pick'].includes(bookingStep) ? { ai_intent: INTENTS.BOOKING_REQUEST } : {}) },
+        ...(['awaiting_treatment','awaiting_date','awaiting_pick'].includes(bookingStep) ? { ai_intent: INTENTS.BOOKING_REQUEST } : {}) },
       canSend: async () => !(await changedReplyTurn({ beautician, client, messageId, channel: inboundChannel, turn })),
     });
     if (!sent) classification.sendHold = 'delivery_unverified';
@@ -2622,7 +2632,7 @@ async function sendResponse(beautician, client, responseText, classification, me
       ai_confidence: 1.0,
       // Provenance for short booking answers: never copy a model's intent here.
       // Only a delivered question produced by the booking state machine qualifies.
-      ...(['awaiting_treatment', 'awaiting_pick'].includes(bookingStep) ? { ai_intent: INTENTS.BOOKING_REQUEST } : {}),
+      ...(['awaiting_treatment', 'awaiting_date', 'awaiting_pick'].includes(bookingStep) ? { ai_intent: INTENTS.BOOKING_REQUEST } : {}),
       // Florrie's sentences, start to finish. This row must never come back as
       // training data for Florrie: see migration 20260805.
       ...authorship(AUTHOR.AI),
@@ -2695,6 +2705,7 @@ async function logAiAction(beauticianId, clientId, messageId, classification, re
     review_thanks: `Thanked a client for their feedback`
   };
   const bookingSummary = {
+    awaiting_date: 'Checked working days and asked which date suits the client',
     awaiting_treatment: 'Asked which treatment the client wants',
     awaiting_pick: 'Offered appointment times for the client to choose',
   }[result.bookingStep];

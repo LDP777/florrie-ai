@@ -47,6 +47,7 @@ vi.mock('../../src/config.js', () => ({ supabase: { from: builder } }));
 vi.mock('stripe', () => ({ default: class { constructor() { this.checkout = { sessions: { create: async () => { throw new Error('No payment session expected'); } } }; } } }));
 vi.mock('../../src/lib/schema-probe.js', () => ({ hasColumn: async () => true }));
 vi.mock('../../src/lib/free-slots.js', () => ({
+  bookingDayStatuses: async () => ['working'],
   nowInSalonWall: () => new Date('2026-10-01T11:00:00Z'),
   getFreeSlots: async (owner, options) => {
     fixture.slotReads.push({ owner, ...options });

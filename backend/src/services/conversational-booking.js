@@ -32,7 +32,7 @@ import { supabase } from '../config.js';
 import logger from '../lib/logger.js';
 import * as Sentry from '@sentry/node';
 import { offerKey, slotFacts } from '../lib/booking-interpretation.js';
-import { getFreeSlots, nowInSalonWall } from '../lib/free-slots.js';
+import { bookingDayStatuses, getFreeSlots, nowInSalonWall } from '../lib/free-slots.js';
 import { safeReply, HOLDING_REPLY } from '../lib/reply-claims-guard.js';
 import { totalApplicationFee } from '../lib/platform-fees.js';
 import { apiPublicBase } from '../lib/public-url.js';
@@ -45,7 +45,7 @@ import { bookingPreferencesFrom, bookingPreferencesFromState, withBookingPrefere
 import { asksAboutAvailableTime, isPassiveBookingInterest, declinesBookingNow } from '../lib/booking-request.js';
 import {
   combineTreatments, resolveDepositCents, formatWallTime, describeSlot,
-  matchTreatments, dayPreferenceFrom, chooseOffers, matchSlotChoice, timeCandidates,
+  matchTreatments, monthAnswer, chooseOffers, matchSlotChoice, timeCandidates,
   isLive, looksLikeRejection,
   looksLikeABookingOpening, patchTestLine,
 } from '../lib/booking-rules.js';
@@ -184,8 +184,7 @@ function agreesWithOnly(message, offeredTreatments) {
 }
 
 /** Does this answer pick one of the offered candidates by position? */
-function picksByPosition(message, offeredTreatments) {
-  const list = Array.isArray(offeredTreatments) ? offeredTreatments.filter(c => c && c.treatment_id) : [];
+function picksByPosition(message, list) {
   if (list.length < 2) return null;
   for (const [re, i] of ORDINAL) if (re.test(String(message || '')) && list[i]) return list[i];
   return null;
@@ -265,7 +264,8 @@ async function saveState(beauticianId, clientId, patch) {
     logger.error({ err: error, beauticianId, clientId }, 'booking_conversations write failed');
     return false;
   }
-  return row.step === 'awaiting_pick' && row.offered.length ? offerKey(row) : true;
+  const hasQuestionKey = (row.step === 'awaiting_pick' && row.offered.length) || bookingPreferencesFromState(row).dateQuestion;
+  return hasQuestionKey ? offerKey(row) : true;
 }
 
 async function clearState(beauticianId, clientId) {
@@ -391,6 +391,9 @@ export async function advanceBookingConversation({ beautician, client: inbound, 
   if (client.blocked_at) return null;
 
   const state = await loadState(beautician.id, client.id);
+  if (context?.expectedDateQuestion && (state?.step !== 'awaiting_treatment' || offerKey(state) !== context.expectedDateQuestion)) {
+    return handOver(HOLDING_REPLY);
+  }
   if (context?.expectedOffer && (state?.step !== 'awaiting_pick' || offerKey(state) !== context.expectedOffer)) {
     return handOver(HOLDING_REPLY);
   }
@@ -484,6 +487,10 @@ export async function advanceBookingConversation({ beautician, client: inbound, 
       return await handlePick({ beautician, client, message, state, context, salonNow });
     }
     if (state?.step === 'awaiting_treatment') {
+      if (bookingPreferencesFromState(state).dateQuestion) {
+        if (context?.bookingChannel && !context.expectedDateQuestion) return handOver(HOLDING_REPLY);
+        return await handleDateAnswer({ beautician, client, message, state, context, salonNow });
+      }
       return await handleTreatmentAnswer({ beautician, client, message, state, context, salonNow });
     }
     return await handleOpening({ beautician, client, message, classification, context, salonNow });
@@ -514,6 +521,112 @@ function bookableTreatments(context) {
   return (context?.treatments || []).filter(t => t && t.name);
 }
 
+const dayLabel = date => new Date(date + 'T12:00:00Z').toLocaleDateString('en-GB', {
+  weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC',
+});
+
+// Store a date question in the existing pre-offer step. There are deliberately
+// no selectable times or menu choices. A month reply can only start a fresh
+// diary check, even if the original request contained an exact time.
+async function askDate({ beautician, client, set, preferences, dates, reply, candidates = [], choosingMonth = false, askedCount = 1 }) {
+  if (set?.extras.length && !(await canRememberExtras())) return handOver(HOLDING_REPLY);
+  const constraints = { ...preferences, dateQuestion: { dates, choosingMonth, candidates: candidates.map(t => t.id) } };
+  delete constraints.dates;
+  delete constraints.otherMonth;
+  const key = await saveState(beautician.id, client.id, {
+    step: 'awaiting_treatment', treatment_id: set?.primary.id || null,
+    extra_treatment_ids: set?.extras.map(t => t.id) || [],
+    offered: withBookingPreferences([{}], constraints), asked_count: askedCount,
+    appointment_id: null, checkout_url: null,
+  });
+  if (!key) return handOver(HOLDING_REPLY);
+  const text = guarded(reply + (beautician.shortBookingReplies ? ' xx' : ''), { context: { stage: 'ask_date' } });
+  return text === HOLDING_REPLY ? handOver(text) : speak(text, { step: 'awaiting_date', key });
+}
+
+async function checkRequestedDay({ beautician, client, preferences, salonNow, set, noFit = false, candidates, treatments }) {
+  if (preferences.invitation || preferences.artistOffer || !preferences.dates) return null;
+  if (!preferences.dates.length) return handOver(HOLDING_REPLY);
+  if (preferences.dates.length !== 1) return null;
+  const today = Date.parse(salonNow.toISOString().slice(0, 10));
+  const limit = Number(beautician.booking_policy?.max_advance_days) || 366;
+  const inWindow = date => Date.parse(date) >= today && Date.parse(date) <= today + limit * 86400000;
+  const [first] = preferences.dates;
+  if (!inWindow(first)) {
+    if (Date.parse(first) < today || !(Number(beautician.booking_policy?.max_advance_days) > 0)) return handOver(HOLDING_REPLY);
+    return askDate({ beautician, client, set, preferences, dates: [first], candidates,
+      reply: dayLabel(first) + ' is outside my booking window. Is there an earlier date that suits you?' });
+  }
+  const dates = [first];
+  if (preferences.otherMonth && inWindow(preferences.otherMonth)) dates.push(preferences.otherMonth);
+  const lead = Math.max(1, Number(beautician.booking_policy?.min_booking_hours) || 0);
+  const earliest = new Date(salonNow.getTime() + lead * 3600000);
+  // A spare five minutes is no use when even the shortest service takes 30.
+  const menu = candidates?.length ? candidates : treatments;
+  const duration = set ? combineTreatments(set.all).totalMinutes || 60
+    : Math.min(...menu.map(t => combineTreatments([t]).totalMinutes || 60));
+  const statuses = await bookingDayStatuses(beautician.id, beautician.working_hours, dates, earliest, duration);
+  const label = dayLabel(first);
+  let reply;
+  if (dates.length === 2) {
+    const other = dayLabel(dates[1]);
+    const statements = {
+      off: day => 'I’m not working on ' + day,
+      unavailable: day => 'I can’t take a booking on ' + day,
+      working: day => 'I’m working on ' + day,
+    };
+    if (statuses[0] === statuses[1]) {
+      reply = statements[statuses[0]](label + (statuses[0] === 'working' ? ' and ' : ' or ') + other) + '.';
+    } else {
+      reply = statements[statuses[0]](label) + ', but ' + statements[statuses[1]](other) + '.';
+    }
+    reply += statuses.includes('working') ? ' Which date did you mean?' : ' What other day would suit you?';
+  } else {
+    if (statuses[0] === 'working' && !noFit) return null;
+    const reason = statuses[0] === 'off' ? 'I’m not working on '
+      : noFit ? 'I can’t fit that in on ' : 'I can’t take a booking on ';
+    reply = reason + label + '. What other day would suit you?';
+  }
+  return askDate({ beautician, client, set, preferences, dates, reply, candidates,
+    choosingMonth: dates.length === 2 && statuses.includes('working') });
+}
+
+async function handleDateAnswer({ beautician, client, message, state, context, salonNow }) {
+  const { dateQuestion, ...previous } = bookingPreferencesFromState(state);
+  const { dates, choosingMonth, candidates = [] } = dateQuestion;
+  const treatments = bookableTreatments(context);
+  const remembered = setFromState(state, treatments);
+  if (state.treatment_id && (!remembered || remembered.extras.length !== (state.extra_treatment_ids || []).length)) return handOver(HOLDING_REPLY);
+  let match = matchTreatments(message, treatments);
+  if (!match.treatment && !match.ambiguous && candidates.length) {
+    const options = treatments.filter(t => candidates.includes(t.id));
+    if (options.length) match = { ambiguous: true, candidates: options };
+  }
+  const set = match.treatment ? bookingSet(match.treatment, match.extras) : match.ambiguous ? null : remembered;
+  const preferences = bookingPreferencesFrom(message, salonNow, previous);
+  const position = choosingMonth ? picksByPosition(message, dates) : null;
+  const chosen = position || monthAnswer(message, dates);
+  if (position || (chosen && !preferences.dates)) {
+    preferences.dates = [chosen];
+    delete preferences.otherMonth;
+    delete preferences.fromDate; delete preferences.toDate;
+  }
+  const flexible = /\b(?:any day|any date|whenever)\b/i.test(message);
+  if (!preferences.dates && !preferences.fromDate && !flexible) {
+    if (state.asked_count >= 2) return handOver(HOLDING_REPLY);
+    const reply = choosingMonth
+      ? 'Did you mean ' + dates.map(dayLabel).join(' or ') + '?'
+      : 'What other date would suit you?';
+    return askDate({ beautician, client, set, preferences, dates, reply, choosingMonth,
+      candidates: match.ambiguous ? match.candidates : [], askedCount: 2 });
+  }
+  if (set) {
+    if (set.extras.length && !(await canRememberExtras())) return handOver(HOLDING_REPLY);
+    return offerSlots({ beautician, client, message: '', set, context, salonNow, preferences });
+  }
+  return askWhichTreatment({ beautician, client, match, treatments, askedCount: 1, first: true, salonNow, preferences });
+}
+
 async function handleOpening({ beautician, client, message, classification, context, salonNow }) {
   const treatments = bookableTreatments(context);
   if (!treatments.length) return null; // nothing to book, leave it to the normal reply
@@ -527,13 +640,13 @@ async function handleOpening({ beautician, client, message, classification, cont
   if (match.treatment) {
     return await startFor({ beautician, client, message, match, context, salonNow, askedCount: 0,
       preferences, acceptRequestedSlot: !continuation && classification?.intent === 'booking_request'
+        && !/\b(?:availability|are you (?:free|available|working|open)|any (?:spaces?|slots?|appointments?))\b/i.test(message)
         && !asksAboutAvailableTime(message, { namedTreatment: true }) });
   }
 
-  // Availability depends on the treatment duration. Remember this question so
-  // the treatment answer can continue the same request without a generic reply.
+  // Check the day first. Only a working day with room needs a duration.
   return await askWhichTreatment({ beautician, client, match, treatments, askedCount: 1, first: true,
-    preferences: bookingPreferencesFrom(message, salonNow, preferences) });
+    salonNow, preferences: bookingPreferencesFrom(message, salonNow, preferences) });
 }
 
 /**
@@ -544,10 +657,17 @@ async function handleOpening({ beautician, client, message, classification, cont
  * The candidates are kept in the state so "yes" and "the second one" can be
  * read as answers next time round.
  */
-async function askWhichTreatment({ beautician, client, match, treatments, askedCount, first, preferences = {} }) {
+async function askWhichTreatment({ beautician, client, match, treatments, askedCount, first, preferences = {}, salonNow }) {
   if (!treatments.length) return handOver(HOLDING_REPLY);
+  if (salonNow) {
+    const question = await checkRequestedDay({ beautician, client, preferences, salonNow, treatments, candidates: match.ambiguous ? match.candidates : [] });
+    if (question) return question;
+  }
   const options = (match.ambiguous ? match.candidates : treatments).slice(0, 5);
-  const offered = withBookingPreferences(options.map(t => ({ treatment_id: t.id, name: t.name })), preferences);
+  const workingDay = !match.ambiguous && preferences.dates?.length === 1 && !preferences.invitation && !preferences.artistOffer;
+  // A date question names no menu items. “The 2nd” cannot select a hidden
+  // treatment just because it happens to be second on the salon menu.
+  const offered = withBookingPreferences(workingDay ? [{}] : options.map(t => ({ treatment_id: t.id, name: t.name })), preferences);
   const saved = await saveState(beautician.id, client.id, { step: 'awaiting_treatment', treatment_id: null, offered, asked_count: askedCount });
   if (!saved) return handOver(HOLDING_REPLY);
 
@@ -574,6 +694,9 @@ async function askWhichTreatment({ beautician, client, match, treatments, askedC
     reply = match.ambiguous && options.length <= 3
       ? 'Did you want ' + joinWithOr(options.map(t => t.name)) + '? xx'
       : (first ? 'Hey lovely, what would you like to book in for? xx' : 'Which treatment did you have in mind? xx');
+  }
+  if (workingDay) {
+    reply = 'I’m working on ' + dayLabel(preferences.dates[0]) + '. What would you like to book?' + (beautician.shortBookingReplies ? ' xx' : '');
   }
   // Guarded with an EMPTY allow-list. Nothing here has been verified against
   // the diary yet, so this reply is allowed to name no time whatsoever, and a
@@ -613,7 +736,7 @@ async function handleTreatmentAnswer({ beautician, client, message, state, conte
   }
 
   // "The second one", when she named nothing.
-  const positional = fromList(picksByPosition(message, state.offered));
+  const positional = fromList(picksByPosition(message, (state.offered || []).filter(c => c?.treatment_id)));
   if (positional) {
     return await startFor({ beautician, client, message, match: { treatment: positional, extras: [] }, context, salonNow, askedCount: state.asked_count || 0, preferences });
   }
@@ -626,7 +749,7 @@ async function handleTreatmentAnswer({ beautician, client, message, state, conte
   }
 
   return await askWhichTreatment({ beautician, client, match, treatments, askedCount: (state.asked_count || 0) + 1, first: false,
-    preferences: bookingPreferencesFrom(message, salonNow, preferences) });
+    salonNow, preferences: bookingPreferencesFrom(message, salonNow, preferences) });
 }
 
 // ---------------------------------------------------------------------------
@@ -764,6 +887,10 @@ async function offerSlots({ beautician, client, message, set, context, salonNow,
     const answer = diaryReleaseAnswer({ message, beautician });
     if (answer) { await clearState(beautician.id, client.id); return speak(answer.reply); }
   }
+  if (preferences.otherMonth) {
+    const question = await checkRequestedDay({ beautician, client, preferences, salonNow, set });
+    if (question) return question;
+  }
   const slots = await freeSlotsFor({
     beautician, set, salonNow,
     extraLeadHours: patchTest ? PATCH_TEST_LEAD_HOURS : 0,
@@ -772,6 +899,8 @@ async function offerSlots({ beautician, client, message, set, context, salonNow,
 
   if (!slots.length) {
     if (preferences.invitation || preferences.artistOffer) return askAnotherDay(beautician, client, set);
+    const question = await checkRequestedDay({ beautician, client, preferences, salonNow, set, noFit: true });
+    if (question) return question;
     await clearState(beautician.id, client.id);
     // True, and checked: the lookup succeeded and came back empty. A FAILED
     // lookup throws and never reaches this line.
@@ -794,7 +923,7 @@ async function offerSlots({ beautician, client, message, set, context, salonNow,
     ? matchSlotChoice(message, scoped, { fromWall: salonNow }) : null;
   // A complete booking request can arrive after an earlier offer expired.
   // Recheck the exact date/time and apply the normal form/payment gates once.
-  if (acceptRequestedSlot && !preferences.afterTime && !preferences.beforeTime && wanted?.length === 1 && requestedTimes.length === 1 && requested?.slot) {
+  if (acceptRequestedSlot && !preferences.otherMonth && !preferences.afterTime && !preferences.beforeTime && wanted?.length === 1 && requestedTimes.length === 1 && requested?.slot) {
     return holdAndCharge({ beautician, client, set, slot: requested.slot, state: null, context, salonNow });
   }
   const offers = requested?.slot ? [requested.slot] : chooseOffers(scoped, { max: 3 }).offers;

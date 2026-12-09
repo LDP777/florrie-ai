@@ -1,4 +1,4 @@
-import { dayPreferenceFrom, timeCandidates } from './booking-rules.js';
+import { dayPreferenceFrom, otherMonthForDay, timeCandidates } from './booking-rules.js';
 
 const day = date => date.toISOString().slice(0, 10);
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
@@ -38,7 +38,15 @@ export function bookingPreferencesFrom(message, fromWall, previous = {}) {
   // "Not this weekend" excludes a range. Reuse the existing uncertain-date
   // path so we ask for a date instead of offering the very weekend ruled out.
   const excludesWeekend = /\b(?:not|except|excluding|can't(?: do| make)?|cannot(?: do| make)?|unavailable) (?:on )?(?:this|next) weekend\b/.test(text);
-  const dates = excludesWeekend ? [] : dayPreferenceFrom(text, fromWall);
+  let dates = excludesWeekend ? [] : dayPreferenceFrom(text, fromWall, undefined, previous.dates || []);
+  // "Anything in January?" followed by "the 27th" already supplies a month.
+  // Resolve inside that month even if an earlier 27th is closer to today.
+  if (dates?.length === 1 && previous.fromDate && previous.toDate
+      && previous.fromDate.slice(0, 7) === previous.toDate.slice(0, 7)
+      && /^\s*(?:(?:on|for)\s+)?(?:the\s+)?\d{1,2}(?:st|nd|rd|th)(?:\s+(?:please|x+))*[?!.]*$/.test(text)) {
+    const candidate = previous.fromDate.slice(0, 7) + dates[0].slice(7);
+    dates = candidate >= previous.fromDate && candidate <= previous.toDate ? [candidate] : [];
+  }
   const group = dayGroup(text, dates, previous.dayGroup);
   if (group) {
     if (!dates && prefs.dates?.some(date => slotDayGroup(date) !== group)) delete prefs.dates;
@@ -46,6 +54,9 @@ export function bookingPreferencesFrom(message, fromWall, previous = {}) {
   } else delete prefs.dayGroup;
   if (dates) {
     prefs.dates = dates;
+    delete prefs.otherMonth;
+    const other = dates.length === 1 && otherMonthForDay(text, dates[0]);
+    if (other && !previous.dates && !previous.fromDate && !previous.toDate) prefs.otherMonth = other;
     delete prefs.fromDate; delete prefs.toDate;
   } else {
     let range;
@@ -73,6 +84,7 @@ export function bookingPreferencesFrom(message, fromWall, previous = {}) {
     }
   }
 
+  if (!prefs.dates) delete prefs.otherMonth;
   const flexible = /\b(?:any time|anytime)\b/.test(text);
   if (flexible) clearHours(prefs);
   const lower = clocksAfter(text, 'after|from|no earlier than');

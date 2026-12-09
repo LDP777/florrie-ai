@@ -24,7 +24,7 @@ import { totalApplicationFee } from '../../src/lib/platform-fees.js';
 // ---------------------------------------------------------------------------
 
 const db = {
-  clients: [], booking_conversations: [], appointments: [], hours_exceptions: [],
+  clients: [], booking_conversations: [], appointments: [], hours_exceptions: [], date_working_hours: [],
   consultation_responses: [], patch_tests: [], ai_actions: [], treatments: [],
 };
 // Errors a test wants a given table to return instead of rows.
@@ -88,7 +88,7 @@ function makeBuilder(table) {
 
     let out = matching();
     if (sort) out = out.slice().sort((a, b) => (sort.asc ? 1 : -1) * compare(a[sort.col], b[sort.col]));
-    return { data: out, error: null };
+    return { data: out, count: out.length, error: null };
   };
 
   const b = {
@@ -266,6 +266,130 @@ describe('step 1 and 2: working out what she wants', () => {
     expect(result.step).toBe('awaiting_treatment');
     expect(state().step).toBe('awaiting_treatment');
     expect(db.appointments).toEqual([]);
+  });
+});
+
+describe('checking the day before asking for a service', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-09T17:49:00Z'));
+  });
+  const block = over => db.hours_exceptions.push({ beautician_id: 'b1', date: '2026-12-23', ...over });
+  const extra = () => db.date_working_hours.push({ beautician_id: 'b1', date: '2026-12-27', start_time: '12:00', end_time: '15:00' });
+  it('answers an explicit day off directly and reuses the service on another date', async () => {
+    const answer = await say('Can I book a lash lift on the 27th of December at 2pm?');
+    expect(answer.reply).toMatch(/not working on Sunday 27 December/i);
+    expect(answer.reply).not.toMatch(/January|treatment|held|deposit/i);
+    expect(answer.allowedTimes).toEqual([]);
+    expect(held()).toEqual([]);
+    const next = await say('Wednesday 30 December please');
+    expect(next.step).toBe('awaiting_pick');
+    expect(state().treatment_id).toBe('t_lift');
+    expect(state().offered).toMatchObject([{ date: '2026-12-30', time: '14:00' }]);
+    expect(held()).toEqual([]);
+  });
+  it('honours a one-off Sunday opening before asking what to book', async () => {
+    extra();
+    const answer = await say('Any availability on December the 27th?');
+    expect(answer.step).toBe('awaiting_treatment');
+    expect(answer.reply).toContain('Sunday 27 December');
+    expect((await say('Lash lift please')).step).toBe('awaiting_pick');
+    expect(state().offered.every(s => s.date === '2026-12-27' && s.time >= '12:00' && s.time <= '14:15')).toBe(true);
+  });
+  it('does not ask which month again when the client already specified it', async () => {
+    await say('Any availability in January?');
+    const result = await say('The 27th please');
+    expect(result.reply).toContain('Wednesday 27 January');
+    expect(result.reply).not.toContain('December');
+  });
+  it('offers a requested time for an availability question even if classified as a booking', async () => {
+    const result = await say('Any availability for a lash lift on 27 January at 2pm?');
+    expect(result.step).toBe('awaiting_pick');
+    expect(state().offered).toMatchObject([{ date: '2027-01-27', time: '14:00' }]);
+    expect(held()).toEqual([]);
+    expect(stripeCalls.sessions).toEqual([]);
+  });
+  it('respects a holiday spanning several dates even over special hours and never gives a private reason', async () => {
+    extra();
+    block({ end_date: '2026-12-30', type: 'closed', note: 'private details' });
+    const answer = await say('Any availability on 27 December?');
+    expect(answer.reply).toMatch(/not working on Sunday 27 December/);
+    expect(answer.reply).not.toMatch(/private|holiday|treatment|January/);
+  });
+  it('keeps a partially blocked day bookable, ignores other salons and only offers times outside the block', async () => {
+    block({ type: 'personal', start_time: '09:00', end_time: '13:00' });
+    block({ type: 'closed', beautician_id: 'other-salon' });
+    expect((await say('Any availability on 23 December?')).step).toBe('awaiting_treatment');
+    expect((await say('Brow lamination')).step).toBe('awaiting_pick');
+    expect(state().offered.every(s => s.date === '2026-12-23' && s.time >= '13:00')).toBe(true);
+  });
+  it.each(['appointments', 'blocks'])('distinguishes a day with no room (%s) from a day off', async kind => {
+    if (kind === 'appointments') db.appointments.push({ beautician_id: 'b1', status: 'confirmed',
+      starts_at: '2026-12-23T09:00:00.000Z', ends_at: '2026-12-23T20:00:00.000Z' });
+    else {
+      block({ type: 'personal', start_time: '09:00', end_time: '14:00' });
+      block({ type: 'personal', start_time: '14:00', end_time: '20:00' });
+    }
+    const answer = await say('Any availability on 23 December?');
+    expect(answer.step).toBe('awaiting_date');
+    expect(answer.reply).toMatch(/can’t take a booking on Wednesday 23 December/i);
+    expect(answer.reply).not.toMatch(/not working|treatment|day off/i);
+  });
+  it('rechecks special hours when a client chooses the later month', async () => {
+    await say('Any availability on the 27th?');
+    block({ date: '2027-01-27', type: 'closed' });
+    const reply = await say('January please');
+    expect(reply.reply).toMatch(/not working on Wednesday 27 January/);
+    expect(reply.allowedTimes).toEqual([]);
+  });
+  it('does not ask for a treatment when only five minutes remain', async () => {
+    block({ type: 'personal', start_time: '09:05', end_time: '20:00' });
+    const result = await say('Any availability on 23 December?');
+    expect(result.step).toBe('awaiting_date');
+    expect(result.reply).not.toMatch(/not working|treatment/i);
+  });
+  it('explains the booking window without guessing whether a later day is off', async () => {
+    const reply = await advanceBookingConversation({ beautician: { ...BEAUTICIAN, booking_policy: { max_advance_days: 10 } },
+      client: CLIENT, message: 'Any availability on 27 December?', classification: { intent: 'availability_check' }, context: ctx() });
+    expect(reply.reply).toMatch(/outside my booking window/);
+    expect(reply.reply).not.toMatch(/not working|treatment/i);
+  });
+  it('keeps the time preference but never reserves on an ambiguous date or a month answer', async () => {
+    const result = await say('Can I book a lash lift on the 27th at 2pm?');
+    expect(result.step).toBe('awaiting_date');
+    expect((await say('The second one please')).step).toBe('awaiting_pick');
+    expect(state().offered).toMatchObject([{ date: '2027-01-27', time: '14:00' }]);
+    expect(held()).toEqual([]);
+    expect(stripeCalls.sessions).toEqual([]);
+  });
+  it('asks for a different date when the client meant the closed month', async () => {
+    await say('Any availability on the 27th?');
+    const result = await say('December for a lash lift please');
+    expect(result.reply).toMatch(/not working on Sunday 27 December.*other day/i);
+    expect(result.reply).not.toMatch(/January|treatment/i);
+    expect((await say('30 December please')).step).toBe('awaiting_pick');
+    expect(state().treatment_id).toBe('t_lift');
+    expect(state().offered.every(s => s.date === '2026-12-30')).toBe(true);
+  });
+  it('does not infer a month from yes, or invite a choice between two days off', async () => {
+    block({ date: '2027-01-27', type: 'closed' });
+    const result = await say('Any availability on the 27th?');
+    expect(result.reply).toMatch(/not working.*27 December.*27 January.*other day/i);
+    expect((await say('yes')).reply).not.toMatch(/did you mean|I’ve got/i);
+    expect(held()).toEqual([]);
+  });
+  it('does not advertise the following month beyond the booking window', async () => {
+    const reply = await advanceBookingConversation({ beautician: { ...BEAUTICIAN, booking_policy: { max_advance_days: 21 } },
+      client: CLIENT, message: 'Any availability on the 27th?', classification: { intent: 'availability_check' }, context: ctx() });
+    expect(reply.reply).toContain('27 December');
+    expect(reply.reply).not.toContain('January');
+  });
+  it.each(['hours_exceptions', 'date_working_hours', 'appointments', 'booking_conversations'])('hands over safely if %s cannot be read or saved', async table => {
+    failing.set(table, { message: 'unavailable' });
+    const answer = await say('Any availability on the 27th?');
+    expect(answer.handOver).toBe(true);
+    expect(answer.reply).not.toMatch(/working|fully booked|December|January|treatment/i);
+    expect(held()).toEqual([]);
   });
 });
 

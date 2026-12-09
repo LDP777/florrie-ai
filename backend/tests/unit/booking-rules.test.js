@@ -203,6 +203,18 @@ describe('matchTreatment', () => {
 });
 
 describe('dayPreferenceFrom', () => {
+  it('resolves later ordinals in the salon calendar, including short months and year boundaries', () => {
+    const now = new Date('2026-12-09T17:49:00Z');
+    expect(dayPreferenceFrom('on the 27th xx', now)).toEqual(['2026-12-27']);
+    expect(dayPreferenceFrom('Wednesday the 27th', now)).toEqual(['2027-01-27']);
+    expect(dayPreferenceFrom('the 27th next month', now)).toEqual(['2027-01-27']);
+    expect(dayPreferenceFrom('the 27th in January', now)).toEqual(['2027-01-27']);
+    expect(dayPreferenceFrom('January, 27th', now)).toEqual(['2027-01-27']);
+    expect(dayPreferenceFrom('January 4.30pm', now)).toBeNull();
+    expect(dayPreferenceFrom('the 31st', new Date('2027-02-01T09:00Z'))).toEqual(['2027-03-31']);
+    expect(dayPreferenceFrom('the 31st this month', new Date('2027-02-01T09:00Z'))).toEqual([]);
+    expect(dayPreferenceFrom('the 2nd one', now)).toBeNull();
+  });
   it('reads a weekday as the next one, today included', () => {
     // FRI is itself a Friday.
     expect(dayPreferenceFrom('any chance friday?', FRI)).toEqual(['2026-08-07']);

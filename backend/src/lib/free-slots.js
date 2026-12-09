@@ -186,7 +186,32 @@ export function excludedAppointmentIds(ids) {
  *        a client rescheduling 1pm to 1.30pm is blocked by her own booking.
  * @returns {Promise<Array<{iso: string, date: string, time: string}>>}
  */
-export async function getFreeSlots(beauticianId, {
+export async function getFreeSlots(beauticianId, options = {}) {
+  return scanFreeSlots(beauticianId, options);
+}
+
+// Answer a question about working days before a treatment is known. A gap
+// only means it is worth asking about duration. It is never a slot offer.
+export async function bookingDayStatuses(beauticianId, workingHours, dates, earliestWall, durationMinutes) {
+  const wall = date => new Date(date + 'T00:00:00Z');
+  const blocks = await loadBlocks(beauticianId, wall(dates[0]), wall(dates.at(-1)), { requireComplete: true });
+  return Promise.all(dates.map(async date => {
+    const fromWall = wall(date);
+    if (blocks.closedDays.has(date)) return 'off';
+    if (!wallDayHours(workingHours, fromWall, blocks.dateHours)) {
+      // An unread or unconfigured working week is no evidence of a day off.
+      if (!Object.keys(workingHours || {}).length) throw new Error('Working week unavailable');
+      return 'off';
+    }
+    const gaps = await scanFreeSlots(beauticianId, {
+      workingHours, fromWall, days: 1, durationMinutes, maxSlots: 1,
+      leadHours: Math.max(0, (earliestWall - fromWall) / 3600000),
+    }, blocks);
+    return gaps.length ? 'working' : 'unavailable';
+  }));
+}
+
+async function scanFreeSlots(beauticianId, {
   workingHours,
   timezone = 'Europe/London',
   durationMinutes = 60,
@@ -196,7 +221,7 @@ export async function getFreeSlots(beauticianId, {
   maxSlots = 200,
   acceptSlot = null,
   excludeAppointmentIds = null,
-} = {}) {
+}, checkedBlocks = null) {
   if (!beauticianId) return [];
 
   const hours = workingHours || {};
@@ -209,9 +234,9 @@ export async function getFreeSlots(beauticianId, {
 
   const excluded = excludedAppointmentIds(excludeAppointmentIds);
 
-  const { data: existing, error: busyError } = await supabase
+  const { data: existing, error: busyError, count } = await supabase
     .from('appointments')
-    .select('id, starts_at, ends_at')
+    .select('id, starts_at, ends_at', checkedBlocks ? { count: 'exact' } : undefined)
     .eq('beautician_id', beauticianId)
     .not('status', 'in', FREE_SLOT_IGNORED_STATUSES)
     .gte('starts_at', busyFrom.toISOString())
@@ -225,6 +250,9 @@ export async function getFreeSlots(beauticianId, {
   // already sitting in the chair for. A thrown error becomes "let me check my
   // book and come back to you", which is always safe.
   if (busyError) throw new Error(`appointments lookup failed: ${busyError.message}`);
+  if (checkedBlocks && (!Array.isArray(existing) || count !== existing.length)) {
+    throw new Error('appointments lookup incomplete');
+  }
 
   // The exclusion is applied HERE, in JS, rather than as another PostgREST
   // filter: one place, one meaning, and it cannot be silently dropped by a
@@ -234,7 +262,7 @@ export async function getFreeSlots(beauticianId, {
     .filter(a => !excluded.has(String(a.id)))
     .map(a => ({ start: new Date(a.starts_at), end: new Date(a.ends_at) }));
 
-  const blocks = await loadBlocks(beauticianId, startWall, scanEnd);
+  const blocks = checkedBlocks || await loadBlocks(beauticianId, startWall, scanEnd);
 
   // Same walk as the patch-test generator: quarter-hour granularity, because
   // that is the grain the booking page offers and a reply must not offer a time
