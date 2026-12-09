@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-12-09',
     changes: [
       {
+        id: 'one-place-for-each-job',
+        commits: ['92aed93'],
+        title: 'See each job once on Today',
+        description: 'Today’s brief keeps your client checks, replies and gaps together. Florrie thinks only appears when there’s a separate idea, like taking your usual bank holiday off.',
+        to: '/today', linkLabel: 'Open Today',
+      },
+      {
         id: 'your-week-with-florrie',
         commits: ['4066081'],
         title: 'See what Florrie did this week',
