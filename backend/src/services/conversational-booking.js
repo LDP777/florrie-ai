@@ -528,9 +528,9 @@ const dayLabel = date => new Date(date + 'T12:00:00Z').toLocaleDateString('en-GB
 // Store a date question in the existing pre-offer step. There are deliberately
 // no selectable times or menu choices. A month reply can only start a fresh
 // diary check, even if the original request contained an exact time.
-async function askDate({ beautician, client, set, preferences, dates, reply, candidates = [], choosingMonth = false, askedCount = 1 }) {
+async function askDate({ beautician, client, set, preferences, question, reply, candidates = [], askedCount = 1 }) {
   if (set?.extras.length && !(await canRememberExtras())) return handOver(HOLDING_REPLY);
-  const constraints = { ...preferences, dateQuestion: { dates, choosingMonth, candidates: candidates.map(t => t.id) } };
+  const constraints = { ...preferences, dateQuestion: { ...question, candidates: candidates.map(t => t.id) } };
   delete constraints.dates;
   delete constraints.otherMonth;
   const key = await saveState(beautician.id, client.id, {
@@ -554,7 +554,7 @@ async function checkRequestedDay({ beautician, client, preferences, salonNow, se
   const [first] = preferences.dates;
   if (!inWindow(first)) {
     if (Date.parse(first) < today || !(Number(beautician.booking_policy?.max_advance_days) > 0)) return handOver(HOLDING_REPLY);
-    return askDate({ beautician, client, set, preferences, dates: [first], candidates,
+    return askDate({ beautician, client, set, preferences, question: { dates: [first] }, candidates,
       reply: dayLabel(first) + ' is outside my booking window. Is there an earlier date that suits you?' });
   }
   const dates = [first];
@@ -587,13 +587,15 @@ async function checkRequestedDay({ beautician, client, preferences, salonNow, se
       : noFit ? 'I can’t fit that in on ' : 'I can’t take a booking on ';
     reply = reason + label + '. What other day would suit you?';
   }
-  return askDate({ beautician, client, set, preferences, dates, reply, candidates,
-    choosingMonth: dates.length === 2 && statuses.includes('working') });
+  const working = dates.filter((_, i) => statuses[i] === 'working');
+  return askDate({ beautician, client, set, preferences, reply, candidates,
+    question: { dates, choosingMonth: dates.length === 2 && working.length > 0,
+      suggestedDate: dates.length === 2 && working.length === 1 ? working[0] : null } });
 }
 
 async function handleDateAnswer({ beautician, client, message, state, context, salonNow }) {
   const { dateQuestion, ...previous } = bookingPreferencesFromState(state);
-  const { dates, choosingMonth, candidates = [] } = dateQuestion;
+  const { dates, choosingMonth, suggestedDate, confirmDate, candidates = [] } = dateQuestion;
   const treatments = bookableTreatments(context);
   const remembered = setFromState(state, treatments);
   if (state.treatment_id && (!remembered || remembered.extras.length !== (state.extra_treatment_ids || []).length)) return handOver(HOLDING_REPLY);
@@ -604,8 +606,10 @@ async function handleDateAnswer({ beautician, client, message, state, context, s
   }
   const set = match.treatment ? bookingSet(match.treatment, match.extras) : match.ambiguous ? null : remembered;
   const preferences = bookingPreferencesFrom(message, salonNow, previous);
-  const position = choosingMonth ? picksByPosition(message, dates) : null;
-  const chosen = position || monthAnswer(message, dates);
+  const position = choosingMonth && !confirmDate ? picksByPosition(message, dates) : null;
+  // "Yes" means a date only after we explicitly asked about that one day.
+  // This can produce a fresh offer, never a reservation.
+  const chosen = position || (confirmDate && AFFIRMATIVE.test(message) ? confirmDate : monthAnswer(message, dates));
   if (position || (chosen && !preferences.dates)) {
     preferences.dates = [chosen];
     delete preferences.otherMonth;
@@ -614,10 +618,12 @@ async function handleDateAnswer({ beautician, client, message, state, context, s
   const flexible = /\b(?:any day|any date|whenever)\b/i.test(message);
   if (!preferences.dates && !preferences.fromDate && !flexible) {
     if (state.asked_count >= 2) return handOver(HOLDING_REPLY);
-    const reply = choosingMonth
-      ? 'Did you mean ' + dates.map(dayLabel).join(' or ') + '?'
-      : 'What other date would suit you?';
-    return askDate({ beautician, client, set, preferences, dates, reply, choosingMonth,
+    let reply = choosingMonth ? 'Did you mean ' + dates.map(dayLabel).join(' or ') + '?' : 'What other date would suit you?';
+    if (suggestedDate) {
+      const service = set ? ' for ' + set.spoken : '';
+      reply = 'Would you like me to check ' + dayLabel(suggestedDate) + service + '?';
+    }
+    return askDate({ beautician, client, set, preferences, reply, question: { ...dateQuestion, confirmDate: suggestedDate },
       candidates: match.ambiguous ? match.candidates : [], askedCount: 2 });
   }
   if (set) {

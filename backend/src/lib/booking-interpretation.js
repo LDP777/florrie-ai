@@ -10,7 +10,7 @@ export function offerKey(state) {
     // A date question has no selectable slots. Bind the reply to this exact
     // question, including any treatment already supplied, across channels.
     return 'booking_date/' + createHash('sha256')
-      .update(JSON.stringify([state.treatment_id, state.extra_treatment_ids || [], question.dates, state.expires_at && Date.parse(state.expires_at)]))
+      .update(JSON.stringify([state.treatment_id, state.extra_treatment_ids || [], question.dates, question.confirmDate, Date.parse(state.expires_at)]))
       .digest('hex').slice(0, 32);
   }
   const choices = (state.offered || []).map((s) => [s.date, s.time, s.iso]);

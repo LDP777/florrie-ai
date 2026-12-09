@@ -151,7 +151,8 @@ describe('a date before a treatment on Instagram', () => {
     expect(fixture.db.ai_actions.at(-1).details.booking_step).toBe('awaiting_date');
     vi.setSystemTime(Date.now() + 2000);
     const service = await receive('For a brow lam and hybrid stain xx', salon);
-    expect(service.response).toMatch(/27 December.*27 January/);
+    expect(service.response).toMatch(/check Wednesday 27 January for Brow Lamination & Hybrid stain/i);
+    expect(service.response).not.toContain('December');
     vi.setSystemTime(Date.now() + 2000);
     const jan = await receive('January please xx', salon);
     expect(jan.response).toMatch(/27 January/i);
@@ -174,6 +175,17 @@ describe('a date before a treatment on Instagram', () => {
     expect((await receive('Jan xx', salon)).response).toMatch(/working on Wednesday 27 January.*what would you like to book/i);
     vi.setSystemTime(Date.now() + 2000);
     expect((await receive('Brow lam and hybrid stain please', salon)).response).toMatch(/27 January/);
+  });
+  it('treats yes to checking January as permission to offer times only', async () => {
+    await receive(ask, salon);
+    vi.setSystemTime(Date.now() + 2000);
+    await receive('For a brow lam and hybrid stain xx', salon);
+    vi.setSystemTime(Date.now() + 2000);
+    const result = await receive('Yes please xx', salon);
+    expect(result.response).toMatch(/27 January/);
+    expect(fixture.db.booking_conversations[0].step).toBe('awaiting_pick');
+    expect(fixture.writes.some(w => w.table === 'appointments')).toBe(false);
+    expect(fixture.checkouts).toEqual([]);
   });
   it('will not attach a short month to a different or expired question', async () => {
     await receive(ask, salon);
