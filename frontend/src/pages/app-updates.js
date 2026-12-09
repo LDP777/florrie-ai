@@ -5,6 +5,13 @@ export const APP_UPDATES = [
     date: '2026-12-09',
     changes: [
       {
+        id: 'check-working-days-first',
+        commits: ['3776456', 'eada180'],
+        title: 'Florrie checks your diary first',
+        description: 'If you’re off, Florrie tells the client before asking what they’d like to book. If two months fit, she checks both dates and asks which one they mean.',
+        to: '/inbox', linkLabel: 'Open Inbox',
+      },
+      {
         id: 'one-place-for-each-job',
         commits: ['92aed93'],
         title: 'See each job once on Today',
