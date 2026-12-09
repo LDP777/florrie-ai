@@ -177,6 +177,7 @@ function Gallery({ artist, data, retry }) {
       <h2 id="ms-earned">Reached today</h2>
       <div className="ms-panel">{visible.filter(m => m.date === data.today && !isArchive(m)).map(m => <MomentRow key={m.id} item={m} open={open} />)}</div>
     </section>}
+    <Link className="ms-week" to="/week-review">Your week with Florrie <Icon name="arrow-right" size={15}/></Link>
     {hidden && <p className="ms-private"><Icon name="eye-off" size={16} />Privacy is on. Income and sharing are hidden.</p>}
     <Progress rows={data.goals} />
     {records.length > 0 && <section aria-labelledby="ms-best">

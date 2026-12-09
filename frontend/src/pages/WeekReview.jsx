@@ -1,228 +1,138 @@
-import { PrivateAmount } from '../contexts/ClientPrivacyContext.jsx';
-/**
- * Week in Review - the story-shaped, screenshot-worthy card.
- *
- * Landed from the Sunday-evening push. One Florrie-branded card (maroon,
- * Playfair, bloom mark, florrie.ai footer) built to be screenshotted into a
- * beautician group chat, which is the point: every share is an advert.
- */
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useBeautician, supabase } from '../lib/supabase.js';
 import { API_BASE } from '../lib/config.js';
-import logger from '../lib/logger.js';
+import { readAuthenticatedJson } from '../lib/authenticated-json.js';
+import { PrivateAmount, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 import PageLoader from '../components/PageLoader.jsx';
-import Icon from '../components/ui/Icon';
 import PageHeader from '../components/ui/PageHeader.jsx';
+import Icon from '../components/ui/Icon.jsx';
+import '../styles/week-review.css';
 
-const fmtGbp = pence => {
-  const pounds = pence / 100;
-  return Number.isInteger(pounds) ? `£${pounds.toLocaleString('en-GB')}` : `£${pounds.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-};
+const date = day => new Date(day + 'T12:00:00Z');
+const offset = (day,n) => new Date(+date(day) + n * 86400000).toISOString().slice(0,10);
+const label = (day,year=false) => date(day).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:year?'numeric':undefined,timeZone:'UTC'});
+const range = s => label(s.from,s.from.slice(0,4)!==s.to.slice(0,4)) + ' – ' + label(s.to,true);
+const gbp = n => (n/100).toLocaleString('en-GB',{style:'currency',currency:'GBP',minimumFractionDigits:n%100 ? 2 : 0});
+const count = (n,one,many=one+'s') => n+' '+(n===1?one:many);
+const duration = n => [n>=60 && Math.floor(n/60)+'h', (n%60 || !n) && (n%60)+' min'].filter(v=>typeof v==='string').join(' ');
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-/**
- * Minutes saved, from the field the API actually sends.
- *
- * minutes_saved is the honest number and it is allowed to be 0. hours_saved is
- * kept as a fallback only so a cached bundle talking to the new API (or the
- * other way round) still renders something sane.
- */
-function savedMinutes(stats) {
-  if (!stats) return 0;
-  if (Number.isFinite(stats.minutes_saved)) return Math.max(0, stats.minutes_saved);
-  return Math.max(0, Number(stats.hours_saved) || 0) * 60;
+function useReport(path) {
+  const [request,setRequest] = useState(0);
+  const [state,setState] = useState(null);
+  useEffect(()=>{
+    let live = true;
+    readAuthenticatedJson({auth:supabase.auth,url:API_BASE+path}).then(data=>{
+      if (live) setState({path,request,data});
+    }).catch(()=>{ if (live) setState({path,request,failed:true}); });
+    return ()=>{live=false;};
+  },[path,request]);
+  return [state?.path===path && state.request===request ? state : null,()=>setRequest(n=>n+1)];
 }
 
-export default function WeekReview() {
-  const { beautician, loading: bLoading } = useBeautician();
-  const [stats, setStats] = useState(null);
-  const [error, setError] = useState(false);
-  const [shared, setShared] = useState(false);
+function Waiting() {
+  const {hidden} = useClientPrivacy();
+  const [state,retry] = useReport('/api/inbox/waiting');
+  if (!state) return <p role="status">Checking your inbox…</p>;
+  const rows=state.data?.waiting, deposits=state.data?.deposits;
+  if (!Array.isArray(rows)) return <div className="wr-line">Inbox unavailable <button onClick={retry}>Try again</button></div>;
+  return <section aria-label="Waiting now" className="wr-now">
+    <div className="wr-line"><h2>Waiting now</h2><Link to="/inbox">Inbox <Icon name="arrow-right" size={15}/></Link></div>
+    {rows.length ? <details><summary>{count(rows.length,'recent chat')} to check</summary>
+      {hidden ? <p>Turn off privacy to see these conversations.</p> : rows.map(r=>
+        <Link className="wr-link" key={r.client_id} to={'/inbox?client='+encodeURIComponent(r.client_id)}>
+          <span><strong>{r.name}</strong><small>{r.title}</small></span><Icon name="chevron-right" size={17}/>
+        </Link>)}
+    </details> : <p>No recent chats flagged for a reply.</p>}
+    {Array.isArray(deposits) && deposits.length>0 && <details><summary>{count(deposits.length,'booking')} awaiting a deposit</summary>
+      {hidden ? <p>Turn off privacy to see these bookings.</p> : deposits.map(a=>
+        <Link className="wr-link" key={a.id} to={'/calendar/week?date='+a.starts_at.slice(0,10)+'&appt='+encodeURIComponent(a.id)}>
+          <span><strong>{a.name}</strong><small>{label(a.starts_at.slice(0,10))} · {a.starts_at.slice(11,16)}</small></span><Icon name="chevron-right" size={17}/>
+        </Link>)}
+    </details>}
+    {deposits===null && <Link className="wr-link" to="/deposits">Check deposits separately <Icon name="arrow-right" size={16}/></Link>}
+  </section>;
+}
 
-  useEffect(() => {
-    if (bLoading || !beautician) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        const res = await fetch(`${API_BASE}/api/activity/week-review`, {
-          headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {},
-        });
-        if (!res.ok) throw new Error(`week-review ${res.status}`);
-        const d = await res.json();
-        if (!cancelled) setStats(d);
-      } catch (err) {
-        logger.error('week review load failed:', err);
-        if (!cancelled) setError(true);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [beautician, bLoading]);
-
-  async function share() {
-    // Built from the same numbers the card shows, and only the ones that are
-    // above zero. It used to read "0 messages answered, 0 gaps filled, about 1
-    // hours saved", which is the one advert you would not want forwarded.
-    const text = shareText || 'My week with Florrie 🌸 florrie.ai';
+function ShareWeek({stats:s}) {
+  const [note,setNote]=useState('');
+  const parts=[
+    s.ai_bookings>0 && count(s.ai_bookings,'appointment')+' booked by Florrie',
+    s.messages_answered>0 && count(s.messages_answered,'reply','replies')+' sent by Florrie',
+    s.gaps_filled>0 && count(s.gaps_filled,'opening')+' booked after an offer',
+    s.bookings_taken>0 && count(s.bookings_taken,'online booking'),
+    s.brought_back>0 && count(s.brought_back,'client')+' rebooked after a reminder',
+    s.minutes_saved>0 && 'About '+duration(s.minutes_saved)+' of admin saved',
+  ].filter(Boolean);
+  if (!parts.length) return null;
+  async function share(){
+    const text=['My week with Florrie',range(s),'',...parts,'','florrie.ai'].join('\n');
+    setNote('');
     try {
-      if (navigator.share) {
-        await navigator.share({ text });
-        setShared(true);
-      } else {
-        await navigator.clipboard?.writeText(text);
-        setShared(true);
-      }
-    } catch { /* user closed the sheet, fine */ }
+      if (navigator.share) await navigator.share({text});
+      else { await navigator.clipboard.writeText(text); setNote('Copied to clipboard.'); }
+    } catch(e){ if(e.name!=='AbortError') setNote('Couldn’t share just now. Please try again.'); }
   }
-
-  if (bLoading || (!stats && !error)) return <PageLoader />;
-
-  const rows = stats ? [
-    { n: stats.messages_answered, label: 'messages answered for you' },
-    { n: stats.gaps_filled, label: 'calendar gaps filled' },
-    { n: stats.brought_back, label: 'clients brought back' },
-    { n: stats.bookings_taken, label: 'bookings taken on your page' },
-  ].filter(r => r.n > 0) : [];
-
-  // The admin-time row is a stat like any other: it appears when there is one,
-  // and it does not appear when there is not. Under an hour it says minutes
-  // rather than rounding a real 40 minutes away to nothing.
-  const mins = savedMinutes(stats);
-  const savedNum = mins >= 60 ? `~${Math.round(mins / 60)}h` : mins > 0 ? `~${mins}min` : null;
-  const savedWords = mins >= 60 ? plural(Math.round(mins / 60), 'hour') : mins > 0 ? plural(mins, 'minute') : null;
-
-  const lines = [
-    ...rows.map(r => ({ key: r.label, num: String(r.n), label: r.label })),
-    ...(stats?.takings_pence > 0
-      ? [{ key: 'takings', num: fmtGbp(stats.takings_pence), label: 'taken this week' }]
-      : []),
-    ...(savedNum
-      ? [{ key: 'saved', num: savedNum, label: 'of admin you never had to do' }]
-      : []),
-  ];
-
-  const shareBits = stats ? [
-    stats.messages_answered > 0 ? plural(stats.messages_answered, 'message') + ' answered' : null,
-    stats.gaps_filled > 0 ? plural(stats.gaps_filled, 'gap') + ' filled' : null,
-    stats.brought_back > 0 ? plural(stats.brought_back, 'client') + ' brought back' : null,
-    savedWords ? `about ${savedWords} saved` : null,
-  ].filter(Boolean) : [];
-  const shareText = shareBits.length ? `My week with Florrie: ${shareBits.join(', ')} 🌸 florrie.ai` : null;
-
-  return (
-    <div style={S.page}>
-      <PageHeader
-        title="Your week"
-        subtitle="Screenshot it. Send it to the group chat. We don't mind."
-      />
-
-      {error && (
-        <div style={S.errorCard}>Could not load your week just now. Try again in a moment.</div>
-      )}
-
-      {stats && (
-        <div style={S.card}>
-          <div style={S.bloomRow}>
-            <span style={S.bloom}><Icon name="flower" size={15} /></span>
-            <span style={S.cardBrand}>Florrie</span>
-          </div>
-          {/* `stats.from.slice(...)` on a response missing `from` throws, and
-              a throw here takes the whole page to the error card — for a date
-              range in a kicker line. The dates are decoration; the numbers
-              below are the point. */}
-          {stats.from && stats.to && (
-            <p style={S.cardKicker}>WEEK WITH FLORRIE · {String(stats.from).slice(8)}–{String(stats.to).slice(8, 10)}</p>
-          )}
-          <h2 style={S.cardHeadline}>
-            {stats.total_handled > 0
-              ? `${stats.total_handled} things handled while you did the brows`
-              : 'A quiet week on the front desk'}
-          </h2>
-
-          {lines.length > 0 ? (
-            <div style={S.statList}>
-              {lines.map((l, i) => (
-                <div key={l.key} style={i === lines.length - 1 ? { ...S.statRow, borderBottom: 'none' } : S.statRow}>
-                  <span style={S.statNum}>{l.key === 'takings' ? <PrivateAmount>{l.num}</PrivateAmount> : l.num}</span>
-                  <span style={S.statLabel}>{l.label}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            // Nothing happened. Say so. A brand new account lands here on its
-            // first Sunday, and inventing an hour of saved admin for someone
-            // who has not had a single message yet is how a product teaches
-            // its user that its numbers are decoration.
-            <p style={S.quiet}>
-              No messages to answer, no gaps to fill, nothing to chase. Florrie sat this one out.
-            </p>
-          )}
-
-          <div style={S.cardFooter}>florrie.ai · the AI front desk for beauty pros</div>
-        </div>
-      )}
-
-      {stats && shareText && (
-        <button onClick={share} style={S.shareBtn}>
-          {shared ? 'Shared 🌸' : 'Share your week'}
-        </button>
-      )}
-    </div>
-  );
+  return <div className="wr-share"><button onClick={share}><Icon name="share" size={16}/> Share highlights</button>
+    <small role="status">{note || 'Leaves out names and money.'}</small></div>;
 }
 
-const S = {
-  page: {
-    padding: '20px 16px var(--scroll-pad-bottom)', maxWidth: 480, margin: '0 auto',
-    fontFamily: "var(--font-body, 'Plus Jakarta Sans', sans-serif)",
-  },
-  errorCard: {
-    background: 'var(--danger-bg, #F7E4E4)', color: 'var(--danger-text, #9E2B32)',
-    borderRadius: 10, padding: 14, fontSize: 13.5,
-  },
-  card: {
-    background: 'linear-gradient(150deg, #9b4d6e 0%, #7c3350 55%, #5f2038 100%)',
-    borderRadius: 22, padding: '22px 22px 16px', color: '#fff',
-    boxShadow: 'var(--elev-3)',
-  },
-  bloomRow: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 },
-  bloom: { fontSize: 20 },
-  cardBrand: {
-    fontFamily: "var(--font-display, 'Playfair Display', Georgia, serif)",
-    fontSize: 17, fontWeight: 600, letterSpacing: '0.01em',
-  },
-  cardKicker: {
-    fontSize: 10.5, fontWeight: 700, letterSpacing: '0.14em',
-    color: 'rgba(255,255,255,0.65)', margin: '0 0 6px',
-  },
-  cardHeadline: {
-    fontFamily: "var(--font-display, 'Playfair Display', Georgia, serif)",
-    fontSize: 24, fontWeight: 600, lineHeight: 1.22, margin: '0 0 18px',
-  },
-  statList: { display: 'flex', flexDirection: 'column' },
-  quiet: {
-    fontSize: 14, lineHeight: 1.5, color: 'rgba(255,255,255,0.85)', margin: '2px 0 4px',
-  },
-  statRow: {
-    display: 'flex', alignItems: 'baseline', gap: 12,
-    padding: '11px 0', borderBottom: '1px solid rgba(255,255,255,0.14)',
-  },
-  statNum: {
-    fontSize: 22, fontWeight: 800, fontVariantNumeric: 'tabular-nums',
-    minWidth: 64, textAlign: 'right', fontFamily: '"Plus Jakarta Sans", -apple-system, sans-serif' },
-  statLabel: { fontSize: 13.5, color: 'rgba(255,255,255,0.85)' },
-  // The share card is the one screen that leaves the app, and its footer — the
-  // only place the brand name appears on it — sat at white 0.6, which flattens
-  // to #cbadb9 over the middle of this gradient: 4.18:1. 0.7 is 5.11:1 and
-  // still reads as a footer rather than as another stat row.
-  cardFooter: {
-    marginTop: 16, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.14)',
-    fontSize: 11, color: 'rgba(255,255,255,0.7)', textAlign: 'center', letterSpacing: '0.04em',
-  },
-  shareBtn: {
-    width: '100%', marginTop: 16, padding: '15px 0', borderRadius: 16, border: 'none',
-    background: 'var(--accent, #92405E)', color: '#fff', fontSize: 15, fontWeight: 700,
-    cursor: 'pointer', fontFamily: 'inherit',
-  },
-};
+function Report() {
+  const [params,setParams]=useSearchParams();
+  const {hidden}=useClientPrivacy();
+  const end=params.get('end');
+  const [state,retry]=useReport('/api/activity/week-review'+(end?'?end='+encodeURIComponent(end):''));
+  const s=state?.data;
+  const go=day=>setParams(day?{end:day}:{},{replace:true});
+  if (!state) return <PageLoader/>;
+  if (!s?.from || !s?.to || !Number.isFinite(s.ai_bookings)) return <main className="wr"><PageHeader title="Your week"/>
+    <p role="alert">We couldn’t load these figures.</p><button onClick={retry}>Try again</button>
+    {end && <button onClick={()=>go(null)}>Latest week</button>}</main>;
+  const latest=s.to===s.today;
+  return <main className="wr">
+    <PageHeader title="Your week"/>
+    <nav className="wr-dates" aria-label="Choose week">
+      <button aria-label="Previous week" onClick={()=>go(offset(s.to,-7))}><Icon name="chevron-left" size={19}/></button>
+      <strong aria-live="polite">{range(s)}</strong>
+      <button aria-label="Next week" disabled={latest} onClick={()=>go(offset(s.to,7)>=s.today?null:offset(s.to,7))}><Icon name="chevron-right" size={19}/></button>
+    </nav>
+    {!latest && <button className="wr-latest" onClick={()=>go(null)}>Back to the last 7 days</button>}
+    <section className="wr-card" aria-label="Florrie’s work">
+      <div className="wr-hero">
+        <div aria-hidden="true" className="wr-flower">{[0,1,2,3,4].map(i=><i key={i} style={{transform:'rotate('+i*72+'deg)'}}/>)}</div>
+        <span>Booked by Florrie</span>
+        <strong><PrivateAmount>{gbp(s.booked_value_pence)}</PrivateAmount></strong>
+        <p>{count(s.ai_bookings,'confirmed booking')}{s.unpriced_bookings>0?' · '+s.unpriced_bookings+' without a price':''}</p>
+      </div>
+      <dl className="wr-facts">
+        <div><dt>Received on Florrie bookings</dt><dd><PrivateAmount>{gbp(s.ai_received_pence)}</PrivateAmount></dd></div>
+        <div><dt>Replies Florrie sent</dt><dd>{s.messages_answered}</dd></div>
+        <div><dt>Gaps booked after an offer</dt><dd>{s.gaps_filled}</dd></div>
+        {s.brought_back>0 && <div><dt>Rebooked after a reminder</dt><dd>{s.brought_back}</dd></div>}
+        <div><dt>Estimated admin saved</dt><dd>{duration(s.minutes_saved)}</dd></div>
+      </dl>
+      <details className="wr-how"><summary>How we count</summary>
+        <p>Booked value uses the prices of appointments Florrie made in these seven days. We leave out unconfirmed, cancelled and missed visits.</p>
+        <p>Received includes recorded payments on Florrie bookings during these dates, less refunds. The booking itself may be older. We leave out payments assumed when visits finish.</p>
+        <p>Each opening counts once when an invited client books inside the offered time. A return counts when someone books within seven days of a recorded reminder. Either could also be a Florrie booking.</p>
+        <p>We count a reply when the messaging service accepts it. That doesn’t tell us whether the client read it.</p>
+        {s.unverified_replies>0 && <p>We left out {count(s.unverified_replies,'older reply','older replies')} with no send confirmation.</p>}
+        <p>Allow three minutes per sent reply and five per direct booking. This is an estimate. Drafts, reminders and your own replies add no time.</p>
+      </details>
+    </section>
+    <section className="wr-salon"><h2>Across your salon</h2>
+      <dl className="wr-facts"><div><dt>Booking page appointments</dt><dd>{s.bookings_taken}</dd></div>
+        <div><dt>Recorded payments, less refunds</dt><dd><PrivateAmount>{gbp(s.takings_pence)}</PrivateAmount></dd></div></dl>
+      <Link className="wr-link" to="/money">Open Money <Icon name="arrow-right" size={16}/></Link>
+    </section>
+    {latest && <Waiting/>}
+    {!hidden && <ShareWeek key={s.to} stats={s}/>}
+  </main>;
+}
+
+export default function WeekReview(){
+  const {beautician,loading}=useBeautician();
+  if(loading) return <PageLoader/>;
+  if(!beautician) return <p>Sign in to see your week.</p>;
+  return <Report key={beautician.id}/>;
+}

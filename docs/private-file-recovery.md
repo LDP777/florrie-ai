@@ -29,6 +29,12 @@ Use the returned directory name for `SNAPSHOT`. Only accept a successful exit. A
 
 The tool checks ownership folders, paginates to the end and processes one file at a time. It encrypts the manifest and each object with AES-256-GCM, a fresh random nonce and context tied to the project and bucket. The encrypted manifest records object versions and SHA-256 hashes. Snapshot size and object count remain visible. A file above 128 MiB or a manifest above 16 MiB stops the run. Monitor these limits as usage grows.
 
+## Detect a missed or damaged copy
+
+On the independent recovery host, run `node backend/scripts/private-files.mjs check-latest "$BACKUP_ROOT" 26` from a separate monitor. The last argument sets the maximum age in hours. Choose a limit that fits your schedule. Point the command at one project and key per directory. It only needs the project reference, local key and read access to the copies.
+
+The check reads the encrypted creation dates, verifies the newest complete snapshot and reports counts and age. It exits unsuccessfully for a missing, stale, expired or damaged latest copy. Alert on a failed check or a missing heartbeat and test both alerts. Running this command locally does not schedule copies or deliver alerts.
+
 ## Rehearse recovery without contacting clients
 
 1. Restore the database into an isolated environment. Disable mail, messaging, push, payments, scheduled jobs and external callbacks there. Restrict operator access. Match the database recovery point to the snapshot.

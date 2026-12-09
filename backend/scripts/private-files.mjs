@@ -175,6 +175,29 @@ async function inspect({ dir, project, key, now }, selection, out) {
 
 export const verify = options => inspect({ now:Date.now(), ...options });
 
+// Monitor from the recovery host. Use the authenticated creation time rather
+// than filesystem timestamps, which copying an old snapshot can refresh.
+// Inspect every published manifest, then verify every byte of the newest copy.
+// Fail closed on an unreadable manifest or broken newest copy.
+export async function checkLatest({root,project,key,maxHours,now=Date.now()}) {
+  ensure(Number.isFinite(maxHours) && maxHours > 0);
+  await privatePath(root,true);
+  let newest = null;
+  for (const name of await readdir(root)) {
+    if (!name.startsWith('snapshot-') || !uuid.test(name.slice(9))) continue;
+    const dir = join(root,name);
+    await privatePath(dir,true);
+    const sealed = await read(join(dir,'manifest.bin'),manifestLimit+28);
+    const {created} = JSON.parse(open(key,context(project,'manifest'),sealed));
+    ensure(utc(created) && Date.parse(created) <= now);
+    if (!newest || Date.parse(created) > newest.time) newest = {dir,time:Date.parse(created)};
+  }
+  ensure(newest && now-newest.time <= maxHours*3600000, 'missing or stale backup');
+  const result = await verify({dir:newest.dir,project,key,now});
+  ensure(Date.parse(result.created) === newest.time);
+  return {...result,ageMinutes:Math.floor((now-newest.time)/60000)};
+}
+
 // A restored database or a backup manifest alone is never proof that an
 // object can come back. Require a separate, current erasure-reviewed list.
 export async function extract({ dir, project, key, root, approval, now = Date.now() }) {
@@ -207,6 +230,7 @@ async function main() {
   const key = await read(process.env.FLORRIE_BACKUP_KEY_FILE,32);
   ensure(key.length === 32);
   if (command === 'backup' && args.length === 2) return backup({ storage, project, key, root:args[0], expires:args[1] });
+  if (command === 'check-latest' && args.length === 2) return checkLatest({project,key,root:args[0],maxHours:Number(args[1])});
   if (command === 'verify' && args.length === 1) return verify({ project, key, dir:args[0] });
   if (command === 'extract' && args.length === 3) {
     const approval = JSON.parse(await read(args[1], manifestLimit));

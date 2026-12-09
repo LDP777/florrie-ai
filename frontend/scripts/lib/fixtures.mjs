@@ -185,14 +185,13 @@ const ROUTES = [
   [/\/api\/agents\/counts/, () => ({ approvals: 2, inbox: 1, handledToday: 4 })],
   [/\/api\/activity\/feed/, () => ({ rows: ROWS })],
   [/\/api\/activity\/stats/, () => ({ handled_total: 128, hours_saved: 9 })],
-  // /week-review reads stats.from.slice(8) straight out of the response, so
-  // the generic fallback took the page to the ErrorBoundary. It was the last
-  // of the eighteen.
   [/\/api\/activity\/week-review/, () => ({
-    from: '2026-08-02', to: '2026-08-08', total_handled: 37,
+    from: '2026-08-02', to: '2026-08-08', today: '2026-08-08', total_handled: 25,
     messages_answered: 22, gaps_filled: 4, brought_back: 3, bookings_taken: 8,
-    takings_pence: 122530, hours_saved: 6,
+    ai_bookings: 3, booked_value_pence: 18500, ai_received_pence: 9525,
+    takings_pence: 122530, minutes_saved: 81, hours_saved: 1,
   })],
+  [/\/api\/inbox\/waiting/, () => ({waiting:[],deposits:[]})],
   [/\/api\/outbound\/pending/, () => ({ pending: [{ id: 'p1', body: 'Hi Sarah, fancy your usual Thursday?' }] })],
   [/\/api\/escalations/, () => ({ escalations: [] })],
   [/\/api\/florrie-thinks/, () => ({ cards: [] })],

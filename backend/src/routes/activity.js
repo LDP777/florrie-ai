@@ -77,9 +77,11 @@ router.get('/feed', requireAuth, async (req, res) => {
  */
 router.get('/week-review', requireAuth, async (req, res) => {
   try {
-    const stats = await computeWeekReview(req.beautician.id);
+    res.set('Cache-Control', 'private, no-store');
+    const stats = await computeWeekReview(req.beautician.id, { timezone: req.beautician.timezone, end: req.query.end });
     res.json(stats);
   } catch (err) {
+    if (err instanceof RangeError && err.message === 'Invalid week') return res.status(400).json({ error: 'Choose a past or current week.' });
     logger.error({ err }, 'week-review stats failed');
     res.status(500).json({ error: 'Could not build your week review' });
   }

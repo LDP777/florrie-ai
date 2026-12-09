@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, writeFile, rm, readdir, chmod, symlink, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { backup, verify, extract, inventory } from '../../scripts/private-files.mjs';
+import { backup, verify, extract, inventory, checkLatest } from '../../scripts/private-files.mjs';
 
 const project = 'a'.repeat(20);
 const now = Date.parse('2026-05-10T12:00:00Z');
@@ -158,4 +158,17 @@ describe('private file recovery', () => {
     await expect(inventory(storage)).rejects.toThrow('visibility');
     expect(downloads).toBe(0);
   });
+});
+
+it('detects a missed or damaged backup independently of file timestamps and older good copies',async()=>{
+  const check=(at=now,extra={})=>checkLatest({root,project,key,maxHours:26,now:at,...extra});
+  await expect(check()).rejects.toThrow();
+  await snapshot();
+  expect(await check(now+3600000)).toMatchObject({files:3,ageMinutes:60});
+  await expect(check(now+27*3600000)).rejects.toThrow();
+  await expect(check(now,{key:randomBytes(32)})).rejects.toThrow();
+  const newer=await backup({...setup,now:now+26*3600000});
+  expect(await check(now+27*3600000)).toMatchObject({ageMinutes:60});
+  await writeFile(join(root,newer.directory,'0.bin'),Buffer.alloc(4));
+  await expect(check(now+26*3600000)).rejects.toThrow();
 });

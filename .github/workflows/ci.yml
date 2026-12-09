@@ -105,6 +105,7 @@ jobs:
       - run: node --test frontend/src/lib/update-history.test.mjs
       - run: node frontend/scripts/check-updates.mjs
       - run: node frontend/scripts/check-milestones.mjs
+      - run: node frontend/scripts/check-week-review.mjs
       - run: node frontend/scripts/check-ai-permission.mjs
       - run: npm run check:glass --workspace frontend
       - run: npm run check:more-commerce --workspace frontend

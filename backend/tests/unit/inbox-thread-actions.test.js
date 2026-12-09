@@ -77,7 +77,7 @@ function builder(table) {
   const rows = () => (db[table] || []).filter(r => filters.every(f => f(r)));
   const settle = () => {
     if (err) return { data: null, error: err };
-    if (pending?.op === 'update') { for (const r of rows()) Object.assign(r, pending.payload); return { data: rows(), error: null }; }
+    if (pending?.op === 'update') { const changed = rows(); for (const r of changed) Object.assign(r, pending.payload); return { data: changed, error: null }; }
     return { data: rows(), error: null };
   };
   const b = {
@@ -86,6 +86,8 @@ function builder(table) {
     eq(c, v) { filters.push(r => r[c] === v); return b; },
     in(c, v) { filters.push(r => v.includes(r[c])); return b; },
     is(c, v) { filters.push(r => (r[c] ?? null) === v); return b; },
+    gte(c, v) { filters.push(r => String(r[c] ?? '') >= String(v)); return b; },
+    or(expr) { if(expr !== 'deposit_paid.is.null,deposit_paid.eq.false') throw Error(expr); filters.push(r=>r.deposit_paid!==true); return b; },
     gt(c, v) { filters.push(r => String(r[c] ?? '') > String(v)); return b; },
     order() { return b; },
     limit() { return b; },
@@ -133,7 +135,7 @@ async function callInboxRoute(path, method = 'get') {
   const layer = router.stack.find(l => l.route?.path === path && l.route.methods[method]);
   const handler = layer.route.stack[layer.route.stack.length - 1].handle;
   const out = { status: 200, body: null };
-  const res = { status(c) { out.status = c; return res; }, json(p) { out.body = p; return res; } };
+  const res = { set(k,v){out[k]=v;}, status(c) { out.status = c; return res; }, json(p) { out.body = p; return res; } };
   await handler({ params: {}, query: {}, body: {}, beautician: { id: 'b1' } }, res);
   return out;
 }
@@ -311,4 +313,63 @@ describe('GET /api/inbox/thread returns what Florrie actually did', () => {
     // an empty array indistinguishable from "nothing happened".
     expect(byId(body, 'm_replied').actions).toHaveLength(1);
   });
+});
+
+describe('acknowledging one ordinary handover', () => {
+  const body = {message_id:'held',latest_id:'held',reason:'owner_only'};
+  async function finish(payload=body) {
+    const route = router.stack.find(l=>l.route?.path==='/thread/:client_id/handled').route;
+    const out = {status:200};
+    const res = {status(n){out.status=n;return res;},json(data){out.body=data;}};
+    await route.stack.at(-1).handle({params:{client_id:'c1'},beautician:{id:'b1'},body:payload},res);
+    return out;
+  }
+  beforeEach(()=>{
+    db.messages=[{id:'held',client_id:'c1',beautician_id:'b1',created_at:new Date(Date.now()-2000).toISOString(),
+      direction:'inbound',content:'My booking code never arrived',escalated:true,resolved:false,escalated_reason:'owner_only'}];
+    db.clients[0].messaging_autonomy='just_me';
+  });
+  it('closes only that request once, preserving artist control and sending nothing',async()=>{
+    db.messages.push({...db.messages[0],id:'older',created_at:new Date(Date.now()-60000).toISOString()});
+    expect(await finish()).toEqual({status:200,body:{handled:true}});
+    expect(await finish()).toMatchObject({status:409});
+    expect(db.messages.map(m=>m.resolved)).toEqual([true,false]);
+    expect(db.clients[0].messaging_autonomy).toBe('just_me');
+    expect(db.outbound_sends).toHaveLength(0);
+  });
+  it.each([{beautician_id:'b2'},{client_id:'c2'},{resolved:true},{ai_response:'Private draft'},
+    {escalated_reason:'appointment_change:late'},{escalated_reason:'sensitive'}])('refuses an ineligible request %o',async change=>{
+    Object.assign(db.messages[0],change);
+    const before=structuredClone(db.messages);
+    expect((await finish({...body,reason:db.messages[0].escalated_reason})).status).toBe(409);
+    expect(db.messages).toEqual(before);
+  });
+  it('keeps the handover open if a separate approval appeared',async()=>{
+    db.outbound_sends.push({id:'draft',beautician_id:'b1',client_id:'c1',status:'pending_approval'});
+    expect((await getThread('c1')).body.handoff.can_finish).toBe(false);
+    expect((await finish()).status).toBe(409);
+    expect(db.messages[0].resolved).toBe(false);
+  });
+  it('asks the artist to reread when another message arrived or the reason changed',async()=>{
+    expect((await finish({...body,reason:'open_handoff'})).status).toBe(409);
+    db.messages.unshift({...db.messages[0],id:'new',created_at:new Date().toISOString()});
+    expect((await finish()).status).toBe(409);
+    expect(db.messages.every(m=>!m.resolved)).toBe(true);
+  });
+});
+
+it('returns only current salon work, omitting private message bodies and paid, expired or cancelled holds',async()=>{
+  const future=new Date(Date.now()+3*86400000).toISOString();
+  const hold={id:'due',beautician_id:'b1',clients:{first_name:'Example'},status:'pending',deposit_status:'pending',
+    deposit_cents:1000,deposit_paid:false,starts_at:future,payment_expires_at:future};
+  db.appointments=[hold,...[{beautician_id:'other'},{deposit_paid:true},{status:'cancelled'},
+    {payment_expires_at:new Date(Date.now()-5000).toISOString()},{deposit_cents:0}].map((fields,i)=>({...hold,id:'omit'+i,...fields}))];
+  const msg={id:'m',beautician_id:'b1',client_id:'c1',clients:db.clients[0],channel:'instagram',
+    direction:'inbound',created_at:new Date().toISOString(),content:'My booking code never arrived. Private detail.',
+    escalated:true,escalated_reason:'owner_only',resolved:false};
+  db.messages=[msg,{...msg,id:'m2',client_id:'other',beautician_id:'other'}];
+  const result=await callInboxRoute('/waiting');
+  expect(result['Cache-Control']).toBe('private, no-store');
+  expect(result.body).toEqual({waiting:[{client_id:'c1',name:'Sophie',title:'Booking code hasn’t arrived',waiting_since:msg.created_at}],
+    deposits:[{id:'due',name:'Example',starts_at:future}]});
 });

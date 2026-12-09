@@ -1108,6 +1108,8 @@ function Conversation({ clientId, onBack, onSent, embedded = false }) {
     return ()=>{bookingRequest.current?.abort();bookingRequest.current=null;};
   },[clientId,hidden]);
   const [state, setState] = useState({ status: 'loading' });
+  const [finish, setFinish] = useState(null);
+  const [finishNote, setFinishNote] = useState('');
   const [composer, setComposer] = useState('');
   const [channel, setChannel] = useState(null);
   const [sending, setSending] = useState(false);
@@ -1160,7 +1162,7 @@ function Conversation({ clientId, onBack, onSent, embedded = false }) {
     const el = scrollerRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [state?.messages?.length]);
+  }, [state?.messages?.length, finish?.message_id, finishNote]);
 
   useEffect(() => {
     if (state.status !== 'ready') { setSuggestions([]); return; }
@@ -1287,6 +1289,22 @@ function Conversation({ clientId, onBack, onSent, embedded = false }) {
       if (bookingRequest.current===controller) bookingRequest.current=null;
     }
   }
+  async function markHandled() {
+    if (hidden || finish?.busy || !state.handoff?.can_finish || state.handoff.message_id !== finish?.message_id) return;
+    setFinish({...finish,busy:true});
+    try {
+      await authFetch('/api/inbox/thread/' + encodeURIComponent(clientId) + '/handled', {
+        method:'POST', body:JSON.stringify({ message_id:finish.message_id, latest_id:finish.latest_id, reason:finish.reason }),
+      });
+      setFinishNote('Marked handled. Nothing was sent.');
+    } catch (error) {
+      setFinishNote(error.status === 409 ? 'The conversation changed. Check the latest message.' : 'Couldn’t confirm that change. Check the chat.');
+    } finally {
+      setFinish(null);
+      await load();
+      onSent?.();
+    }
+  }
   const holdExplanation = explainHold(state.handoff?.reason, 'They have asked a question. Read the latest messages before replying.');
   const handoffExplanation = holdExplanation === state.handoff?.reason ? 'Florrie held this for you. Read the latest messages before replying.' : holdExplanation;
   const fullName = clientLabel(client).title;
@@ -1388,21 +1406,32 @@ function Conversation({ clientId, onBack, onSent, embedded = false }) {
         {drafts.map(d => (
           <DraftBubble key={d.id} draft={d} onDone={removeDraft} onSent={() => { removeDraft(d.id); load(); onSent?.(); }} />
         ))}
-      </div>
 
-      {state.handoff && <PrivateSection placeholder="Show client details to see why this conversation needs you.">
-        <aside aria-label="Why this needs you" style={{margin:'8px 14px',padding:'12px 14px',border:'1px solid var(--border, #eaded6)',borderRadius:16,background:'var(--surface, #fffaf7)'}}>
-          <div style={{display:'flex',gap:8,justifyContent:'space-between',alignItems:'baseline',flexWrap:'wrap'}}>
-            <strong style={{fontSize:13}}>{state.handoff.title}</strong>
-            <span style={{fontSize:11,color:'var(--text-muted)'}}>{waitingLabel(state.handoff)}</span>
-          </div>
-          <p style={{fontSize:12,lineHeight:1.5,margin:'6px 0 10px',color:'var(--text-muted)'}}>{handoffExplanation}</p>
-          <div style={{display:'flex',gap:16,flexWrap:'wrap'}}>
-            {state.handoff.action === 'diary' && <Button variant="quiet" size="sm" onClick={() => navigate('/calendar/week')}>Check diary</Button>}
-            <Button variant="quiet" size="sm" onClick={() => composerRef.current?.focus()}>{state.handoff.action === 'diary' ? 'Write a reply' : state.handoff.action_label}</Button>
-          </div>
-        </aside>
-      </PrivateSection>}
+        {finishNote && !hidden && <p role="status" style={{margin:'6px 16px',fontSize:13}}>{finishNote}</p>}
+        {state.handoff && <PrivateSection placeholder="Show client details to see why this conversation needs you.">
+          <aside aria-label="Why this needs you" style={{margin:'8px 0 0',padding:'12px 14px',border:'1px solid var(--border, #eaded6)',borderRadius:16,background:'var(--surface, #fffaf7)'}}>
+            <div style={{display:'flex',gap:8,justifyContent:'space-between',alignItems:'baseline',flexWrap:'wrap'}}>
+              <strong style={{fontSize:13}}>{state.handoff.title}</strong>
+              <span style={{fontSize:11,color:'var(--text-muted)'}}>{waitingLabel(state.handoff)}</span>
+            </div>
+            <p style={{fontSize:12,lineHeight:1.5,margin:'6px 0 10px',color:'var(--text-muted)'}}>{state.handoff.hint || handoffExplanation}</p>
+            <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+              {state.handoff.action === 'book' && <Button size="sm" disabled={bookingCheck==='checking'} onClick={() => openBooking()}>Help book</Button>}
+              {state.handoff.action === 'diary' && <Button variant="quiet" size="sm" onClick={() => navigate('/calendar/week')}>Check diary</Button>}
+              {state.handoff.action !== 'book' && <Button variant="quiet" size="sm" onClick={() => composerRef.current?.focus()}>{state.handoff.action === 'diary' ? 'Write a reply' : state.handoff.action_label}</Button>}
+              {state.handoff.can_finish && !finish && <Button variant="quiet" size="sm" onClick={() => {
+                setFinishNote('');
+                setFinish({message_id:state.handoff.message_id,reason:state.handoff.reason,latest_id:messages.at(-1)?.id});
+              }}>Mark handled</Button>}
+            </div>
+            {finish && <div style={{fontSize:13,lineHeight:1.5}}>
+              <p>Mark just this message handled? Nothing will be sent. Other holds and reply settings stay in place.</p>
+              <Button size="sm" disabled={finish.busy} onClick={markHandled}>Yes, handled</Button>
+              <Button variant="quiet" size="sm" disabled={finish.busy} onClick={() => setFinish(null)}>Keep open</Button>
+            </div>}
+          </aside>
+        </PrivateSection>}
+      </div>
 
       {showWaWindowHint && (
         <div style={S.waHint}>
@@ -1552,7 +1581,7 @@ function ClientControls({ clientId, initialAutonomy = null }) {
   if (hidden) return <PrivateSection placeholder="Client controls hidden" />;
   return (
     <details className="fl-chat-settings" style={S.controlsWrap}>
-      <summary style={{ minHeight: 44 }}><span><Icon name={meDriving ? 'user' : 'sparkles'} size={14} /> {meDriving ? 'You’re replying' : value === 'drafts' ? 'Drafts for your approval' : 'Florrie is replying'}</span><span>Reply settings <span aria-hidden="true">⌄</span></span></summary>
+      <summary style={{ minHeight: 44 }}><span><Icon name={meDriving ? 'user' : 'sparkles'} size={14} /> {meDriving ? 'You’re replying' : value === 'drafts' ? 'Drafts for your approval' : 'Usual reply rules'}</span><span>Reply settings <span aria-hidden="true">⌄</span></span></summary>
       <div style={S.driverRow} role="tablist" aria-label="Who drives this thread">
         {[{ k: 'florrie_side', label: '\u{1F337} Florrie', on: !meDriving, set: () => save(null) },
           { k: 'me_side', label: 'Me', on: meDriving, set: () => save('just_me') }].map(seg => (
@@ -1572,7 +1601,7 @@ function ClientControls({ clientId, initialAutonomy = null }) {
           </button>
         ))}
         <span style={S.driverCaption}>
-          {saving ? 'Saving preference…' : meDriving ? "You've taken over. Florrie stays quiet here." : value === 'drafts' ? 'Replies wait for your approval.' : 'Florrie is answering this thread.'}
+          {saving ? 'Saving preference…' : meDriving ? "You've taken over. Florrie stays quiet here." : value === 'drafts' ? 'Replies wait for your approval.' : 'Florrie follows your channel settings and steps back when a message needs you.'}
         </span>
       </div>
       {failure && <div role="alert" style={{ color: 'var(--danger, #9f3434)', fontSize: 13, padding: '8px 0' }}>

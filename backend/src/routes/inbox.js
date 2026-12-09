@@ -1,6 +1,7 @@
 import { requireAiPermission, sendAiPermissionError } from '../lib/ai-permission.js';
 import { inboxHandoff } from '../lib/inbox-handoff.js';
 import { Router } from 'express';
+import { salonWallInstant } from '../lib/booking-preparation.js';
 import { authorshipAvailable } from '../lib/authorship.js';
 import { supabase } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -167,8 +168,8 @@ const THREAD_BASE_COLUMNS = `
         media_type,
         created_at,
         resolved,
-        read_at,
         send_status,
+        read_at,
         ai_handled,
         escalated,
         escalated_reason,
@@ -200,6 +201,7 @@ async function computeThreads(beauticianId, limit) {
         media_type,
         created_at,
         resolved,
+        send_status,
         read_at,
         ai_handled,
         escalated,
@@ -440,6 +442,63 @@ async function computeThreads(beauticianId, limit) {
     return { threads };
 }
 
+// Use exactly the Inbox grouping and exclusions. Only return the links and
+// labels needed by the weekly review, never a message body or suggested reply.
+router.get('/waiting', requireAuth, async (req,res) => {
+  res.set('Cache-Control','private, no-store');
+  try {
+    const {threads,error} = await computeThreads(req.beautician.id,THREAD_FETCH_CAP);
+    if (error) throw error;
+    const waiting = threads.filter(t => t.segment === 'needs' && t.handoff)
+      .map(t => ({client_id:t.handoff.client_id || t.client_id,
+        name:t.client_first_name || 'Client', title:t.handoff.title, waiting_since:t.handoff.waiting_since}));
+    const now = new Date();
+    const pending = await supabase.from('appointments')
+      .select('id,starts_at,payment_expires_at,clients(first_name)')
+      .eq('beautician_id',req.beautician.id).eq('status','pending').eq('deposit_status','pending')
+      .gt('deposit_cents',0).or('deposit_paid.is.null,deposit_paid.eq.false')
+      .gte('starts_at',new Date(+now-86400000).toISOString()).order('starts_at');
+    const deposits = pending.error ? null : pending.data.filter(a =>
+      Date.parse(salonWallInstant(a.starts_at,req.beautician.timezone || 'Europe/London')) > +now &&
+      (!a.payment_expires_at || Date.parse(a.payment_expires_at) > +now))
+      .map(a => ({id:a.id,starts_at:a.starts_at,name:a.clients?.first_name || 'Client'}));
+    res.json({waiting,deposits});
+  } catch {
+    res.status(503).json({error:'Could not check your inbox.'});
+  }
+});
+
+// One explicit acknowledgement, never a bulk reset, send or autonomy change.
+// Refresh the handoff before acting and condition the write on that exact row.
+router.post('/thread/:client_id/handled', requireAuth, async (req,res) => {
+  const {message_id, reason, latest_id} = req.body || {};
+  if (![message_id,latest_id].every(x => typeof x === 'string' && x.length > 0) || typeof reason !== 'string')
+    return res.status(400).json({error:'Choose a current message.'});
+  const stale = () => res.status(409).json({error:'The chat changed. Read the latest message first.'});
+  const scoped = q => q.eq('beautician_id',req.beautician.id).eq('client_id',req.params.client_id);
+  try {
+    const {data,error} = await scoped(supabase.from('messages')
+      .select('id,direction,content,created_at,escalated,escalated_reason,resolved,ai_intent,ai_response,send_status'))
+      .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(THREAD_MESSAGE_LIMIT);
+    if (error) throw error;
+    const current = inboxHandoff(data,{replyOwed:replyIsOwed});
+    if (!current?.can_finish || current.message_id !== message_id || current.reason !== reason || data[0]?.id !== latest_id) return stale();
+    const drafts = await scoped(supabase.from('outbound_sends').select('id'))
+      .eq('status','pending_approval').limit(1);
+    if (drafts.error) throw drafts.error;
+    if (!Array.isArray(drafts.data) || drafts.data.length) return stale();
+    let update = scoped(supabase.from('messages').update({resolved:true,resolved_at:new Date().toISOString()}))
+      .eq('id',message_id).eq('direction','inbound').eq('escalated',true).eq('resolved',false);
+    update = reason ? update.eq('escalated_reason',reason) : update.is('escalated_reason',null);
+    const result = await update.is('ai_response',null).select('id').maybeSingle();
+    if (result.error) throw result.error;
+    if (result.data?.id !== message_id) return stale();
+    res.json({handled:true});
+  } catch {
+    res.status(503).json({error:'Could not confirm this change. Check the conversation.'});
+  }
+});
+
 router.get('/threads', requireAuth, async (req, res) => {
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 50));
 
@@ -555,12 +614,12 @@ router.get('/thread/:client_id', requireAuth, async (req, res) => {
           id, client_id, channel, direction, content, created_at,
           ai_handled, media_url, media_type,
           external_message_id, whatsapp_message_id,
-          escalated, escalated_reason, resolved, digital_employee, ai_intent,
+          escalated, escalated_reason, resolved, digital_employee, ai_intent, ai_response,
           delivered_at, read_at, send_status${authorshipAvailable() ? ', authored_by' : ''}
         `)
         .eq('beautician_id', req.beautician.id)
         .eq('client_id', clientId)
-        .order('created_at', { ascending: false })
+        .order('created_at', { ascending: false }).order('id', { ascending: false })
         .limit(THREAD_MESSAGE_LIMIT),
       supabase
         .from('appointments')
@@ -676,6 +735,8 @@ router.get('/thread/:client_id', requireAuth, async (req, res) => {
     // Visits meta. starts_at is SALON WALL TIME in the UTC slot - compare on
     // the ISO string against "now" rendered in the same convention, never
     // through timezone conversion.
+    const handoff = inboxHandoff(data || [], {replyOwed:replyIsOwed});
+    if (handoff && (draftRes.error || !Array.isArray(draftRes.data) || draftRes.data.length)) handoff.can_finish = false;
     const appts = apptRes.data || [];
     const nowIso = new Date().toISOString();
     const completed = appts.filter(a => a.status === 'completed');
@@ -700,7 +761,7 @@ router.get('/thread/:client_id', requireAuth, async (req, res) => {
         last_visit_at: completed.length ? completed[0].starts_at : null,
         next_appointment_at: upcoming.length ? upcoming[0].starts_at : null,
       },
-      handoff: inboxHandoff(data || [], {replyOwed:replyIsOwed}),
+      handoff,
       drafts: draftRes.data || [],
       default_channel: defaultChannel,
       messages,

@@ -76,3 +76,11 @@ describe('The SMS Works transport', () => {
     expect(smsWorksStatus('unrecognised')).toBe('unknown');
   });
 });
+
+it('explains disabled sending without exposing the provider response or trying a second text',async()=>{
+  const request=vi.fn(async()=>Response.json({message:'This account has been disabled. Cannot send message. private detail'},{status:403}));
+  await expect(postSmsWorks(args,{env,request})).rejects.toMatchObject({
+    message:'The SMS provider has disabled sending. Contact Florrie before trying again.',deliveryUnknown:false,safeSmsError:true
+  });
+  expect(request).toHaveBeenCalledTimes(1);
+});

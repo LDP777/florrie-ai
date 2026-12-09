@@ -34,6 +34,7 @@ function makeBuilder(table) {
     select(_cols, opts) { headCount = Boolean(opts?.head); return b; },
     eq() { return b; },
     neq() { return b; },
+    order(){return b;}, range(){return b;}, in(){return b;}, or(){return b;}, like(){return b;}, lte(){return b;},
     gte() { return b; },
     lt() { return b; },
     limit() { return b; },
@@ -91,7 +92,7 @@ describe('a week in which Florrie did nothing', () => {
 describe('a week with a little real work in it', () => {
   it('reports the minutes rather than rounding them away to nothing', async () => {
     // Five AI-handled replies: 5 x 3 minutes = 15 minutes. Under an hour.
-    db.messages = [1, 2, 3, 4, 5].map(i => ({ id: `m${i}` }));
+    db.messages = [1, 2, 3, 4, 5].map(i => ({ id: `m${i}`, created_at:new Date(Date.now()-1000).toISOString(), authored_by:'ai', ai_handled:true, digital_employee:'front_desk', send_status:'sent' }));
 
     const stats = await computeWeekReview('quiet-but-not-empty');
 
@@ -101,7 +102,7 @@ describe('a week with a little real work in it', () => {
   });
 
   it('rounds a real hour to an hour', async () => {
-    db.messages = Array.from({ length: 20 }, (_, i) => ({ id: `m${i}` })); // 60 minutes
+    db.messages = Array.from({ length: 20 }, (_, i) => ({ id: `m${i}`, created_at:new Date(Date.now()-1000).toISOString(), authored_by:'ai', ai_handled:true, digital_employee:'front_desk', send_status:'sent' })); // 60 minutes
 
     const stats = await computeWeekReview('busy-enough');
 
@@ -123,7 +124,7 @@ describe('formatTimeSaved', () => {
   it('says minutes under the hour and hours above it', () => {
     expect(formatTimeSaved(1)).toBe('1 minute');
     expect(formatTimeSaved(59)).toBe('59 minutes');
-    expect(formatTimeSaved(90)).toBe('2 hours');
+    expect(formatTimeSaved(90)).toBe('1 hour 30 minutes');
     expect(formatTimeSaved(360)).toBe('6 hours');
   });
 });

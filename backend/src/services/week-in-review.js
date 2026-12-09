@@ -1,14 +1,7 @@
-/**
- * Week in review
- *
- * Sunday evening, story-shaped: "This week I answered 47 messages, filled 3
- * gaps, brought back 2 clients, saved you about 6 hours." One push linking
- * to /week-review, which renders a Florrie-branded card built to screenshot
- * and share. That screenshot in a beautician group chat is the growth loop.
- *
- * Driven by the hourly tick in index.js: fires once per ISO week per
- * beautician, Sunday 18:00-21:00 her time. Pref key: weekly_review.
- */
+// The Sunday notification and the private report use the same seven salon dates.
+import { reviewPeriod, weeklyResults } from '../lib/weekly-results.js';
+import { readAllMoney } from '../lib/read-all-money.js';
+import { loadTransactions } from '../lib/money-records.js';
 import { supabase } from '../config.js';
 import logger from '../lib/logger.js';
 import { pushTeamUpdate } from './push-notifications.js';
@@ -22,105 +15,26 @@ function isoWeek(d = new Date()) {
   return `${date.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
 }
 
-/**
- * Compute the week's story stats for one beautician. Exported so the
- * /api/activity/week-review endpoint renders the same numbers the push
- * described. Week = last 7 days ending now.
- */
-export async function computeWeekReview(beauticianId) {
-  const to = new Date();
-  const from = new Date(to.getTime() - 7 * 86400000);
-  const fromIso = from.toISOString();
-  const toIso = to.toISOString();
-
-  const [msgRes, actionsRes, apptsRes, txRes, bookingsRes] = await Promise.all([
-    supabase.from('messages')
-      .select('id', { count: 'exact', head: true })
-      .eq('beautician_id', beauticianId)
-      .eq('direction', 'outbound')
-      .eq('ai_handled', true)
-      .gte('created_at', fromIso).lt('created_at', toIso),
-    supabase.from('ai_actions')
-      .select('action_type, client_id, created_at')
-      .eq('beautician_id', beauticianId)
-      .gte('created_at', fromIso).lt('created_at', toIso)
-      .limit(2000),
-    supabase.from('appointments')
-      .select('id, client_id, created_at')
-      .eq('beautician_id', beauticianId)
-      .gte('created_at', fromIso).lt('created_at', toIso)
-      .neq('status', 'cancelled'),
-    supabase.from('transactions')
-      .select('amount_cents')
-      .eq('beautician_id', beauticianId)
-      .gte('created_at', fromIso).lt('created_at', toIso),
-    supabase.from('appointments')
-      .select('id', { count: 'exact', head: true })
-      .eq('beautician_id', beauticianId)
-      .eq('booked_via', 'booking_page')
-      .gte('created_at', fromIso).lt('created_at', toIso),
+export async function computeWeekReview(beauticianId, { now = new Date(), timezone = 'Europe/London', end, db = supabase } = {}) {
+  const period = reviewPeriod(now, timezone || 'Europe/London', end);
+  const all = (table, columns, filter) => readAllMoney(() =>
+    filter(db.from(table).select(columns, { count: 'exact' }).eq('beautician_id', beauticianId))
+      .order('created_at').order('id'));
+  const within = q => q.gte('created_at',period.start).lt('created_at',period.until);
+  const [appointments, replies, offers, nudges, transactions, direct] = await Promise.all([
+    all('appointments','id,client_id,created_at,starts_at,ends_at,status,ai_booked,booked_via,price_cents',within),
+    all('messages','id,created_at,authored_by,ai_handled,digital_employee,send_status,external_message_id,whatsapp_message_id,delivered_at',
+      q => within(q).eq('direction','outbound').eq('authored_by','ai').eq('ai_handled',true)),
+    all('messages','id,client_id,created_at,template_name,send_status',
+      q => q.eq('direction','outbound').like('template_name','gap_offer/%').lt('created_at',period.until)),
+    all('ai_actions','id,client_id,created_at,outcome',
+      q => q.in('action_type',['rebook_nudge','comeback']).eq('outcome','success')
+        .gte('created_at',new Date(Date.parse(period.start)-7*86400000).toISOString()).lt('created_at',period.until)),
+    // Reconcile across dates before filtering. A refund can arrive weeks after a deposit.
+    loadTransactions(db,{id:beauticianId},now),
+    all('appointments','id,created_at',q => q.or('ai_booked.eq.true,booked_via.eq.ai_front_desk').lt('created_at',period.until)),
   ]);
-
-  const messagesAnswered = msgRes.count || 0;
-  const actions = actionsRes.data || [];
-  const appts = apptsRes.data || [];
-
-  // Gaps filled / clients brought back use the SAME attribution as the value
-  // receipt (usage.js): a booking only counts if it landed within the window
-  // after a real offer to that client, one credit per booking. Raw action
-  // counts overstate wildly (every engine log line is an action).
-  const credited = new Set();
-  let gapsFilled = 0;
-  let broughtBack = 0;
-  for (const action of actions) {
-    const type = String(action.action_type || '');
-    const isGap = type.startsWith('gap_fill');
-    const isRebook = type === 'rebook_nudge' || type === 'comeback';
-    if ((!isGap && !isRebook) || !action.client_id) continue;
-    const windowMs = (isGap ? 48 : 168) * 3600 * 1000;
-    const t0 = new Date(action.created_at).getTime();
-    for (const appt of appts) {
-      if (appt.client_id !== action.client_id || credited.has(appt.id)) continue;
-      const dt = new Date(appt.created_at).getTime() - t0;
-      if (dt >= 0 && dt <= windowMs) {
-        credited.add(appt.id);
-        if (isGap) gapsFilled++;
-        else broughtBack++;
-      }
-    }
-  }
-
-  // "Handled" = real front-desk work, not engine diagnostics.
-  const REAL_WORK = new Set(['message_replied', 'booking_created', 'booking_confirmed', 'booking_auto_cancelled', 'rebook_nudge', 'comeback', 'review_request', 'aftercare_sent', 'content_posted']);
-  const realActions = actions.filter(a => REAL_WORK.has(a.action_type) || String(a.action_type).startsWith('gap_fill')).length;
-  const totalHandled = realActions + messagesAnswered;
-  const takingsPence = (txRes.data || []).reduce((s, t) => s + (t.amount_cents || 0), 0);
-  const bookingsTaken = bookingsRes.count || 0;
-
-  // Honest time estimate: ~3 min per handled message, ~5 min per real action.
-  //
-  // This used to be Math.max(1, ...), so a week in which Florrie did precisely
-  // nothing still reported "about 1 hour saved", and the share card printed it
-  // under the "A quiet week" headline. A floor on a derived number is a lie
-  // with a nice bedside manner: it is worst for a brand new account, where the
-  // very first thing the product says about itself is untrue. No floor. Zero
-  // work is zero minutes, and minutes_saved goes out alongside the rounded
-  // hours so the card can say "40 minutes" instead of rounding it to nothing
-  // or up to an hour.
-  const minutesSaved = messagesAnswered * 3 + realActions * 5;
-
-  return {
-    from: fromIso.slice(0, 10),
-    to: toIso.slice(0, 10),
-    messages_answered: messagesAnswered,
-    gaps_filled: gapsFilled,
-    brought_back: broughtBack,
-    bookings_taken: bookingsTaken,
-    total_handled: totalHandled,
-    takings_pence: takingsPence,
-    minutes_saved: minutesSaved,
-    hours_saved: Math.round(minutesSaved / 60),
-  };
+  return weeklyResults({period, appointments, replies, offers, nudges, transactions, directIds:new Set(direct.map(a=>a.id))});
 }
 
 /**
@@ -137,18 +51,19 @@ export function formatTimeSaved(minutes) {
   const m = Math.round(Number(minutes) || 0);
   if (m <= 0) return null;
   if (m < 60) return `${m} minute${m === 1 ? '' : 's'}`;
-  const hours = Math.round(m / 60);
-  return `${hours} hour${hours === 1 ? '' : 's'}`;
+  const hours = Math.floor(m / 60);
+  return `${hours} hour${hours === 1 ? '' : 's'}${m % 60 ? ' ' + formatTimeSaved(m % 60) : ''}`;
 }
 
 function buildPushCopy(stats) {
   const bits = [];
+  if (stats.ai_bookings > 0) bits.push(`booked ${stats.ai_bookings} appointment${stats.ai_bookings === 1 ? '' : 's'}`);
   if (stats.messages_answered > 0) bits.push(`answered ${stats.messages_answered} message${stats.messages_answered === 1 ? '' : 's'}`);
-  if (stats.gaps_filled > 0) bits.push(`filled ${stats.gaps_filled} gap${stats.gaps_filled === 1 ? '' : 's'}`);
-  if (stats.brought_back > 0) bits.push(`brought back ${stats.brought_back} client${stats.brought_back === 1 ? '' : 's'}`);
+  if (stats.gaps_filled > 0) bits.push(`${stats.gaps_filled} gap${stats.gaps_filled === 1 ? '' : 's'} booked after an offer`);
+  if (stats.brought_back > 0) bits.push(`${stats.brought_back} rebooked after a reminder`);
   if (!bits.length) return null; // a quiet week sends nothing
   const saved = formatTimeSaved(stats.minutes_saved);
-  return `This week I ${bits.join(', ')}${saved ? ` and saved you about ${saved}` : ''}. Have a look 🌸`;
+  return `Your week with Florrie · ${bits.join(', ')}${saved ? `. About ${saved} saved` : ''}. 🌸`;
 }
 
 /**
@@ -187,7 +102,7 @@ export async function runWeekInReview() {
         .limit(1);
       if (prior?.length) continue;
 
-      const stats = await computeWeekReview(b.id);
+      const stats = await computeWeekReview(b.id, {timezone:b.timezone});
       const copy = buildPushCopy(stats);
 
       const { error: markErr } = await supabase.from('florrie_decisions').insert({
@@ -204,7 +119,7 @@ export async function runWeekInReview() {
       }
 
       if (copy) {
-        await pushTeamUpdate(b.id, 'weekly_review', copy, { url: '/week-review' });
+        await pushTeamUpdate(b.id, 'weekly_review', copy, { url: '/week-review?end=' + stats.to });
         sent++;
       }
     } catch (err) {

@@ -40,6 +40,12 @@ export async function postSmsWorks({ phone, body, owner, reference, messageType 
   if (!res.ok) {
     // Never log/return the raw provider body: it can contain message content.
     if (res.status === 402) throw failure('SMS credits need topping up. Please contact Florrie.');
+    if (res.status === 403) {
+      const reason = await res.json().catch(() => null);
+      if ([reason?.message,reason?.error].some(value => typeof value === 'string' && /^This account has been disabled\b/i.test(value))) {
+        throw failure('The SMS provider has disabled sending. Contact Florrie before trying again.');
+      }
+    }
     throw failure(`The SMS provider could not accept the text (HTTP ${res.status}).`, res.status >= 500 || res.status === 408);
   }
   let data;
