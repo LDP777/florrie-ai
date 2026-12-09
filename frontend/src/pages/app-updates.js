@@ -5,6 +5,20 @@ export const APP_UPDATES = [
     date: '2026-12-09',
     changes: [
       {
+        id: 'switch-treatment-from-chat',
+        commits: ['7ca5dbc'],
+        title: 'Clients can switch treatments from a message',
+        description: 'Florrie can send a link with the new treatment picked out. Clients check their finish time, price and deposit before they confirm. Their start time stays the same.',
+        to: '/inbox', linkLabel: 'Open Inbox',
+      },
+      {
+        id: 'find-booking-by-email',
+        commits: ['7ca5dbc'],
+        title: 'Lost the booking email?',
+        description: 'Clients can use a fresh email code to find their appointment. If they get stuck after a treatment change link, Florrie can flag the chat for you.',
+        to: '/inbox', linkLabel: 'Open Inbox',
+      },
+      {
         id: 'check-working-days-first',
         commits: ['3776456', 'eada180'],
         title: 'Florrie checks your diary first',

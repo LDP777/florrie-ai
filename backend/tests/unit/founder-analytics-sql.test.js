@@ -32,6 +32,40 @@ async function roleQuery(role,sql,params=[]) {
 }
 
 describe('complete founder aggregates in PostgreSQL', () => {
+  it('counts repeated trouble once per chat, isolates salons and channels, and exposes only totals', async () => {
+    await db.exec(`ALTER TABLE public.messages ADD client_id uuid, ADD channel text, ADD authored_by text,
+      ADD escalated boolean, ADD escalated_reason text, ADD ai_intent text, ADD digital_employee text`);
+    await db.exec(readFileSync(new URL('../../../supabase/migrations/20261209224912_founder_reply_signals.sql',import.meta.url),'utf8'));
+    const base = { beautician_id: salon[0], client_id: randomUUID(), channel: 'instagram', content: 'PRIVATE' };
+    const reply = { ...base, direction: 'outbound', authored_by: 'ai', digital_employee: 'front_desk', created_at: '2026-11-30T23:55Z' };
+    const stuck = { ...base, direction: 'inbound', escalated: true, escalated_reason: 'booking_link_stuck', created_at: start };
+    for (const row of [reply, stuck, { ...stuck, created_at: '2026-12-01T00:03Z' },
+      { ...stuck, channel: 'sms', escalated_reason: 'open_handoff' }, { ...stuck, beautician_id: salon[1] }]) {
+      await insert('messages', { id: randomUUID(), ...row });
+    }
+    const sql = 'select public.founder_reply_signals($1,$2,$2,$3) as report';
+    const read = async internal => (await db.query(sql,[start,end,internal])).rows[0].report;
+    expect(await read(false)).toEqual({ booking_link: { current: 1, previous: 0 }, other_follow_up: { current: 1, previous: 0 } });
+    expect((await read(true)).booking_link.current).toBe(2);
+    await expect(roleQuery('authenticated',sql,[start,end,true])).rejects.toThrow();
+  });
+
+  it('learns a treatment pair only within one salon, denies public writes and removes retired services', async () => {
+    await db.exec('ALTER TABLE public.beauticians ADD PRIMARY KEY(id); ALTER TABLE public.treatments ADD PRIMARY KEY(id)');
+    await db.exec(readFileSync(new URL('../../../supabase/migrations/20261209224913_confirmed_treatment_choices.sql',import.meta.url),'utf8'));
+    const [a,b,c] = [randomUUID(),randomUUID(),randomUUID()];
+    for (const id of [a,b,c]) await insert('treatments',{ id, beautician_id: id===c ? salon[1] : salon[0] });
+    const sql='select public.count_treatment_switch($1,$2,$3)';
+    for (const target of [b,b,b,c]) await db.query(sql,[salon[0],a,target]);
+    expect((await db.query('select * from treatment_switch_counts')).rows).toEqual([
+      { beautician_id:salon[0],original_id:a,replacement_id:b,selections:3 },
+    ]);
+    await expect(roleQuery('anon',sql,[salon[0],a,b])).rejects.toThrow();
+    await expect(roleQuery('authenticated','select * from treatment_switch_counts')).rejects.toThrow();
+    await db.query('delete from treatments where id=$1',[b]);
+    expect((await db.query('select * from treatment_switch_counts')).rows).toEqual([]);
+  });
+
   it('counts Auth identities, unassigned/pending accounts and explicit internal exclusions separately', async () => {
     const result=await snapshot();
     expect(result.accounts).toMatchObject({total:3,approved:1,pending_approval:1,unassigned:1,onboarded:1,recorded_active:0});
