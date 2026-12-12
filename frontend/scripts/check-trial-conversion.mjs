@@ -40,7 +40,8 @@ async function salon(overrides = {}, native = false) {
   await context.addInitScript(() => {
     window.Stripe = () => ({
       elements: () => ({ create: () => ({ mount() {} }), getElement: () => ({ unmount() {} }) }),
-      confirmPayment: async () => {
+      confirmPayment: async ({ confirmParams }) => {
+        if (confirmParams.return_url !== window.location.origin + '/pricing?success=1') throw Error('Wrong checkout return URL');
         if (window.fixturePaymentResult === 'interrupted') throw new Error('Fixture network interruption');
         return { paymentIntent: { status: window.fixturePaymentResult || 'succeeded' } };
       },

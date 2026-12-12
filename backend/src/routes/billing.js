@@ -1,3 +1,4 @@
+import { billingAppUrl } from '../lib/billing-app-url.js';
 import { artistCheckout, abandonArtistCheckout } from '../services/artist-checkout.js';
 import { discardDeletedAccountEvent } from '../services/deleted-account-events.js';
 import { Router } from 'express';
@@ -68,7 +69,7 @@ const PRICE_IDS = {
   florrie_team_annual: process.env.STRIPE_PRICE_FLORRIE_TEAM_ANNUAL || '',
 };
 
-const APP_URL = process.env.APP_URL || 'https://app.florrie.ai';
+const APP_URL = billingAppUrl();
 
 /**
  * Why a plan could not be sold, said to the right person.

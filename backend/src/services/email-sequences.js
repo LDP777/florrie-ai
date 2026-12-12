@@ -1,3 +1,4 @@
+import { billingAppUrl } from '../lib/billing-app-url.js';
 import { googleReviewLink, normaliseGoogleReviewLink } from '../lib/google-review-link.mjs';
 import { supabase } from '../config.js';
 import { sendEmail } from './notifications.js';
@@ -16,7 +17,7 @@ import { isMissingColumnError } from '../lib/junk-classifier.js';
  * Same default as routes/billing.js so the checkout return URLs and the emails
  * cannot drift onto different hosts.
  */
-const APP_URL = (process.env.APP_URL || 'https://app.florrie.ai').replace(/\/+$/, '');
+const APP_URL = billingAppUrl();
 
 /** The page where she can actually pick a plan and pay. A real route. */
 const PLANS_URL = `${APP_URL}/pricing`;

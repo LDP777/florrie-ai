@@ -27,7 +27,10 @@ import Icon from './ui/Icon';
 
 const STRIPE_PK = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY;
 const API = import.meta.env.VITE_API_URL || '';
-const APP_URL = import.meta.env.VITE_APP_URL || 'https://app.florrie.ai';
+const configuredAppUrl = import.meta.env.VITE_APP_URL?.replace(/\/+$/, '');
+const APP_URL = configuredAppUrl && configuredAppUrl !== 'https://app.florrie.ai'
+  ? configuredAppUrl
+  : window.location.origin;
 
 // Wait for Stripe.js CDN script to load
 function waitForStripe(timeout = 8000) {

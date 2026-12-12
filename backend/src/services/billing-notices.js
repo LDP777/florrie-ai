@@ -1,3 +1,4 @@
+import { billingAppUrl } from '../lib/billing-app-url.js';
 import { createHash, randomUUID } from 'node:crypto';
 import Stripe from 'stripe';
 import { supabase } from '../config.js';
@@ -71,7 +72,7 @@ export function createBillingNoticeStore(db) {
   };
 }
 
-export function createBillingNotices({store,stripe,send:sendImpl,now=()=>new Date(),appUrl=process.env.APP_URL||'https://app.florrie.ai'}) {
+export function createBillingNotices({store,stripe,send:sendImpl,now=()=>new Date(),appUrl=billingAppUrl()}) {
   const send=sendImpl||(params=>sendEmail(params));
   async function candidate(ownerId,subscriptionId,{cancellation=false}={}) {
     const owner=await store.owner(ownerId);
