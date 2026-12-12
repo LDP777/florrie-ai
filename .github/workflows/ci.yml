@@ -119,6 +119,7 @@ jobs:
       - run: node frontend/scripts/check-voucher-owner.mjs
         env:
           BROWSER: webkit
+      - run: node frontend/scripts/check-trial-conversion.mjs
       - run: node frontend/scripts/check-native-auth-ui.mjs
       - run: npm run check:voice:browser --workspace frontend
       - run: node scripts/check-password-recovery.mjs

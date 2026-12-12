@@ -335,16 +335,16 @@ function ctaButton(text, url, color = '#92405E') {
 function welcomeDay0(b) {
   const name = b.first_name || 'there';
   const dashUrl = APP_HOME_URL;
+  const offer = 'Your first 14 days are free. No card is needed to start. If you want to stay, choose £29 a month or £290 a year in your web browser.';
+  const fees = 'On each client payment, Florrie takes 1.5% (5p minimum, £5 maximum). The separate processing estimate for a standard UK card is 1.5% plus 20p. On a £10 deposit, you receive £9.50.';
 
   const html = brandedWrapper(b, `
     <h1 style="margin:0 0 12px;color:#2d2a26;font-size:22px;font-weight:700">Hey ${name}, welcome to Florrie</h1>
     <p style="margin:0 0 16px;color:#6b6560;font-size:15px;line-height:1.6">
-      You've just set up the smartest assistant your beauty business has ever had.
-      While you sleep, Florrie answers DMs, handles bookings, chases no-shows,
-      and keeps your finances in order.
+      ${offer} <a href="${PLANS_URL}">View plans</a>
     </p>
     <p style="margin:0 0 16px;color:#6b6560;font-size:15px;line-height:1.6">
-      Your 14-day trial includes every feature, no card needed. Here's what to do first:
+      ${fees}
     </p>
     <table cellpadding="0" cellspacing="0" style="margin:0 0 20px">
       <tr><td style="padding:6px 0;color:#2d2a26;font-size:14px">
@@ -354,7 +354,7 @@ function welcomeDay0(b) {
         <strong>2.</strong> Share your booking link with a client
       </td></tr>
       <tr><td style="padding:6px 0;color:#2d2a26;font-size:14px">
-        <strong>3.</strong> Send a test DM and watch Florrie reply
+        <strong>3.</strong> Check the appointment in your diary
       </td></tr>
     </table>
     ${ctaButton('Open your dashboard', dashUrl, b.brand_color || '#92405E')}
@@ -363,7 +363,7 @@ function welcomeDay0(b) {
     </p>
   `);
 
-  const text = `Hey ${name}, welcome to Florrie!\n\nYour 14-day trial is live. Here's what to do first:\n1. Add your treatments and prices\n2. Share your booking link with a client\n3. Send a test DM and watch Florrie reply\n\nOpen your dashboard: ${dashUrl}\n\nQuestions? Just reply to this email.`;
+  const text = `Hey ${name}, welcome to Florrie!\n\n${offer} ${PLANS_URL}\n\n${fees}\n\nHere's what to do first:\n1. Add your treatments and prices\n2. Share your booking link with a client\n3. Check the appointment in your diary\n\nOpen your dashboard: ${dashUrl}\n\nQuestions? Just reply to this email.`;
 
   return { html, text };
 }

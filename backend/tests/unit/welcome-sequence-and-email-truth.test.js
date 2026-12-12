@@ -246,6 +246,14 @@ describe('the emails point at routes that exist', () => {
 
     expect(body).not.toContain('/dashboard');
     expect(body).toContain('https://app.florrie.test/');
+    const welcome = sent.find(message => /welcome to florrie/i.test(message.subject));
+    for (const version of [welcome.html, welcome.text]) {
+      expect(version).toContain('https://app.florrie.test/pricing');
+      expect(version).toContain('£29 a month or £290 a year in your web browser');
+      expect(version).toContain('Florrie takes 1.5% (5p minimum, £5 maximum)');
+      expect(version).toContain('1.5% plus 20p');
+      expect(version).toContain('£9.50');
+    }
   });
 
   it('the trial reminder quotes the real price and links to the real plans page', async () => {

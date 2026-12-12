@@ -1,3 +1,4 @@
+import CheckoutProblem from './components/CheckoutProblem.jsx';
 import UnavailableTool from './components/UnavailableTool.jsx';
 import './styles/ai-permission.css';
 import './styles/shared-salon.css';
@@ -225,14 +226,14 @@ function TrialExpiredScreen({ onSignOut, variant = 'trial' }) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ plan: 'florrie', interval: 'monthly' }),
+        body: variant === 'past_due' ? undefined : JSON.stringify({ plan: 'florrie', interval: 'monthly' }),
       });
       const data = await res.json().catch(() => ({}));
       if (data?.url) {
         window.location.href = data.url;
         return;
       }
-      setError(data?.error || 'Could not open checkout. Try again in a moment.');
+      setError(data?.error ? data : 'Could not open checkout. Try again in a moment.');
     } catch {
       setError('Could not reach billing. Check your connection and try again.');
     } finally {
@@ -264,11 +265,13 @@ function TrialExpiredScreen({ onSignOut, variant = 'trial' }) {
               {starting ? copy.busy : copy.cta}
             </button>
             {error && (
-              <p style={{ color: 'var(--danger, #9E2B32)', fontSize: 13, lineHeight: 1.5, marginBottom: 12 }}>{error}</p>
+              <div style={{ color: 'var(--danger, #9E2B32)', fontSize: 13, lineHeight: 1.5, marginBottom: 12 }}>
+                <CheckoutProblem problem={error} onClosed={() => setError(null)} />
+              </div>
             )}
-            <a href="/pricing" style={{ display: 'block', color: 'var(--text-secondary, #574A42)', fontSize: 13, textDecoration: 'underline', marginBottom: 12 }}>
+            {variant !== 'past_due' && <a href="/pricing" style={{ display: 'block', color: 'var(--text-secondary, #574A42)', fontSize: 13, textDecoration: 'underline', marginBottom: 12 }}>
               See all plans
-            </a>
+            </a>}
           </>
         )}
         <Button variant="quiet" fullWidth onClick={() => navigate('/settings?section=ai')}>AI permission</Button>
@@ -591,6 +594,14 @@ function OwnerApp() {
   // Account recovery must remain available after a plan ends. This does not
   // grant access to the diary or any other subscription-controlled route.
   if (door && location.pathname !== '/update-password') {
+    if (door !== 'past_due' && !isIOSNative() && matchPath('/pricing', location.pathname)) {
+      return <ErrorBoundary><Suspense fallback={<PageLoader />}>
+        <main>
+          <Button variant="quiet" onClick={() => navigate('/')}>Back to account</Button>
+          <Pricing />
+        </main>
+      </Suspense></ErrorBoundary>;
+    }
     if (location.pathname === '/settings' && new URLSearchParams(location.search).get('section') === 'ai') {
       return <ErrorBoundary><main style={{ maxWidth: 440, margin: '0 auto', padding: 'max(24px, env(safe-area-inset-top)) 18px 24px' }}>
         <Button variant="quiet" onClick={() => navigate('/')}>Back to account</Button>

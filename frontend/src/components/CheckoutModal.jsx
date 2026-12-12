@@ -18,9 +18,11 @@
  *   interval    - 'monthly' | 'annual'
  *   authToken   - JWT from Supabase session
  *   onClose     - called when modal dismissed
- *   onSuccess   - called after successful payment
+ *   onCheckSubscription - confirms the plan on the signed-in account
  */
 import { useState, useEffect, useRef } from 'react';
+import CheckoutProblem from './CheckoutProblem.jsx';
+import Button from './ui/Button.jsx';
 import Icon from './ui/Icon';
 
 const STRIPE_PK = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY;
@@ -51,12 +53,12 @@ const PRICE_LABELS = {
   florrie_team_annual: '£440/year',
 };
 
-export default function CheckoutModal({ plan, interval, authToken, onClose, onSuccess }) {
+export default function CheckoutModal({ plan, interval, authToken, onClose, onCheckSubscription }) {
   const mountRef = useRef(null);
   const stripeRef = useRef(null);
   const elementsRef = useRef(null);
 
-  const [stage, setStage] = useState('loading'); // loading | ready | submitting | success | error
+  const [stage, setStage] = useState('loading');
   const [errorMsg, setErrorMsg] = useState(null);
   // 'payment' charges now; 'setup' saves a card for a trial that is still
   // running. The backend says which. Confirming a SetupIntent as a payment
@@ -81,6 +83,7 @@ export default function CheckoutModal({ plan, interval, authToken, onClose, onSu
       try {
         // 1. Load Stripe.js
         const StripeConstructor = await waitForStripe();
+        if (!mounted) return;
         stripeRef.current = StripeConstructor(STRIPE_PK);
 
         // 2. Create subscription intent on backend
@@ -94,11 +97,17 @@ export default function CheckoutModal({ plan, interval, authToken, onClose, onSu
         });
 
         const data = await res.json();
-        if (!res.ok || data.error) throw new Error(data.error || 'Failed to set up billing');
+        if (!res.ok || data.error) {
+          if (mounted) {
+            setErrorMsg(data.error ? data : 'Failed to set up billing');
+            setStage('error');
+          }
+          return;
+        }
         // Already paying: the backend moved the existing subscription onto
         // this plan instead of opening a second one. Nothing to type.
         if (data.switched) {
-          if (mounted) { setStage('success'); setTimeout(() => onSuccess?.(), 1200); }
+          if (mounted) await checkSubscription();
           return;
         }
         if (!data.clientSecret) throw new Error('No clientSecret returned from server');
@@ -232,28 +241,36 @@ export default function CheckoutModal({ plan, interval, authToken, onClose, onSu
     const confirm = mode === 'setup'
       ? stripeRef.current.confirmSetup.bind(stripeRef.current)
       : stripeRef.current.confirmPayment.bind(stripeRef.current);
-    const { error } = await confirm({
-      elements: elementsRef.current,
-      confirmParams: {
-        return_url: `${APP_URL}/pricing?success=1`,
-      },
-      // Don't redirect for card payments - handle inline
-      redirect: 'if_required',
-    });
-
-    if (error) {
-      // Show error inline, don't close modal
-      setErrorMsg(
-        error.type === 'card_error' || error.type === 'validation_error'
-          ? error.message
-          : (mode === 'setup' ? 'Your card could not be saved. Try a different card or contact support.' : 'Payment failed. Please try a different card or contact support.')
-      );
-      setStage('ready');
-    } else {
-      // Payment confirmed - subscription is now active
-      setStage('success');
-      setTimeout(() => onSuccess?.(), 1200);
+    try {
+      const result = await confirm({
+        elements: elementsRef.current,
+        confirmParams: { return_url: `${APP_URL}/pricing?success=1` },
+        redirect: 'if_required',
+      });
+      if (result.error?.type === 'card_error' || result.error?.type === 'validation_error') {
+        setErrorMsg(result.error.message);
+        setStage('ready');
+        return;
+      }
+      const intent = mode === 'setup' ? result.setupIntent : result.paymentIntent;
+      if (intent?.status === 'succeeded') {
+        await checkSubscription();
+        return;
+      }
+    } catch {
+      // The provider may have accepted payment before the connection dropped.
     }
+    setStage('pending');
+  }
+
+  async function checkSubscription() {
+    setStage('checking');
+    try {
+      if (await onCheckSubscription()) return;
+    } catch {
+      // Offer another status check while the provider or network catches up.
+    }
+    setStage('pending');
   }
 
   const canClose = stage !== 'submitting';
@@ -291,24 +308,25 @@ export default function CheckoutModal({ plan, interval, authToken, onClose, onSu
         {stage === 'error' && (
           <div style={S.centreWrap}>
             <div style={S.errorIcon}><Icon name="alert-triangle" size={15} /></div>
-            <div style={S.errorBig}>{errorMsg}</div>
+            <div style={S.errorBig}><CheckoutProblem problem={errorMsg} onClosed={onClose} /></div>
             <button onClick={onClose} style={S.ghostBtn}>Close</button>
           </div>
         )}
 
-        {/* Success */}
-        {stage === 'success' && (
-          <div style={S.centreWrap}>
-            <div style={S.successIcon}><Icon name="check" size={32} /></div>
-            <div style={S.successText}>You're subscribed!</div>
-            <div style={S.dimText}>Setting up your account…</div>
+        {(stage === 'checking' || stage === 'pending') && (
+          <div style={S.centreWrap} role="status">
+            <div style={S.successText}>Checking your subscription</div>
+            <p style={S.dimText}>We’re waiting for payment confirmation. Check here before trying another payment.</p>
+            <Button variant="secondary" disabled={stage === 'checking'} onClick={checkSubscription}>
+              {stage === 'checking' ? 'Checking…' : 'Check subscription status'}
+            </Button>
           </div>
         )}
 
         {/* Payment form - always rendered so Stripe can mount, hidden when not needed */}
         <form
           onSubmit={handleSubmit}
-          style={{ display: stage === 'loading' || stage === 'error' || stage === 'success' ? 'none' : 'block', padding: '0 20px 20px' }}
+          style={{ display: stage === 'ready' || stage === 'submitting' ? 'block' : 'none', padding: '0 20px 20px' }}
         >
           {/* Payment Element mounts here */}
           <div ref={mountRef} style={S.elementMount} />

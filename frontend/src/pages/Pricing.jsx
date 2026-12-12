@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { useBeautician, supabase } from '../lib/supabase.js';
 import { PLAN, TEAM_ADDON, getPlanName, isPaidPlan } from '../lib/subscription.js';
 import { ds, type } from '../lib/designSystem.js';
+import CheckoutProblem from '../components/CheckoutProblem.jsx';
 import CheckoutModal from '../components/CheckoutModal.jsx';
 import { isIOSNative } from '../lib/platform.js';
 import Icon from '../components/ui/Icon';
@@ -32,14 +33,14 @@ export default function Pricing() {
     );
   }
 
-  const { beautician } = useBeautician();
+  const { beautician, refresh } = useBeautician();
   const currentPlan = beautician?.subscription_plan || 'trial';
   const status = beautician?.subscription_status || 'trial';
   const trialEnd = beautician?.trial_ends_at ? new Date(beautician.trial_ends_at) : null;
   const [loading, setLoading] = useState(null);
   const [error, setError] = useState(null);
   const [interval, setInterval] = useState('monthly');
-  const [modal, setModal] = useState(null); // { plan, token } | null
+  const [modal, setModal] = useState(null);
 
   const daysLeft = trialEnd ? Math.max(0, Math.ceil((trialEnd - Date.now()) / 86400000)) : 0;
   const trialExpired = currentPlan === 'trial' && trialEnd && daysLeft === 0;
@@ -62,7 +63,7 @@ export default function Pricing() {
       // If Stripe publishable key is available, open Payment Element modal.
       // Otherwise fall back to Stripe Checkout redirect.
       if (import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY) {
-        setModal({ plan: planId, token });
+        setModal({ plan: planId, interval, token });
       } else {
         const res = await fetch(`${API}/api/billing/create-checkout`, {
           method: 'POST',
@@ -78,7 +79,7 @@ export default function Pricing() {
           // place to go (the pricing page, or the billing portal).
           window.location.href = data.url;
         } else {
-          setError(data.error || 'Failed to start checkout');
+          setError(data.error ? data : 'Failed to start checkout');
         }
       }
     } catch {
@@ -119,10 +120,11 @@ export default function Pricing() {
   const showPrice = interval === 'annual' ? PLAN.annualLabel : PLAN.monthlyLabel;
   const seatPrice = interval === 'annual' ? TEAM_ADDON.seatAnnualLabel : TEAM_ADDON.seatMonthlyLabel;
 
-  function handleCheckoutSuccess() {
-    setModal(null);
-    // Reload so the current-plan banner reflects the new subscription
+  async function checkSubscription() {
+    const owner = await refresh({ force: true });
+    if (!owner || owner.subscription_status !== 'active' || owner.subscription_plan !== modal?.plan) return false;
     window.location.reload();
+    return true;
   }
 
   return (
@@ -138,7 +140,7 @@ export default function Pricing() {
             <div style={S.bannerTrial}>
               {daysLeft > 0
                 ? `${daysLeft} day${daysLeft !== 1 ? 's' : ''} left on trial`
-                : 'Trial expired - subscribe to keep your data'}
+                : 'Your trial has ended'}
             </div>
           )}
           {isActive && (
@@ -156,7 +158,9 @@ export default function Pricing() {
         )}
       </div>
 
-      {error && <div style={S.error}>{error}</div>}
+      {error && <div style={S.error}>
+        <CheckoutProblem problem={error} onClosed={() => setError(null)} />
+      </div>}
 
       {/* Monthly / Annual toggle */}
       <div style={S.toggleWrap}>
@@ -219,9 +223,11 @@ export default function Pricing() {
             </div>
           ))}
         </div>
-        {currentPlan === 'florrie_team' ? (
+        {isPastDue ? (
+          <div style={S.teamNote}>Update your payment card before changing plans.</div>
+        ) : currentPlan === 'florrie_team' && !hasEnded ? (
           <div style={S.currentLabel}>Current Plan</div>
-        ) : isPaidPlan(currentPlan) ? (
+        ) : isActive ? (
           <button
             onClick={() => handleUpgrade('florrie_team')}
             disabled={loading === 'florrie_team'}
@@ -245,10 +251,10 @@ export default function Pricing() {
       {modal && (
         <CheckoutModal
           plan={modal.plan}
-          interval={interval}
+          interval={modal.interval}
           authToken={modal.token}
           onClose={() => setModal(null)}
-          onSuccess={handleCheckoutSuccess}
+          onCheckSubscription={checkSubscription}
         />
       )}
 
@@ -256,7 +262,7 @@ export default function Pricing() {
       <div style={S.faq}>
         <div style={S.faqItem}>
           <div style={S.faqQ}>What happens when my trial ends?</div>
-          <div style={S.faqA}>Your account goes read-only. All your data is safe - subscribe any time to pick up where you left off.</div>
+          <div style={S.faqA}>Your diary locks when the trial ends. Choose a plan on the website to open it again.</div>
         </div>
         <div style={S.faqItem}>
           <div style={S.faqQ}>What about messages over 120/month?</div>
