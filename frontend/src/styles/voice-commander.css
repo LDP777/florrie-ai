@@ -209,7 +209,7 @@
 .fl-command-draft-hint, .fl-command-history-note { color: var(--text-secondary); font-size: 11px; line-height: 1.6; }
 .fl-command-draft-hint { margin: 10px 4px; }
 .fl-command-history-note { border-top: 1px solid var(--border); padding-top: 8px; }
-.fl-command-stage .fl-command-hint { margin: 23px auto 0; max-width: 300px; text-align: center; color: var(--text-muted); font-size: 11px; line-height: 1.6; }
+.fl-command-input .fl-command-hint { margin: 4px auto 0; max-width: 300px; text-align: center; color: var(--text-muted); font-size: 11px; line-height: 1.6; }
 .fl-command-wave { display: flex; align-items: center; gap: 3px; height: 20px; }
 .fl-command-wave i { width: 3px; height: 10px; background: currentColor; border-radius: 3px; }
 .fl-command-wave i:nth-child(2n) { height: 19px; }
@@ -304,7 +304,7 @@
   overscroll-behavior-y: contain;
 }
 .voice-page-frame .has-conversation .fl-command-stack.is-expanded { max-height: 60%; }
-.voice-page-frame .fl-command-stage .fl-command-hint { flex: none; margin-top: 6px; }
+.fl-command-input .fl-command-hint:empty { display: none; }
 .voice-page-frame .fl-command-shortcuts > button { min-height: 44px; padding-block: 5px; }
 @media (max-height: 750px) {
   .voice-page-frame .fl-command-stage .fl-voice-emblem,

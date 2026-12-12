@@ -841,6 +841,11 @@ export default function VoiceCommander() {
                 onClick={() => { setDraftHint(keyboardHint); inputRef.current?.focus(); }}>Type to ask<Icon name="edit" size={17} /></button>}
             </div>
           </div>
+          <p className="fl-command-hint" role="status">
+            {hidden ? 'Show client details to use voice or send a request.' : isRecording ? 'Listening. Tap the wave to stop.' : isProcessing ? 'Thinking it through…'
+              : draftHint ? '' : speechSupported ? voiceEnabled ? 'Tap the flower to speak. Tap + to explore.' : 'Voice is optional. You can always type to Florrie.'
+              : 'Type above or use the microphone on your keyboard.'}
+          </p>
         </form>
       </EffectFrame>
       {draftHint && <p className="fl-command-draft-hint" role="status"><PrivateText>{draftHint}</PrivateText></p>}
@@ -960,11 +965,6 @@ export default function VoiceCommander() {
       {hasConversation && <div className={`fl-command-stack ${showIdeas ? 'is-expanded' : ''}`}>{composer}
         {showIdeas && <div id="fl-command-ideas" className="fl-command-deck is-expanded">{taskPicker}</div>}
       </div>}
-      <p className="fl-command-hint" role="status">
-        {hidden ? 'Show client details to use voice or send a request.' : isRecording ? 'Listening. Tap the wave to stop.' : isProcessing ? 'Thinking it through…'
-          : draftHint ? '' : speechSupported ? voiceEnabled ? 'Tap the flower to speak. Tap + to explore.' : 'Voice is optional. You can always type to Florrie.'
-          : 'Type above or use the microphone on your keyboard.'}
-      </p>
       </section>
     </div>
   );
