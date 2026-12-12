@@ -1,3 +1,4 @@
+import { artistCheckout, abandonArtistCheckout } from '../services/artist-checkout.js';
 import { discardDeletedAccountEvent } from '../services/deleted-account-events.js';
 import { Router } from 'express';
 import Stripe from 'stripe';
@@ -15,6 +16,21 @@ import { notifySubscriptionBilling } from '../services/billing-notices.js';
 import { subscriptionPeriodEnd } from '../lib/stripe-billing-period.js';
 
 const router = Router();
+
+export async function createBillingCustomer(owner) {
+  // Only immutable fields belong to a create operation that may be replayed.
+  const customer = await stripe.customers.create({ metadata: { beautician_id: owner.id } },
+    { idempotencyKey: `billing:${owner.id}:customer` });
+  await stripe.customers.update(customer.id, {
+    email: owner.email,
+    metadata: { business_name: owner.business_name || '' },
+  });
+  return customer;
+}
+
+function needsPaymentRecovery(owner, sub) {
+  return owner.subscription_status === 'past_due' || ['past_due', 'unpaid', 'paused'].includes(sub.status);
+}
 
 /**
  * Save a freshly created Stripe customer id on the beautician row and READ
@@ -80,12 +96,24 @@ function planProblem(plan, interval) {
  * Creating a second one is how "Add team features" charged £29 + £44.
  * @returns {Promise<object|null>} the Stripe subscription, or null
  */
-async function liveSubscriptionFor(beautician) {
+export async function liveSubscriptionFor(beautician) {
   const id = beautician?.subscription_stripe_id;
-  if (!id || !stripe) return null;
   try {
+    if (!id) {
+      if (beautician?.subscription_status === 'past_due' ||
+          (beautician?.subscription_status === 'active' && PAID_PLANS.includes(beautician.subscription_plan))) {
+        throw new Error('Missing subscription ID for existing billing');
+      }
+      return null;
+    }
     const sub = await stripe.subscriptions.retrieve(id);
-    return ['active', 'trialing', 'past_due', 'unpaid'].includes(sub.status) ? sub : null;
+    // An incomplete first payment is still a card form, not a failed renewal.
+    if (sub.status === 'incomplete' && beautician.subscription_status !== 'past_due') return null;
+    if (['canceled', 'incomplete_expired'].includes(sub.status)) {
+      if (beautician.subscription_status === 'past_due') throw new Error('Conflicting renewal status');
+      return null;
+    }
+    return sub;
   } catch (err) {
     logger.warn({ err, subscriptionId: id }, 'Could not verify the existing subscription; refusing to create another');
     const error = new Error('We could not check your current subscription. Please try again.');
@@ -108,22 +136,37 @@ async function switchPlan(sub, priceId, metadata, quantity = 1) {
 }
 
 /**
- * Cancel this customer's abandoned card-form subscriptions before making a
- * new one, so reopening the modal does not leave a trail of drafts behind.
+ * A paid subscription can reach Stripe before its webhook reaches our row.
+ * Verify the customer's complete inventory before offering another checkout.
+ * Return only first-payment drafts owned by this artist for the card form.
  */
-async function cancelCardlessDrafts(stripeCustomerId, beauticianId) {
+export async function checkoutDraftsFor(customer, ownerId) {
+  const drafts = [];
+  let startingAfter;
   try {
-    const list = await stripe.subscriptions.list({ customer: stripeCustomerId, status: 'all', limit: 20 });
-    for (const sub of list.data || []) {
-      if (sub.metadata?.beautician_id !== beauticianId) continue;
-      const draft = (sub.status === 'trialing' && !sub.default_payment_method && sub.trial_settings?.end_behavior?.missing_payment_method === 'cancel')
-        || sub.status === 'incomplete';
-      if (draft) {
-        await stripe.subscriptions.cancel(sub.id).catch(err => logger.warn({ err, subscriptionId: sub.id }, 'Could not cancel a draft subscription'));
+    for (;;) {
+      const page = await stripe.subscriptions.list({
+        customer, status: 'all', limit: 100,
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      });
+      for (const sub of page.data) {
+        if (['canceled', 'incomplete_expired'].includes(sub.status)) continue;
+        if (sub.metadata?.beautician_id === ownerId && (sub.status === 'incomplete' || isCardlessDraft(sub))) {
+          drafts.push(sub);
+          continue;
+        }
+        throw new Error('Existing customer subscription awaiting reconciliation');
       }
+      if (!page.has_more) return drafts;
+      const lastId = page.data.at(-1)?.id;
+      if (!lastId || lastId === startingAfter) throw new Error('Incomplete customer subscription inventory');
+      startingAfter = lastId;
     }
   } catch (err) {
-    logger.warn({ err, stripeCustomerId }, 'Could not list subscriptions to clear drafts');
+    logger.warn({ err, ownerId }, 'Could not clear customer for a new subscription');
+    const error = new Error('We are checking your existing billing. Please try again shortly.');
+    error.code = 'subscription_lookup_unavailable';
+    throw error;
   }
 }
 
@@ -246,7 +289,7 @@ router.post('/create-checkout', requireAuth, async (req, res) => {
     const live = await liveSubscriptionFor(beautician);
     if (live) {
       const currentPrice = live.items?.data?.[0]?.price?.id;
-      if (currentPrice === PRICE_IDS[priceKey]) {
+      if (needsPaymentRecovery(beautician, live) || currentPrice === PRICE_IDS[priceKey]) {
         const portal = await stripe.billingPortal.sessions.create({ customer: live.customer, return_url: `${APP_URL}/pricing` });
         return res.json({ alreadySubscribed: true, url: portal.url });
       }
@@ -258,27 +301,15 @@ router.post('/create-checkout', requireAuth, async (req, res) => {
 
     // Create Stripe customer if needed
     if (!stripeCustomerId) {
-      const customer = await stripe.customers.create({
-        email: beautician.email,
-        metadata: {
-          beautician_id: beautician.id,
-          business_name: beautician.business_name || '',
-        },
-      });
+      const customer = await createBillingCustomer(beautician);
       stripeCustomerId = customer.id;
       await persistStripeCustomerId(beautician.id, stripeCustomerId, 'create-checkout');
     }
 
-    // Days of trial this account still has coming. Onboarding asks for a
-    // trial on day 0 and gets the full 14. Coming back through the same door
-    // on day 5 gets the 9 that are left, not a fresh 14: the trial is a
-    // property of the account, not of the checkout you happen to open.
-    // remainingTrialDays returns 0 for a trial that has run out, and 0 is
-    // falsy: `|| TRIAL_DAYS` handed anyone re-entering onboarding after
-    // expiry a fresh fourteen days. A fresh account with no trial recorded
-    // still gets the full trial; that is the only fallback.
-    const remaining = remainingTrialDays(beautician);
-    const trialDays = trial ? (beautician.trial_ends_at ? remaining : TRIAL_DAYS) : 0;
+    const drafts = await checkoutDraftsFor(stripeCustomerId, beautician.id);
+
+    // Auth supplies the original trial end, including for legacy accounts.
+    const trialDays = remainingTrialDays(beautician);
 
     // Build session params — embedded mode uses client_secret + return_url,
     // redirect mode uses success_url + cancel_url
@@ -319,7 +350,7 @@ router.post('/create-checkout', requireAuth, async (req, res) => {
       sessionParams.cancel_url = `${APP_URL}${cancelPath}`;
     }
 
-    const session = await stripe.checkout.sessions.create(sessionParams);
+    const { object:session } = await artistCheckout(stripe, beautician.id, embedded ? 'hosted_embedded' : 'hosted', PRICE_IDS[priceKey], sessionParams, drafts);
 
     if (embedded) {
       res.json({ clientSecret: session.client_secret });
@@ -327,6 +358,7 @@ router.post('/create-checkout', requireAuth, async (req, res) => {
       res.json({ url: session.url });
     }
   } catch (error) {
+    if (error.billingResponse) return res.status(error.billingResponse.status).json(error.billingResponse.body);
     if (error.code === 'subscription_lookup_unavailable') return res.status(503).json({ error: error.message });
     logger.error({ err: error }, 'Failed to create checkout session');
     res.status(500).json({ error: 'Something went wrong' });
@@ -373,6 +405,9 @@ router.post('/create-subscription-intent', requireAuth, async (req, res) => {
     // than opening a card form for a second one.
     const live = await liveSubscriptionFor(beautician);
     if (live) {
+      if (needsPaymentRecovery(beautician, live)) {
+        return res.status(409).json({ error: 'Open billing settings to resolve the payment on your existing subscription.', alreadySubscribed: true });
+      }
       const currentPrice = live.items?.data?.[0]?.price?.id;
       if (currentPrice === PRICE_IDS[priceKey]) {
         return res.status(409).json({ error: 'You are already on this plan.', alreadySubscribed: true });
@@ -385,25 +420,15 @@ router.post('/create-subscription-intent', requireAuth, async (req, res) => {
 
     // Create Stripe customer if needed
     if (!stripeCustomerId) {
-      const customer = await stripe.customers.create({
-        email: beautician.email,
-        metadata: {
-          beautician_id: beautician.id,
-          business_name: beautician.business_name || '',
-        },
-      });
+      const customer = await createBillingCustomer(beautician);
       stripeCustomerId = customer.id;
       await persistStripeCustomerId(beautician.id, stripeCustomerId, 'create-subscription-intent');
     }
 
     const trialDays = remainingTrialDays(beautician);
 
-    // Reopening the modal, or toggling monthly/annual, used to leave a fresh
-    // subscription behind each time. Clear the drafts first.
-    await cancelCardlessDrafts(stripeCustomerId, beautician.id);
-
-    // Create subscription in incomplete state — card collected via Payment Element
-    const subscription = await stripe.subscriptions.create({
+    const drafts = await checkoutDraftsFor(stripeCustomerId, beautician.id);
+    const subscriptionParams = {
       customer: stripeCustomerId,
       items: [{ price: PRICE_IDS[priceKey] }],
       payment_behavior: 'default_incomplete',
@@ -421,7 +446,8 @@ router.post('/create-subscription-intent', requireAuth, async (req, res) => {
         : {}),
       expand: ['latest_invoice.payment_intent', 'pending_setup_intent'],
       metadata: subscriptionMetadata({ beauticianId: beautician.id, plan, interval }),
-    });
+    };
+    const {object:subscription, params:savedParams} = await artistCheckout(stripe, beautician.id, 'card', PRICE_IDS[priceKey], subscriptionParams, drafts);
 
     const paymentIntent = subscription.latest_invoice?.payment_intent || null;
     const setupIntent = subscription.pending_setup_intent || null;
@@ -446,15 +472,30 @@ router.post('/create-subscription-intent', requireAuth, async (req, res) => {
       clientSecret: intent.clientSecret,
       mode: intent.mode,
       subscriptionId: subscription.id,
-      trialDays,
+      trialDays:savedParams.trial_period_days || 0,
       trialEndsAt: subscription.trial_end
         ? new Date(subscription.trial_end * 1000).toISOString()
         : null,
     });
   } catch (error) {
+    if (error.billingResponse) return res.status(error.billingResponse.status).json(error.billingResponse.body);
     if (error.code === 'subscription_lookup_unavailable') return res.status(503).json({ error: error.message });
     logger.error({ err: error }, 'Failed to create subscription intent');
     res.status(500).json({ error: 'Something went wrong' });
+  }
+});
+
+router.post('/abandon-checkout', requireAuth, async (req, res) => {
+  const attempt = req.body?.checkoutAttemptId;
+  if (typeof attempt !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(attempt)) {
+    return res.status(400).json({error:'Invalid checkout reference.'});
+  }
+  try {
+    await abandonArtistCheckout(stripe, req.beautician.id, attempt);
+    return res.json({closed:true});
+  } catch (error) {
+    if (error.billingResponse) return res.status(error.billingResponse.status).json(error.billingResponse.body);
+    return res.status(503).json({error:'We could not confirm that checkout closed. Please try again.'});
   }
 });
 
@@ -605,7 +646,9 @@ export async function handleBillingEvent(event, res) {
             extra: { beauticianId, subscriptionId: sub.id, problem, found },
           });
         }
-        if (beauticianId && isCardlessDraft(sub)) {
+        if (beauticianId && (isCardlessDraft(sub) ||
+          (sub.metadata?.florrie_checkout_claim && sub.status === 'incomplete' && !current?.subscription_stripe_id))) {
+          subscriptionNoticeRelevant = false;
           logger.info({ beauticianId, subscriptionId: sub.id }, 'Cardless draft subscription, leaving the account untouched');
           break;
         }
@@ -668,7 +711,8 @@ export async function handleBillingEvent(event, res) {
             .maybeSingle();
           if (readErr) throw readErr;
           if (!current) { subscriptionNoticeRelevant = false; break; }
-          if (current?.subscription_stripe_id && current.subscription_stripe_id !== sub.id) {
+          if ((!current.subscription_stripe_id && sub.metadata?.florrie_checkout_claim) ||
+              (current.subscription_stripe_id && current.subscription_stripe_id !== sub.id)) {
             subscriptionNoticeRelevant = false;
             logger.info({ beauticianId, subscriptionId: sub.id, onFile: current.subscription_stripe_id }, 'Deleted subscription is not the one on file, ignoring');
             break;

@@ -1,3 +1,4 @@
+import { artistCheckout } from '../services/artist-checkout.js';
 import { settleCourseCheckout } from '../services/course-checkout.js';
 import { discardDeletedAccountEvent } from '../services/deleted-account-events.js';
 import { handlesRescheduleRefund } from '../services/reschedule-payments.js';
@@ -30,7 +31,7 @@ import { requireCronKey } from '../middleware/security.js';
 // The plan name is written in routes/billing.js and read here. Importing the
 // reader from the writer is the whole point: the key cannot drift apart again
 // without breaking the import.
-import { readPlanFromMetadata, PLAN_METADATA_KEY } from './billing.js';
+import { readPlanFromMetadata, PLAN_METADATA_KEY, checkoutDraftsFor, createBillingCustomer, liveSubscriptionFor, remainingTrialDays } from './billing.js';
 import { internalStatusFor, isCardlessDraft } from '../lib/subscription-status.js';
 import { subscriptionPeriodEnd } from '../lib/stripe-billing-period.js';
 import { handleDunningEvent } from '../services/dunning.js';
@@ -327,13 +328,15 @@ router.post('/subscribe', requireAuth, requireStripe, async (req, res) => {
   }
 
   try {
+    const existing = await liveSubscriptionFor(req.beautician);
+    if (existing) {
+      const portal = await stripe.billingPortal.sessions.create({ customer: existing.customer, return_url: `${FRONTEND_URL}/settings` });
+      return res.json({ alreadySubscribed: true, url: portal.url });
+    }
     // Ensure customer exists in Stripe
     let customerId = req.beautician.stripe_customer_id;
     if (!customerId) {
-      const customer = await stripe.customers.create({
-        email: req.beautician.email,
-        metadata: { beautician_id: req.beautician.id },
-      });
+      const customer = await createBillingCustomer(req.beautician);
       customerId = customer.id;
       // The customer already exists in Stripe whether or not this row write
       // lands, so a failed write still returns the checkout URL. It is logged
@@ -353,6 +356,8 @@ router.post('/subscribe', requireAuth, requireStripe, async (req, res) => {
       }
     }
 
+    const drafts = await checkoutDraftsFor(customerId, req.beautician.id);
+
     // One seat per active staff member on the team plan. This has no effect
     // on the amount charged until the Stripe price is per-seat: the 'Florrie
     // Team' price created by backend/scripts/stripe-setup.js (around line 36)
@@ -361,20 +366,23 @@ router.post('/subscribe', requireAuth, requireStripe, async (req, res) => {
     // against a per-seat price. Set the flag and the staff count goes through.
     const quantity = await teamSeatQuantity(supabase, req.beautician.id, plan_id);
 
-    const session = await stripe.checkout.sessions.create({
+    const params = {
       mode: 'subscription',
       customer: customerId,
       line_items: [{ price: plan.stripe_price_id, quantity }],
       success_url: `${FRONTEND_URL}/settings?plan=success`,
       cancel_url: `${FRONTEND_URL}/settings?plan=cancelled`,
       subscription_data: {
-        trial_period_days: req.beautician.subscription_plan === 'trial' ? 14 : undefined,
+        trial_period_days: remainingTrialDays(req.beautician) || undefined,
         metadata: { beautician_id: req.beautician.id, plan_id },
       },
-    });
+    };
 
+    const {object:session} = await artistCheckout(stripe, req.beautician.id, 'legacy', plan.stripe_price_id, params, drafts);
     res.json({ url: session.url });
   } catch (err) {
+    if (err.billingResponse) return res.status(err.billingResponse.status).json(err.billingResponse.body);
+    if (err.code === 'subscription_lookup_unavailable') return res.status(503).json({ error: err.message });
     logger.error({ err }, 'Subscribe error');
     logger.error({ err }, 'Stripe operation failed');
     res.status(500).json({ error: 'Something went wrong' });

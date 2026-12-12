@@ -17,6 +17,7 @@
  * And the team plan hardcoded quantity: 1 on every checkout line while
  * lib/tiers.js carried a calculateTeamCost nobody called.
  */
+import { artistCheckoutDb } from '../fixtures/artist-checkout-db.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import express from 'express';
 import { createServer } from 'node:http';
@@ -35,6 +36,7 @@ const src = (rel) => readFileSync(join(here, '../../src', rel), 'utf8');
 /* ------------------------------------------------------------- the stripe -- */
 const stripeState = { checkoutSessions: [], accounts: new Map(), accountCreates: [], accountLinks: [], staleAccount: false, customerCreates: [], afterCustomerCreate: null };
 const fakeStripe = {
+  subscriptions: { list: vi.fn(async () => ({data:[]})) },
   accounts: {
     retrieve: async () => {
       if (stripeState.staleAccount) throw Object.assign(new Error('No such account'), { statusCode: 404 });
@@ -48,13 +50,14 @@ const fakeStripe = {
     },
   },
   accountLinks: { create: async params => { stripeState.accountLinks.push(params); return { url: 'https://connect.stripe.test/onboard' }; } },
-  customers: { create: async params => {
+  customers: { update: vi.fn(), create: async params => {
     stripeState.customerCreates.push(params);
     stripeState.afterCustomerCreate?.();
     return { id: 'cus_new' };
   } },
   checkout: {
     sessions: {
+      list: async () => ({data:[]}),
       create: async (params) => {
         stripeState.checkoutSessions.push(params);
         return { id: 'cs_1', url: 'https://checkout.example/cs_1', client_secret: 'cs_secret', payment_intent: 'pi_1' };
@@ -108,7 +111,8 @@ function makeBuilder(table) {
   };
   return b;
 }
-const supabase = { from: t => makeBuilder(t) };
+const checkoutDb = await artistCheckoutDb();
+const supabase = { rpc:checkoutDb.rpc, from: t => t === 'artist_checkout_claims' ? checkoutDb.from() : makeBuilder(t) };
 
 const loggedErrors = [];
 let currentBeautician = null;
@@ -143,7 +147,8 @@ const post = (path, body) => fetch(`http://127.0.0.1:${PORT}${path}`, {
   body: JSON.stringify(body),
 }).then(async r => ({ status: r.status, body: await r.json().catch(() => ({})) }));
 
-beforeEach(() => {
+beforeEach(async () => {
+  await checkoutDb.reset();
   stripeState.checkoutSessions = [];
   stripeState.accounts.clear();
   stripeState.accountCreates = [];
@@ -158,14 +163,14 @@ beforeEach(() => {
   dbState.failBeauticianRead = false;
   delete process.env.STRIPE_TEAM_PRICE_PER_SEAT;
   currentBeautician = {
-    id: 'biz-1', email: 'ellie@example.com', stripe_customer_id: null,
-    subscription_plan: 'florrie', subscription_status: 'active',
+    id: 'b61134a9-718e-4117-a3f9-85a199339ad3', email: 'ellie@example.com', stripe_customer_id: null,
+    subscription_plan: 'trial', subscription_status: 'trial',
     trial_ends_at: null, created_at: '2026-01-01T00:00:00Z',
   };
-  db.beauticians = [{ id: 'biz-1', stripe_customer_id: null, stripe_account_id: 'acct_1', stripe_onboarding_complete: true, business_name: 'Ellie Lashes' }];
+  db.beauticians = [{ id: 'b61134a9-718e-4117-a3f9-85a199339ad3', stripe_customer_id: null, stripe_account_id: 'acct_1', stripe_onboarding_complete: true, business_name: 'Ellie Lashes' }];
   db.plans = [{ id: 'florrie_team', stripe_price_id: 'price_team_monthly' }, { id: 'florrie', stripe_price_id: 'price_florrie_monthly' }];
   db.team_members = [];
-  db.appointments = [{ id: 'appt-1', beautician_id: 'biz-1' }];
+  db.appointments = [{ id: 'appt-1', beautician_id: 'b61134a9-718e-4117-a3f9-85a199339ad3' }];
   db.clients = [];
 });
 
@@ -206,7 +211,7 @@ describe('saving a new stripe_customer_id', () => {
 describe('the Stripe Connect gate on /api/stripe/checkout', () => {
   it('a read failure is a 500 that says so, not a claim the salon has not set up Stripe', async () => {
     dbState.failBeauticianRead = true;
-    const r = await post('/api/stripe/checkout', { appointment_id: 'appt-1', beautician_id: 'biz-1', amount_cents: 1000 });
+    const r = await post('/api/stripe/checkout', { appointment_id: 'appt-1', beautician_id: 'b61134a9-718e-4117-a3f9-85a199339ad3', amount_cents: 1000 });
     expect(r.status).toBe(500);
     expect(r.body.error).not.toMatch(/has not completed Stripe setup/);
     expect(loggedErrors.some(([, msg]) => /Connect gate/.test(msg))).toBe(true);
@@ -214,7 +219,7 @@ describe('the Stripe Connect gate on /api/stripe/checkout', () => {
 
   it('a salon that really has not finished onboarding still gets the 400', async () => {
     db.beauticians[0].stripe_onboarding_complete = false;
-    const r = await post('/api/stripe/checkout', { appointment_id: 'appt-1', beautician_id: 'biz-1', amount_cents: 1000 });
+    const r = await post('/api/stripe/checkout', { appointment_id: 'appt-1', beautician_id: 'b61134a9-718e-4117-a3f9-85a199339ad3', amount_cents: 1000 });
     expect(r.status).toBe(400);
     expect(r.body.error).toMatch(/has not completed Stripe setup/);
   });
@@ -223,7 +228,7 @@ describe('the Stripe Connect gate on /api/stripe/checkout', () => {
 describe('a save-card link requires its customer binding to be saved first', () => {
   beforeEach(() => {
     Object.assign(currentBeautician, { stripe_account_id: 'acct_1', stripe_onboarding_complete: true });
-    db.clients = [{ id: 'client-1', beautician_id: 'biz-1', first_name: 'Fictional', stripe_customer_id: null }];
+    db.clients = [{ id: 'client-1', beautician_id: 'b61134a9-718e-4117-a3f9-85a199339ad3', first_name: 'Fictional', stripe_customer_id: null }];
     db.appointments[0].client_id = 'client-1';
     db.appointments[0].clients = db.clients[0];
   });
@@ -234,7 +239,7 @@ describe('a save-card link requires its customer binding to be saved first', () 
     expect(stripeState.checkoutSessions).toHaveLength(1);
     expect(stripeState.checkoutSessions[0]).toMatchObject({
       mode: 'setup', customer: 'cus_new',
-      metadata: { appointment_id: 'appt-1', beautician_id: 'biz-1', client_id: 'client-1', type: 'save_card' },
+      metadata: { appointment_id: 'appt-1', beautician_id: 'b61134a9-718e-4117-a3f9-85a199339ad3', client_id: 'client-1', type: 'save_card' },
     });
   });
 
@@ -279,9 +284,9 @@ describe('a save-card link requires its customer binding to be saved first', () 
 describe('team seats on the checkout line', () => {
   beforeEach(() => {
     db.team_members = [
-      { id: 't1', beautician_id: 'biz-1', is_active: true },
-      { id: 't2', beautician_id: 'biz-1', is_active: true },
-      { id: 't3', beautician_id: 'biz-1', is_active: false },
+      { id: 't1', beautician_id: 'b61134a9-718e-4117-a3f9-85a199339ad3', is_active: true },
+      { id: 't2', beautician_id: 'b61134a9-718e-4117-a3f9-85a199339ad3', is_active: true },
+      { id: 't3', beautician_id: 'b61134a9-718e-4117-a3f9-85a199339ad3', is_active: false },
       { id: 't4', beautician_id: 'biz-2', is_active: true },
     ];
   });
@@ -374,4 +379,56 @@ describe('Stripe Connect setup keeps the account attached to the salon', () => {
     expect(stripeState.accountCreates).toHaveLength(0);
     expect(stripeState.accountLinks[0].account).toBe('acct_existing');
   });
+});
+
+describe('legacy subscription checkout', () => {
+  it('blocks checkout when a failed renewal is missing its provider link', async () => {
+    currentBeautician.subscription_status = 'past_due';
+    expect((await post('/api/stripe/subscribe', { plan_id:'florrie' })).status).toBe(503);
+    expect(stripeState.checkoutSessions).toHaveLength(0);
+  });
+
+  it('credits the remaining trial when using the legacy route', async () => {
+    currentBeautician.subscription_plan = 'trial';
+    currentBeautician.subscription_status = 'trial';
+    currentBeautician.trial_ends_at = new Date(Date.now() + 4*86400000).toISOString();
+    expect((await post('/api/stripe/subscribe', { plan_id:'florrie' })).status).toBe(200);
+    expect(stripeState.checkoutSessions[0].subscription_data.trial_period_days).toBe(4);
+  });
+});
+
+it('retries customer creation with identical parameters after the salon has been renamed', async () => {
+  dbState.failCustomerIdWrite = true;
+  await post('/api/billing/create-checkout', { plan_id:'florrie', plan:'florrie' });
+  currentBeautician.business_name = 'New test salon name';
+  currentBeautician.email = 'new@example.invalid';
+  await post('/api/billing/create-checkout', { plan:'florrie' });
+  expect(stripeState.customerCreates).toHaveLength(2);
+  expect(stripeState.customerCreates[0]).toEqual(stripeState.customerCreates[1]);
+});
+
+it('holds legacy checkout while the first purchase is waiting for its webhook', async () => {
+  currentBeautician.stripe_customer_id = 'cus_existing';
+  fakeStripe.subscriptions.list.mockResolvedValueOnce({data:[{id:'sub_paid',status:'active',metadata:{beautician_id:currentBeautician.id}}]});
+  expect((await post('/api/stripe/subscribe', { plan_id:'florrie' })).status).toBe(503);
+  expect(stripeState.checkoutSessions).toHaveLength(0);
+});
+
+it('serializes the legacy and current purchase routes against the same artist row', async () => {
+  currentBeautician.stripe_customer_id = 'cus_existing';
+  let arrivals = 0;
+  let release;
+  const gate = new Promise(done => { release = done; });
+  const inspect = async () => {
+    if (++arrivals === 2) release();
+    await gate;
+    return {data:[]};
+  };
+  fakeStripe.subscriptions.list.mockImplementationOnce(inspect).mockImplementationOnce(inspect);
+  const results = await Promise.all([
+    post('/api/stripe/subscribe',{plan_id:'florrie'}),
+    post('/api/billing/create-checkout',{plan:'florrie',interval:'monthly'}),
+  ]);
+  expect(results.map(r=>r.status).sort()).toEqual([200,409]);
+  expect(stripeState.checkoutSessions).toHaveLength(1);
 });
