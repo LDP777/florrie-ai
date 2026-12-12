@@ -267,3 +267,16 @@ describe('existing subscription lookup failures', () => {
     expect(state.stripe.subscriptions.create).not.toHaveBeenCalled();
   });
 });
+
+describe('unconfirmed artist checkout webhooks', () => {
+  it.each(['customer.subscription.created','customer.subscription.deleted'])('keeps the account trial for %s on a card form it never paid', async type => {
+    state.owner.subscription_stripe_id = null;
+    state.owner.subscription_status = 'trial';
+    const object = {id:'sub_draft',customer:'cus_owner',status:type.endsWith('deleted')?'canceled':'incomplete',
+      metadata:{beautician_id:'owner',plan:'florrie',florrie_checkout_claim:'pending-form'}};
+    expect((await deliver(event(type,object))).status).toBe(200);
+    expect(state.owner.subscription_status).toBe('trial');
+    expect(state.owner.subscription_stripe_id).toBeNull();
+    expect(state.notice).not.toHaveBeenCalled();
+  });
+});
