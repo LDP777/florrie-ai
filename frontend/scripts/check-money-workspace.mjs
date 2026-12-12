@@ -103,9 +103,7 @@ try {
   await page.getByRole('heading',{name:'£30.00',exact:true}).waitFor();
   await page.getByRole('region',{name:'Last week figures'}).waitFor();
   await page.getByRole('region',{name:'Year so far figures'}).getByText('£30',{exact:true}).first().waitFor();
-  await page.getByText('More business figures',{exact:true}).click();
-  await page.getByText('Your numbers',{exact:true}).locator('..').getByText('£30.00',{exact:true}).waitFor();
-  await page.getByText('More business figures',{exact:true}).click();
+  assert.equal(await page.getByText('More business figures',{exact:true}).count(),0);
   await page.getByRole('button',{name:'Pulse',exact:true}).getAttribute('aria-pressed').then(value=>assert.equal(value,'true'));
   await page.waitForTimeout(250);
   if(output)await page.screenshot({path:join(output,'pulse-390.png')});

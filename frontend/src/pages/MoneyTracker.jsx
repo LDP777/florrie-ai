@@ -387,7 +387,7 @@ export default function MoneyTracker() {
     }
   }
 
-  // A newly recorded receipt also changes the optional monthly comparison.
+  // Refresh the diary overview after a receipt changes.
   useEffect(() => {
     if (!beautician || loading) return;
     let cancelled = false;
@@ -401,8 +401,7 @@ export default function MoneyTracker() {
   }, [beautician?.id, loading, transactions, reportsAttempt]);
 
   // Year to date and the regular costs load alongside the page rather than
-  // blocking it: if either fails the rest of the Money page still works, which
-  // is how the reports card already behaves.
+  // blocking it if either request fails.
   useEffect(() => {
     if (!beautician) return;
     let cancelled = false;
@@ -1171,30 +1170,6 @@ export default function MoneyTracker() {
       )}
 
               </div>
-              <details className="money-details"><summary>More business figures<Icon name="chevron-down" size={16}/></summary>
-          {reports && (
-            <div style={S.reportsCard}>
-              <div style={S.reportsTitle}>Your numbers</div>
-              <div style={S.reportsRow}>
-                <div style={{ ...S.reportStat, gridColumn: '1 / -1' }}>
-                  <span style={S.reportValue}><PrivateAmount>{fmt(reports.revenue.this_month_cents || 0)}</PrivateAmount></span>
-                  <span style={S.reportLabel}>
-                    payments recorded this month{reports.revenue.change_pct != null ? ` \u00B7 ${reports.revenue.change_pct >= 0 ? '+' : ''}${reports.revenue.change_pct}%` : ''}
-                  </span>
-                </div>
-                <div style={S.reportStat}>
-                  <span style={S.reportValue}>{reports.rebooking_rate.pct != null ? `${reports.rebooking_rate.pct}%` : '-'}</span>
-                  <span style={S.reportLabel}>rebook (90d)</span>
-                </div>
-                <div style={S.reportStat}>
-                  <span style={S.reportValue}>{reports.no_show_rate.pct != null ? `${reports.no_show_rate.pct}%` : '-'}</span>
-                  <span style={S.reportLabel}>no-shows (90d)</span>
-                </div>
-              </div>
-              {reports.insight && <div style={S.reportInsight}><PrivateText placeholder="Hidden">{reports.insight}</PrivateText></div>}
-            </div>
-          )}
-              </details>
             </>
           ) : (
             <EmptyState message="Complete appointments and log expenses to see your pulse." icon="chart" />
@@ -2005,26 +1980,6 @@ const S = {
   },
 
   // Period selector
-  reportsCard: {
-    background: 'var(--tone-1, #fbf1ea)', borderRadius: 22, padding: '18px 16px', marginBottom: 16,
-  },
-  reportsTitle: {
-    // Was #b08a98, which is 2.72:1 on this card's own #fbf1ea — a heading at
-    // just over half the 4.5 AA needs. Nothing had ever measured it: the
-    // /api/money/reports fixture was the wrong shape, so this whole card threw
-    // and check-live graded the ErrorBoundary instead. Same plum as ytdTitle
-    // right above it, which is the card title this one is a sibling of.
-    fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em',
-    color: '#92405e', marginBottom: 14,
-  },
-  reportsRow: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16 },
-  reportStat: { display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minWidth: 0 },
-  reportValue: { fontSize: 24, fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.1, fontVariantNumeric: 'tabular-nums', fontFamily: '"Plus Jakarta Sans", -apple-system, sans-serif' },
-  reportLabel: { fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-  reportInsight: {
-    marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border-light)',
-    fontSize: 13.5, lineHeight: 1.5, color: 'var(--text-secondary)',
-  },
   periodBar: {
     display: 'flex', gap: 8, marginBottom: 16,
   },

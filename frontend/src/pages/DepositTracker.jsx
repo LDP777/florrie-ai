@@ -1,3 +1,4 @@
+import '../styles/booking-tools.css';
 import { PrivateAmount, PrivateText } from '../contexts/ClientPrivacyContext.jsx';
 import MoreLoadError from '../components/MoreLoadError.jsx';
 /**
@@ -114,7 +115,7 @@ export default function DepositTracker() {
       {error && (
         <div style={S.errorBanner}>
           <span><PrivateText>{error}</PrivateText></span>
-          <button style={S.errorClose} onClick={() => setError(null)}><Icon name="x" size={15} /></button>
+          <button aria-label="Dismiss error" style={S.errorClose} onClick={() => setError(null)}><Icon name="x" size={15} /></button>
         </div>
       )}
 
@@ -141,9 +142,9 @@ export default function DepositTracker() {
       </div>
 
       {/* Tabs */}
-      <div style={S.tabs}>
+      <div className="booking-view-tabs" role="group" aria-label="Deposit view">
         {['held', 'history'].map(t => (
-          <button key={t} onClick={() => setTab(t)} style={{ ...S.tab, ...(tab === t ? S.tabActive : {}) }}>
+          <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
             {t === 'held' ? `Held (${held.length})` : `History (${history.length})`}
           </button>
         ))}
@@ -163,20 +164,21 @@ export default function DepositTracker() {
           const st = STATUS_CONFIG[d.status] || STATUS_CONFIG.held;
           const isExp = expanded === d.id;
           return (
-            <div key={d.id} style={S.depositCard} onClick={() => setExpanded(isExp ? null : d.id)}>
-              <div style={S.depositHeader}>
-                <div style={S.depositLeft}>
-                  <div style={S.avatar}><PrivateText placeholder="•">{d.client[0]}</PrivateText></div>
-                  <div style={S.depositInfo}>
+            <div key={d.id} style={S.depositCard}>
+              <button type="button" className="booking-record-trigger" aria-expanded={isExp} onClick={() => setExpanded(isExp ? null : d.id)}>
+                <span style={S.depositLeft}>
+                  <span style={S.avatar}><PrivateText placeholder="•">{d.client[0]}</PrivateText></span>
+                  <span style={S.depositInfo}>
                     <span style={S.depositClient}><PrivateText placeholder="Client">{d.client}</PrivateText></span>
                     <span style={S.depositTreatment}>{d.treatment}</span>
-                  </div>
-                </div>
-                <div style={S.depositRight}>
+                  </span>
+                </span>
+                <span style={S.depositRight}>
                   <span style={S.depositAmount}><PrivateAmount>{fmt(d.amount)}</PrivateAmount></span>
                   <span style={{ ...S.statusBadge, background: st.bg, color: st.color }}><Icon name={iconName(st.icon)} inline /> {st.label}</span>
-                </div>
-              </div>
+                </span>
+                <Icon name={isExp ? 'chevron-up' : 'chevron-down'} size={16} />
+              </button>
 
               {isExp && (
                 <div style={S.expandedSection}>
@@ -247,15 +249,11 @@ const S = {
   summaryItemVal: { fontSize: 15, fontWeight: 700 },
   summaryItemLabel: { fontSize: 10, color: 'var(--text-muted, #6B5D54)' },
 
-  tabs: { display: 'flex', gap: 8, marginBottom: 16 },
-  tab: { flex: 1, padding: '10px 0', border: 'none', borderRadius: 10, background: 'var(--card, #FFFCF9)', color: 'var(--text-muted, #6B5D54)', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' },
-  tabActive: { background: 'var(--accent, #92405e)', color: 'var(--bg-card, #FFFCF9)' },
 
   list: { display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16 },
   empty: { textAlign: 'center', color: 'var(--text-muted, #6B5D54)', fontSize: 14, padding: 32 },
 
   depositCard: { background: 'var(--card, #FFFCF9)', borderRadius: 16, padding: 14, cursor: 'pointer' },
-  depositHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' },
   depositLeft: { display: 'flex', gap: 10, alignItems: 'center' },
   avatar: { width: 36, height: 36, borderRadius: 16, background: 'var(--accent-light, #F6E7EC)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, fontWeight: 600, color: 'var(--accent, #92405e)', flexShrink: 0 },
   depositInfo: { display: 'flex', flexDirection: 'column', gap: 2 },
@@ -275,5 +273,5 @@ const S = {
   policyCard: { background: 'var(--bg-subtle, #ede7e3)', borderRadius: 10, padding: 14 },
   policyTitle: { fontSize: 13, fontWeight: 600, color: 'var(--text, var(--text-primary, #241B17))' },
   policyText: { fontSize: 12, color: 'var(--text-secondary, #574A42)', lineHeight: 1.4, margin: '6px 0' },
-  policyLink: { background: 'none', border: 'none', color: 'var(--accent, #92405e)', fontSize: 12, fontWeight: 600, cursor: 'pointer', padding: 0, fontFamily: 'inherit' },
+  policyLink: { minHeight: 44, background: 'none', border: 'none', color: 'var(--accent, #92405e)', fontSize: 12, fontWeight: 600, cursor: 'pointer', padding: 0, fontFamily: 'inherit' },
 };

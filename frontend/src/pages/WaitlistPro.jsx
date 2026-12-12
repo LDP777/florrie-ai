@@ -1,3 +1,4 @@
+import '../styles/booking-tools.css';
 import { PrivateAmount, PrivateText, useClientPrivacy } from '../contexts/ClientPrivacyContext.jsx';
 /**
  * WaitlistPro - the salon waitlist for treatment slots.
@@ -237,23 +238,23 @@ export default function WaitlistPro() {
 
       {error && <ErrorCard message={error} onDismiss={() => setError(null)} />}
 
-      <div style={S.statsRow}>
+      <div className="booking-metrics booking-metrics-four">
         {[
-          { label: 'Active', value: stats.active, colour: 'var(--accent, #92405e)' },
-          { label: 'VIP', value: stats.vip, colour: 'var(--gold, #79581C)' },   // #B8860B was 3.18:1
-          { label: 'Deposits', value: `£${(stats.deposits / 100).toFixed(0)}`, colour: 'var(--success, #386F52)' },   // #6B8F7B was 3.52:1
-          { label: 'Avg wait', value: `${stats.avgWait}d`, colour: '#735C4E' },
+          { label: 'Active', value: stats.active },
+          { label: 'VIP', value: stats.vip },
+          { label: 'Deposits', value: `£${(stats.deposits / 100).toFixed(0)}` },
+          { label: 'Avg wait', value: `${stats.avgWait}d` },
         ].map(s => (
-          <div key={s.label} style={S.statCard}>
-            <span style={{ ...S.statValue, color: s.colour }}>{s.label === 'Deposits' ? <PrivateAmount>{s.value}</PrivateAmount> : s.value}</span>
-            <span style={S.statLabel}>{s.label}</span>
+          <div key={s.label}>
+            <span className="booking-metric-value">{s.label === 'Deposits' ? <PrivateAmount>{s.value}</PrivateAmount> : s.value}</span>
+            <span className="booking-metric-label">{s.label}</span>
           </div>
         ))}
       </div>
 
-      <div style={S.tabs}>
+      <div className="booking-view-tabs" role="group" aria-label="Waitlist view">
         {['active', 'archived'].map(t => (
-          <button key={t} onClick={() => setTab(t)} style={{ ...S.tab, ...(tab === t ? S.tabActive : {}) }}>
+          <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
             {t.charAt(0).toUpperCase() + t.slice(1)}
           </button>
         ))}
@@ -280,26 +281,27 @@ export default function WaitlistPro() {
             const isBusy = busyId === w.id;
             const name = clientName(w);
             return (
-              <div key={w.id} style={{ ...S.wlCard, borderLeft: `3px solid ${pri.color}` }} onClick={() => setExpanded(isExpanded ? null : w.id)}>
-                <div style={S.wlHeader}>
-                  <div style={S.wlLeft}>
-                    <div style={S.avatar}><PrivateText placeholder="•">{name.charAt(0)}</PrivateText></div>
-                    <div style={S.wlInfo}>
-                      <div style={S.wlNameRow}>
+              <div key={w.id} style={{ ...S.wlCard, borderLeft: `3px solid ${pri.color}` }}>
+                <button type="button" className="booking-record-trigger" aria-expanded={isExpanded} onClick={() => setExpanded(isExpanded ? null : w.id)}>
+                  <span style={S.wlLeft}>
+                    <span style={S.avatar}><PrivateText placeholder="•">{name.charAt(0)}</PrivateText></span>
+                    <span style={S.wlInfo}>
+                      <span style={S.wlNameRow}>
                         <span style={S.wlClient}><PrivateText placeholder="Client">{name}</PrivateText></span>
                         <span style={{ ...S.priBadge, background: pri.bg, color: pri.color }}>
                           <Icon name={iconName(pri.icon)} inline style={S.priIcon} />
                           {pri.label}
                         </span>
-                      </div>
+                      </span>
                       <span style={S.wlTreatment}>{treatmentName(w)}</span>
-                    </div>
-                  </div>
-                  <div style={S.wlRight}>
+                    </span>
+                  </span>
+                  <span style={S.wlRight}>
                     <span style={{ ...S.statusBadge, background: st.bg, color: st.color }}>{st.label}</span>
                     <span style={S.wlDays}>{daysWaiting(w)}d waiting</span>
-                  </div>
-                </div>
+                  </span>
+                  <Icon name={isExpanded ? 'chevron-up' : 'chevron-down'} size={16} />
+                </button>
 
                 {w.status === 'offered' && w.offer_expires_at && (
                   <div style={S.offerBanner}>
@@ -468,21 +470,14 @@ function formatDateTime(iso) {
 
 const S = {
   page: { padding: '20px 16px 32px', fontFamily: "var(--font-body, 'Plus Jakarta Sans', sans-serif)", maxWidth: 480, margin: '0 auto' },
-  addBtn: { background: 'var(--accent, #92405e)', color: 'var(--bg-card, #FFFCF9)', border: 'none', borderRadius: 22, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' },
-  statsRow: { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: 16 },
-  statCard: { background: 'var(--card, #FFFCF9)', borderRadius: 10, padding: '10px 6px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 },
-  statValue: { fontSize: 18, fontWeight: 700 },
-  statLabel: { fontSize: 10, color: 'var(--text-muted, #6B5D54)' },
-  tabs: { display: 'flex', gap: 8, marginBottom: 16 },
-  tab: { flex: 1, padding: '10px 0', border: 'none', borderRadius: 10, background: 'var(--bg-card, #FFFCF9)', color: 'var(--text-muted, #6B5D54)', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' },
-  tabActive: { background: 'var(--accent, #92405e)', color: 'var(--bg-card, #FFFCF9)' },
+  addBtn: { minHeight: 44, background: 'var(--accent, #92405e)', color: 'var(--bg-card, #FFFCF9)', border: 'none', borderRadius: 22, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' },
   list: { display: 'flex', flexDirection: 'column', gap: 10 },
   wlCard: { background: 'var(--bg-card, #FFFCF9)', borderRadius: 16, padding: 14, cursor: 'pointer', borderLeft: '3px solid var(--border, #E8DDD4)' },
   wlHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' },
   wlLeft: { display: 'flex', gap: 10, alignItems: 'center' },
   avatar: { width: 36, height: 36, borderRadius: 16, background: '#F0E6ED', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, fontWeight: 600, color: 'var(--accent, #92405e)', flexShrink: 0 },
   wlInfo: { display: 'flex', flexDirection: 'column', gap: 2 },
-  wlNameRow: { display: 'flex', alignItems: 'center', gap: 6 },
+  wlNameRow: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   wlClient: { fontSize: 14, fontWeight: 600, color: 'var(--text-primary, #241B17)' },
   priBadge: { display: 'inline-flex', alignItems: 'center', gap: 3, padding: '2px 8px', borderRadius: 'var(--radius-xs)', fontSize: 10, fontWeight: 600 },
   priIcon: { fontSize: 12 },

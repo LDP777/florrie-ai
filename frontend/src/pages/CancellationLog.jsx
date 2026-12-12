@@ -1,3 +1,4 @@
+import '../styles/booking-tools.css';
 import CancellationPayments from '../components/CancellationPayment.jsx';
 import { PrivateAmount, PrivateText } from '../contexts/ClientPrivacyContext.jsx';
 import { useNavigate } from 'react-router-dom';
@@ -22,8 +23,8 @@ const fmt = (cents) => `£${(cents / 100).toFixed(2)}`;
 const TYPE_CONFIG = {
   // Not the client's doing, so it does not wear the client's badge.
   unpaid: { label: 'Deposit unpaid', icon: '\u{1F4B3}', bg: 'var(--bg-hover, #f3ede9)', color: 'var(--text-secondary, #574A42)' },
-  'no-show': { label: 'No Show', bg: '#FFEBEE', color: '#c4170b', icon: 'x' },
-  'late-cancel': { label: 'Late Cancel', bg: '#FFF5E6', color: 'var(--gold, #79581C)', icon: '⏰' },
+  'no-show': { label: 'No-show', bg: '#FFEBEE', color: '#c4170b', icon: 'x' },
+  'late-cancel': { label: 'Late cancellation', bg: '#FFF5E6', color: 'var(--gold, #79581C)', icon: '⏰' },
   'cancelled': { label: 'Cancelled', bg: '#F0ECE8', color: '#735C4E', icon: '↩' },
 };
 
@@ -124,36 +125,31 @@ export default function CancellationLog() {
 
   return (
     <div style={S.page}>
-      <PageHeader title="Cancellation Log" />
+      <PageHeader title="Cancellation Log" action={
+        <select className="booking-filter" aria-label="Reporting period" value={period} onChange={e => setPeriod(e.target.value)}>
+          <option value="7d">7 days</option><option value="30d">30 days</option><option value="90d">90 days</option>
+        </select>
+      } />
       {error && <div style={{ ...S.errorBanner, marginBottom: 16 }}><PrivateText>{error}</PrivateText></div>}
       {loading && <p style={{ textAlign: 'center', color: 'var(--text-muted, #6B5D54)' }}>Loading cancellations...</p>}
 
-      <details><summary>Check fees and when to charge</summary><CancellationPayments /></details>
-      {/* Period filter */}
-      <div style={S.periodRow}>
-        {['7d', '30d', '90d'].map(p => (
-          <button key={p} aria-pressed={period === p} onClick={() => setPeriod(p)} style={{ ...S.periodChip, ...(period === p ? S.periodActive : {}) }}>
-            {p === '7d' ? '7 days' : p === '30d' ? '30 days' : '90 days'}
-          </button>
-        ))}
-      </div>
-
       {/* Stats */}
-      <div style={S.statsGrid}>
-        <div style={{ ...S.statCard, borderLeft: '3px solid var(--danger, #9E2B32)' }}>
-          <span style={{ ...S.statValue, color: 'var(--danger, #9E2B32)' }}><PrivateAmount>{fmt(totalLost)}</PrivateAmount></span>
-          <span style={S.statLabel}>Affected booking value</span>
+      <div className="booking-metrics">
+        <div>
+          <span className="booking-metric-value"><PrivateAmount>{fmt(totalLost)}</PrivateAmount></span>
+          <span className="booking-metric-label">Affected booking value</span>
         </div>
-        <div style={{ ...S.statCard, borderLeft: '3px solid var(--warning, #79581C)' }}>
-          <span style={{ ...S.statValue, color: 'var(--warning, #79581C)' }}>{noShows + lateCancels}</span>
-          <span style={S.statLabel}>No-shows + Late</span>
+        <div>
+          <span className="booking-metric-value">{noShows + lateCancels}</span>
+          <span className="booking-metric-label">No-shows &amp; late cancellations</span>
         </div>
       </div>
 
+      <details className="booking-fees"><summary>Cancellation fees <Icon name="chevron-down" size={16} /></summary><CancellationPayments /></details>
       {/* Tabs */}
-      <div style={S.tabs}>
+      <div className="booking-view-tabs" role="group" aria-label="Cancellation view">
         {['log', 'insights'].map(t => (
-          <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)} style={{ ...S.tab, ...(tab === t ? S.tabActive : {}) }}>
+          <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
             {t.charAt(0).toUpperCase() + t.slice(1)}
           </button>
         ))}
@@ -162,39 +158,38 @@ export default function CancellationLog() {
       {/* Log */}
       {tab === 'log' && (
         <>
-          <div style={S.filterRow}>
-            {['all', 'no-show', 'late-cancel', 'cancelled', 'unpaid'].map(f => (
-              <button key={f} aria-pressed={filterType === f} onClick={() => setFilterType(f)} style={{ ...S.filterChip, ...(filterType === f ? S.filterActive : {}) }}>
-                {f === 'all' ? 'All' : TYPE_CONFIG[f]?.label || f}
-              </button>
-            ))}
+          <div className="booking-log-filter">
+            <span aria-live="polite">{typeFiltered.length} {typeFiltered.length === 1 ? 'record' : 'records'}</span>
+            <select className="booking-filter" aria-label="Cancellation type" value={filterType} onChange={e => setFilterType(e.target.value)}>
+              <option value="all">All types</option>
+              {Object.entries(TYPE_CONFIG).map(([key, type]) => <option key={key} value={key}>{type.label}</option>)}
+            </select>
           </div>
-
           <div style={S.list}>
             {typeFiltered.length === 0 && <p style={S.empty}>No cancellations for this filter.</p>}
             {typeFiltered.map(c => {
               const cfg = TYPE_CONFIG[c.type];
               return (
                 <div key={c.id} style={S.logCard}>
-                  <div style={S.logHeader}>
-                    <div style={S.logLeft}>
+                  <div className="booking-record-heading">
+                    <div className="booking-record-identity">
                       <div style={S.avatar}><PrivateText placeholder="•">{c.client[0]}</PrivateText></div>
-                      <div style={S.logInfo}>
+                      <div className="booking-record-name">
                         <span style={S.logClient}><PrivateText placeholder="Client">{c.client}</PrivateText></span>
                         <span style={S.logTreatment}>{c.treatment}</span>
                       </div>
                     </div>
-                    <div style={S.logRight}>
+                    <div className="booking-record-status">
                       <span style={{ ...S.typeBadge, background: cfg.bg, color: cfg.color }}><Icon name={iconName(cfg.icon)} inline /> {cfg.label}</span>
                       <span style={S.logDate}>{formatDate(c.date)} · {c.time}</span>
                     </div>
                   </div>
-                  <div style={S.logMeta}>
+                  <div className="booking-record-meta">
                     {c.reason && <span style={S.reasonTag}>"<PrivateText placeholder="Hidden">{c.reason}</PrivateText>"</span>}
                     {c.revenue_lost > 0 && <span style={S.lostTag}>Booking value <PrivateAmount>{fmt(c.revenue_lost)}</PrivateAmount></span>}
                     {c.deposit > 0 && <span style={S.depositTag}>Paid deposit: <PrivateAmount>{fmt(c.deposit)}</PrivateAmount></span>}
-                    {c.notice && <span style={S.noticeTag}>{c.notice} notice</span>}
-                    <button onClick={() => navigate('/calendar/full')} style={S.rebookBtn}>Open diary</button>
+                    {c.notice && <span className="booking-notice">{c.notice} notice</span>}
+                    <button onClick={() => navigate(`/calendar/week?date=${encodeURIComponent(c.date)}&appt=${encodeURIComponent(c.id)}`)} className="booking-record-link">Open diary <Icon name="arrow-right" size={14} /></button>
                   </div>
                 </div>
               );
@@ -209,7 +204,7 @@ export default function CancellationLog() {
           {/* Repeat offenders */}
           {repeatOffenders.length > 0 && (
             <div style={S.card}>
-              <h3 style={S.cardTitle}>Repeat Cancellers</h3>
+              <h3 style={S.cardTitle}>Clients with repeat cancellations</h3>
               {repeatOffenders.map(([client, data]) => (
                 <div key={client} style={S.offenderRow}>
                   <div style={S.offenderLeft}>
@@ -279,7 +274,7 @@ export default function CancellationLog() {
 }
 
 function formatDate(dateStr) {
-  return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', ...(dateStr.slice(0, 4) !== String(new Date().getFullYear()) && { year: 'numeric' }) });
 }
 
 // Notice given = hours between the cancellation and the appointment start.
@@ -322,44 +317,25 @@ function computeNotice(cancelledAt, startsAt) {
   const hours = diffMs / 3600000;
   if (hours < 1) return `${Math.max(1, Math.round(hours * 60))}m`;
   if (hours < 48) return `${Math.round(hours)}h`;
-  return `${Math.round(hours / 24)}d`;
+  const days = Math.round(hours / 24);
+  return `${days.toLocaleString('en-GB')} days’`;
 }
 
 const S = {
   page: { padding: '20px 16px 32px', fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif", maxWidth: 480, margin: '0 auto' },
   errorBanner: { background: 'var(--danger-bg, #F7E4E4)', color: 'var(--danger, #9E2B32)', padding: '10px 12px', borderRadius: 10, fontSize: 13 },
-  periodRow: { display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
-  periodChip: { minHeight: 44, padding: '6px 14px', borderRadius: 16, border: '1px solid var(--border, var(--border, #E8DDD4))', background: 'var(--bg-card, #FFFCF9)', color: 'var(--text-secondary, #574A42)', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' },
-  periodActive: { background: 'var(--accent)', color: 'var(--on-accent, #fff)', border: '1px solid var(--accent)' },
-  statsGrid: { display: 'flex', gap: 8, marginBottom: 16 },
-  statCard: { flex: 1, background: 'var(--bg-card, #FFFCF9)', borderRadius: 10, padding: '12px 8px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 },
-  statValue: { fontSize: 17, fontWeight: 700 },
-  statLabel: { fontSize: 10, color: 'var(--text-muted, #6B5D54)' },
-  tabs: { display: 'flex', gap: 8, marginBottom: 12 },
-  tab: { minHeight: 44, flex: 1, padding: '10px 0', border: 'none', borderRadius: 10, background: 'var(--bg-card, #FFFCF9)', color: 'var(--text-muted, #6B5D54)', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' },
-  tabActive: { background: 'var(--accent, #92405e)', color: 'var(--bg-card, #FFFCF9)' },
-  filterRow: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
-  filterChip: { minHeight: 44, padding: '6px 12px', borderRadius: 16, border: '1px solid var(--border, var(--border, #E8DDD4))', background: 'var(--bg-card, #FFFCF9)', color: 'var(--text-secondary, #574A42)', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' },
-  filterActive: { background: 'var(--accent, #92405e)', color: 'var(--bg-card, #FFFCF9)', border: '1px solid var(--accent, #92405e)' },
   list: { display: 'flex', flexDirection: 'column', gap: 10 },
   empty: { textAlign: 'center', color: 'var(--text-muted, #6B5D54)', fontSize: 14, padding: 32 },
   logCard: { background: 'var(--bg-card, #FFFCF9)', borderRadius: 16, padding: 14 },
-  logHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' },
-  logLeft: { display: 'flex', gap: 10, alignItems: 'center' },
   avatar: { width: 32, height: 32, borderRadius: 16, background: 'var(--accent-light, #F6E7EC)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 600, color: 'var(--accent, #92405e)', flexShrink: 0 },
-  logInfo: { display: 'flex', flexDirection: 'column', gap: 2 },
   logClient: { fontSize: 14, fontWeight: 600, color: 'var(--text-primary, #241B17)' },
   logTreatment: { fontSize: 12, color: 'var(--text-muted, #6B5D54)' },
-  logRight: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 },
   typeBadge: { padding: '3px 8px', borderRadius: 10, fontSize: 11, fontWeight: 600 },
   logDate: { fontSize: 11, color: 'var(--text-muted, #6B5D54)' },
-  logMeta: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 },
   reasonTag: { padding: '3px 8px', borderRadius: 'var(--radius-xs)', background: 'var(--bg-hover, var(--bg-subtle, #ede7e3))', color: 'var(--text-secondary, #574A42)', fontSize: 11, fontStyle: 'italic' },
   lostTag: { padding: '3px 8px', borderRadius: 'var(--radius-xs)', background: 'var(--danger-bg, #F7E4E4)', color: 'var(--danger, #9E2B32)', fontSize: 11, fontWeight: 600 },
   depositTag: { padding: '3px 8px', borderRadius: 'var(--radius-xs)', background: 'var(--success-bg, #E9F0EB)', color: 'var(--success, #386F52)', fontSize: 11, fontWeight: 500 },
-  noticeTag: { padding: '3px 8px', borderRadius: 'var(--radius-xs)', background: 'var(--border, var(--border, #E8DDD4))', color: 'var(--text-secondary, #574A42)', fontSize: 11 },
   rebookedTag: { padding: '3px 8px', borderRadius: 'var(--radius-xs)', background: 'var(--success-bg, #E9F0EB)', color: 'var(--success, #386F52)', fontSize: 11, fontWeight: 600 },
-  rebookBtn: { minHeight: 44, padding: '3px 10px', borderRadius: 'var(--radius-xs)', background: 'var(--accent, #92405e)', color: 'var(--bg-card, #FFFCF9)', border: 'none', fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' },
   insightsContainer: { display: 'flex', flexDirection: 'column', gap: 12 },
   card: { background: 'var(--bg-card, #FFFCF9)', borderRadius: 16, padding: 16 },
   cardTitle: { fontSize: 15, fontWeight: 700, color: 'var(--text-primary, #241B17)', margin: '0 0 12px' },
