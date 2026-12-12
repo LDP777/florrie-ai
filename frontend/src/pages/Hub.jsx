@@ -1,5 +1,4 @@
 import { TodayFocus } from '../components/DailyBrief.jsx';
-import TodayAgentNetwork from '../components/AgentNetwork.jsx';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useBeautician } from '../lib/supabase.js';
@@ -166,7 +165,6 @@ export default function Hub() {
               </div>
             )}
           </TodayFocus>
-          {beautician?.id && <TodayAgentNetwork key={beautician.id} beauticianId={beautician.id} />}
           <MilestoneWatcher />
 
         </>

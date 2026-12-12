@@ -648,10 +648,11 @@ function OwnerApp() {
           style={{ ...styles.pageContainer,
             // The eye and navigation pills share one reserved top row.
             paddingTop: showNav ? 'calc(var(--shell-top) + 60px)' : 'var(--shell-top)',
-            paddingBottom: (location.pathname === '/inbox' && /[?&]client=/.test(location.search || ''))
+            paddingBottom: location.pathname === '/voice' || (location.pathname === '/inbox' && /[?&]client=/.test(location.search || ''))
               ? 'var(--shell-bottom-nav)'
               : 'var(--shell-bottom)',
           }}
+          className={location.pathname === '/voice' ? 'voice-page-frame' : undefined}
           id="app-scroll"
         >
           {showNav && <ClientPrivacyStatus />}

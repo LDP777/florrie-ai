@@ -20,7 +20,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await launch();
 try {
   for (const width of [320, 390, 1024]) {
-    const ctx = await browser.newContext({ viewport: { width, height: 844 }, reducedMotion: 'reduce' });
+    const ctx = await browser.newContext({ viewport: { width, height: width === 320 ? 568 : 844 }, reducedMotion: 'reduce' });
     await ctx.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     await ctx.addInitScript(fetchStubSource());
     await ctx.addInitScript(sessionSeedSource(bundleSupabaseUrl(dist)));
@@ -103,7 +103,10 @@ try {
       await page.getByLabel('Message Florrie').fill(text);
       await page.getByLabel('Message Florrie').press('Enter');
     };
-    const noOverflow = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `No page overflow at ${width}`);
+    const noOverflow = async () => assert.ok(await page.evaluate(() => {
+      const frame = document.getElementById('app-scroll');
+      return document.documentElement.scrollWidth <= innerWidth && frame.scrollHeight <= frame.clientHeight + 1;
+    }), `No page overflow at ${width}`);
     await page.goto(`${origin}/voice`);
     await page.getByText('Today’s diary count is unavailable', { exact: true }).waitFor();
     assert.equal(await page.getByText('0 appointments in your diary today', { exact: true }).count(), 0, 'A failed diary read must not claim an empty day');
@@ -119,7 +122,7 @@ try {
     assert.equal(diaryQuery.get('beautician_id'), 'eq.b1', 'Diary summary is scoped to the signed-in salon');
     assert.equal(diaryQuery.get('select'), 'id');
     assert.match(diaryQuery.get('status'), /cancelled.*no_show/);
-    assert.equal(await page.locator('.fl-voice-emblem svg').count(), 1, 'Original flower remains visible');
+    assert.equal(await page.locator('.fl-voice-emblem svg').count(), 1, 'Welcome includes the flower emblem');
     assert.equal(await page.locator('.fl-command-petal img').count(), 0, 'No native image preview target');
     assert.equal(await page.getByRole('button', { name: 'Tap to speak', exact: true }).evaluate(el => el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))), false);
     await page.screenshot({ path: join(output, `voice-${width}.png`), fullPage: true, animations: 'disabled' });

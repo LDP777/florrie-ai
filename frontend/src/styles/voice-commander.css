@@ -268,3 +268,47 @@
 @keyframes command-arrive { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes command-listening { 50% { box-shadow: 0 0 0 5px #c76b8a22, 0 0 20px #92405e33; } }
 @keyframes command-wave { to { transform: scaleY(.55); } }
+
+#app-scroll.voice-page-frame {
+  display: flex;
+  flex-direction: column;
+  overflow: clip !important;
+}
+.voice-page-frame > * { flex-shrink: 0; }
+.voice-page-frame .fl-command-workspace {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  overflow: clip;
+}
+.voice-page-frame .fl-command-stage {
+  flex: 1;
+  min-height: 0;
+  padding-block: clamp(4px, 1.5dvh, 16px);
+}
+.voice-page-frame .fl-command-stage .fl-voice-hero {
+  flex: none;
+  padding-block: clamp(2px, 1dvh, 12px);
+}
+.voice-page-frame .fl-command-stage .fl-voice-hero h1 { margin-block: 4px; }
+.voice-page-frame .fl-command-stack {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.voice-page-frame .fl-voice-composer { flex: none; }
+.voice-page-frame .fl-command-deck,
+.voice-page-frame .fl-voice-messages {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.voice-page-frame .has-conversation .fl-command-stack.is-expanded { max-height: 60%; }
+.voice-page-frame .fl-command-stage .fl-command-hint { flex: none; margin-top: 6px; }
+.voice-page-frame .fl-command-shortcuts > button { min-height: 44px; padding-block: 5px; }
+@media (max-height: 750px) {
+  .voice-page-frame .fl-command-stage .fl-voice-emblem,
+  .voice-page-frame .fl-command-task-intro small { display: none; }
+  .voice-page-frame .fl-command-stage .fl-command-input { padding-block: 10px; }
+  .voice-page-frame .fl-command-stage .fl-command-input textarea { min-height: 36px; height: 36px; }
+}

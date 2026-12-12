@@ -11,7 +11,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {TodaySummary} from './src/components/TodayCards.jsx';
 window.fixture={diary:[],counts:[],navigations:[],read({url}){
-  const type=url.includes('/api/agents/counts')?'counts':'diary';
+  const type=url.endsWith('/api/inbox/waiting')?'counts':'diary';
   return new Promise((resolve,reject)=>this[type].push({url,resolve,reject}));
 }};
 createRoot(document.getElementById('root')).render(<TodaySummary
@@ -59,9 +59,14 @@ try {
   await page.evaluate(() => fixture.diary[0].resolve({ data: [] }));
   await page.getByRole('heading', { name: 'Room to breathe', exact: true }).waitFor();
   assert.equal(await page.getByText('Open inbox · count unavailable', { exact: true }).isVisible(), true);
-  await page.evaluate(() => fixture.counts[0].resolve({ inbox: 3 }));
-  await page.getByText('3 messages need you', { exact: true }).waitFor();
+  await page.evaluate(() => fixture.counts[0].resolve({ waiting: Array(3).fill({}), deposits: [] }));
+  await page.getByText('3 conversations need you', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => fixture.diary.length), 1, 'a later badge must not reload the diary');
+
+  await page.evaluate(() => window.dispatchEvent(new Event('florrie:refresh-counts')));
+  await page.waitForFunction(() => fixture.counts.length === 2);
+  await page.evaluate(() => fixture.counts[1].resolve({ waiting: [], deposits: [{ id: 'pending' }] }));
+  await page.getByText('No conversations waiting', { exact: true }).waitFor();
 
   await mount('failed-counts');
   await page.evaluate(() => {
@@ -80,13 +85,13 @@ try {
   await page.waitForFunction(() => fixture.diary.length === 2 && fixture.counts.length === 2);
   await page.locator('[aria-label="Loading your day"]').waitFor();
   await page.evaluate(() => {
-    fixture.counts[0].resolve({ inbox: 99 });
+    fixture.counts[0].resolve({ waiting: Array(99).fill({}), deposits: [] });
     fixture.diary[1].resolve({ data: [] });
-    fixture.counts[1].resolve({ inbox: 7 });
+    fixture.counts[1].resolve({ waiting: Array(7).fill({}), deposits: [] });
   });
   await page.getByRole('heading', { name: 'Room to breathe', exact: true }).waitFor();
-  await page.getByText('7 messages need you', { exact: true }).waitFor();
-  assert.equal(await page.getByText('99 messages need you', { exact: true }).count(), 0, 'obsolete badge response must not replace the latest result');
+  await page.getByText('7 conversations need you', { exact: true }).waitFor();
+  assert.equal(await page.getByText('99 conversations need you', { exact: true }).count(), 0, 'obsolete badge response must not replace the latest result');
   assert.deepEqual(errors, []);
   console.log('PASS: diary renders before slow counts; failed badge stays unknown; diary timeout opens calendar; Retry loads fresh data and ignores obsolete badge results');
 } finally {

@@ -69,9 +69,9 @@ export function TodaySummary({ beautician, onNav }) {
     setState(previous => previous.status === 'error' ? { status: 'loading' } : previous);
     // A slow badge request must never hold the diary behind it.
     setInbox(null);
-    read('/api/agents/counts')
-      .then(counts => {
-        if (!cancelled) setInbox(Number.isInteger(counts?.inbox) && counts.inbox >= 0 ? counts.inbox : null);
+    read('/api/inbox/waiting')
+      .then(result => {
+        if (!cancelled) setInbox(Array.isArray(result?.waiting) ? result.waiting.length : null);
       })
       .catch(() => { if (!cancelled) setInbox(null); });
     async function load() {
@@ -151,7 +151,7 @@ export function TodaySummary({ beautician, onNav }) {
     </details>}
     <Button variant="quiet" className="today-inbox-link" onClick={() => onNav('/inbox')}>
       <Icon name="message" size={18} />
-      <span>{inbox === null ? 'Open inbox · count unavailable' : inbox ? `${inbox} ${inbox === 1 ? 'message needs' : 'messages need'} you` : 'No messages waiting'}</span>
+      <span>{inbox === null ? 'Open inbox · count unavailable' : inbox ? `${inbox} ${inbox === 1 ? 'conversation needs' : 'conversations need'} you` : 'No conversations waiting'}</span>
       <Icon name="arrow-right" size={16} />
     </Button>
     <ChannelStatus beautician={beautician} onNav={onNav} />

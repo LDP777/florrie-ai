@@ -44,19 +44,14 @@ try {
   const ctx = await context(); const page = await ctx.newPage(); const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(`${origin}/today`);
-  await page.locator('.today-team-teaser').waitFor();
-  assert.ok(await page.locator('.today-team-teaser').evaluate(el => el.getBoundingClientRect().top >= document.querySelector('.today-layout').getBoundingClientRect().bottom), 'the collapsed widget follows the whole working day');
-  assert.equal(await page.evaluate(() => __effects.statusReads), 0, 'the bottom widget does not fetch during the first view of the diary');
+  await page.locator('.today-layout').waitFor();
+  await page.locator('.today-setup').scrollIntoViewIfNeeded();
+  assert.equal(await page.getByRole('heading', { name: 'Florrie at work' }).count(), 0);
+  assert.equal(await page.evaluate(() => __effects.statusReads), 0, 'Today skips the team status request');
   assert.equal(await page.getByRole('tab', { name: 'Today', exact: true }).evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(146, 64, 94)', 'Today keeps its original plum selection');
   assert.equal(await page.getByRole('tab', { name: 'Today', exact: true }).evaluate(el => getComputedStyle(el).color), 'rgb(255, 255, 255)', 'Today keeps white selected text');
   if (shots) await page.screenshot({ path: join(shots, 'today.png') });
-  await page.locator('.today-team-teaser').scrollIntoViewIfNeeded();
-  await page.locator('.today-team-teaser canvas').waitFor();
-  await page.getByRole('button', { name: 'Explore Florrie’s team', exact: true }).click();
-  await page.getByText('Appointment reminder delivered', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Collapse Florrie’s team', exact: true }).click();
-  if (shots) await page.screenshot({ path: join(shots, 'today-bottom.png') });
-  await page.getByRole('button', { name: 'Open your brief', exact: true }).click();
+  await page.goto(`${origin}/insights`);
   await page.getByRole('heading', { name: 'Florrie’s brief' }).waitFor();
   await page.locator('.brief-hero canvas').waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll('.fl-liquid-surface svg rect')].some(el => el.getBoundingClientRect().height > 20));
@@ -116,5 +111,5 @@ try {
   assert.equal(await retained.inputValue(), 'My writing must stay');
   assert.equal(await retained.evaluate(el => el === window.__retainedInput), true, 'failed decoration cannot replace the draft input');
   await fallback.close();
-  console.log('✓ Libraries.dev: bottom-of-Today widget, original plum selection, real orb/canvas and liquid surface, reusable brief, stable input, actual working state, reduced motion and failed-effect fallback');
+  console.log('✓ Libraries.dev: Today without the team card, original plum selection, real orb/canvas and liquid surface, reusable brief, stable input, actual working state, reduced motion and failed-effect fallback');
 } finally { await browser.close(); server.close(); }
